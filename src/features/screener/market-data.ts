@@ -65,8 +65,11 @@ interface BinanceTickerRaw {
 }
 
 async function fetchBinance(signal?: AbortSignal): Promise<ScreenerTicker[]> {
+  // Binance documents data-api.binance.vision as its market-data-only host;
+  // unlike api.binance.com it is browser-CORS-enabled and does not expose
+  // account/trading routes: https://developers.binance.com/en/docs/products/spot/faqs/market_data_only
   const data = await fetchJson<BinanceTickerRaw[]>(
-    "https://api.binance.com/api/v3/ticker/24hr",
+    "https://data-api.binance.vision/api/v3/ticker/24hr",
     signal,
   );
   const now = Date.now();
