@@ -1,3 +1,4 @@
+import "./liquidations.css";
 export {
   BinanceLiquidationsClient,
   BINANCE_USDM_ALL_LIQUIDATIONS_URL,
@@ -35,4 +36,3 @@ export type {
   BinanceLiquidationsClientOptions,
   BinanceNormalizationResult,
 } from "./binance";
-import "./liquidations.css";

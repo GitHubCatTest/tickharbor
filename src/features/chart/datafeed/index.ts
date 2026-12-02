@@ -3,6 +3,7 @@ import { BinanceDataSource } from "./binance";
 import { BybitDataSource } from "./bybit";
 import { OkxDataSource } from "./okx";
 import { BitgetDataSource } from "./bitget";
+import { KrakenDataSource } from "./kraken";
 import { SyntheticDataSource } from "./synthetic";
 import type { PartialSymbolInfo } from "./types";
 
@@ -12,6 +13,7 @@ export { BinanceDataSource } from "./binance";
 export { BybitDataSource } from "./bybit";
 export { OkxDataSource } from "./okx";
 export { BitgetDataSource } from "./bitget";
+export { KrakenDataSource } from "./kraken";
 export { SyntheticDataSource } from "./synthetic";
 
 /**
@@ -24,6 +26,7 @@ export const datafeed = createDatafeed([
   new BybitDataSource(),
   new OkxDataSource(),
   new BitgetDataSource(),
+  new KrakenDataSource(),
   new SyntheticDataSource(),
 ]);
 

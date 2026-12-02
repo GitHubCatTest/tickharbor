@@ -92,7 +92,78 @@ export interface ToolbarProps {
   onWorkspaceLayoutChange?: (layout: WorkspaceLayoutId) => void;
 }
 
-export function Toolbar({ compact = false, workspaceLayout, onWorkspaceLayoutChange }: ToolbarProps) {
+function CompactToolbar() {
+  const { t } = useChartT();
+  const { state } = useKlinechartsUI();
+  const { periods, activePeriod, setPeriod } = usePeriods();
+  const { activeSymbol } = useSymbolSearch();
+  const [symbolOpen, setSymbolOpen] = useState(false);
+
+  const source =
+    (state.symbol as RoutedSymbolInfo | null)?.source ??
+    (activeSymbol as RoutedSymbolInfo | undefined)?.source;
+  const ticker = String(activeSymbol?.ticker ?? state.symbol?.ticker ?? t("toolbar.symbol"));
+
+  return (
+    <>
+      <div className="flex min-w-0 flex-1 items-center gap-0.5">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setSymbolOpen(true)}
+          aria-label={`${t("toolbar.symbol")}: ${ticker}`}
+          title={t("toolbar.symbol")}
+          className="h-7 max-w-[8.5rem] shrink-0 gap-1 px-2 font-semibold max-md:max-w-[6rem] max-md:px-1.5"
+        >
+          <Search className="size-3.5 shrink-0 text-muted-foreground max-md:hidden" />
+          <span className="truncate">{ticker}</span>
+          {source && (
+            <Badge variant="secondary" className="hidden px-1 text-[10px] font-normal sm:inline-flex">
+              {source}
+            </Badge>
+          )}
+          <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+        </Button>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={`Timeframe: ${activePeriod.label}`}
+              className="h-7 shrink-0 gap-1 px-2"
+            >
+              <Clock className="size-3.5 shrink-0 text-muted-foreground max-md:hidden" />
+              <span>{activePeriod.label}</span>
+              <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuRadioGroup
+              value={activePeriod.label}
+              onValueChange={(label) => {
+                const period = periods.find((p) => p.label === label);
+                if (period) setPeriod(period);
+              }}
+            >
+              {periods.map((period) => (
+                <DropdownMenuRadioItem key={period.label} value={period.label}>
+                  {period.label}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      <SymbolSearchDialog open={symbolOpen} onOpenChange={setSymbolOpen} />
+    </>
+  );
+}
+
+function FullToolbar({ workspaceLayout, onWorkspaceLayoutChange }: Omit<ToolbarProps, "compact">) {
   const { t } = useChartT();
   const { state } = useKlinechartsUI();
   const { periods, activePeriod, setPeriod } = usePeriods();
@@ -208,7 +279,7 @@ export function Toolbar({ compact = false, workspaceLayout, onWorkspaceLayoutCha
   );
 
   return (
-    <div className="flex min-w-0 flex-1 items-center" data-compact={compact || undefined}>
+    <div className="flex min-w-0 flex-1 items-center">
       <div className={scrollClassName}>
       {workspaceLayout && onWorkspaceLayoutChange ? (
         <WorkspaceLayoutMenu value={workspaceLayout} onValueChange={onWorkspaceLayoutChange} />
@@ -444,5 +515,15 @@ export function Toolbar({ compact = false, workspaceLayout, onWorkspaceLayoutCha
         {moreMenu}
       </div>
     </div>
+  );
+}
+
+export function Toolbar({ compact = false, workspaceLayout, onWorkspaceLayoutChange }: ToolbarProps) {
+  if (compact) return <CompactToolbar />;
+  return (
+    <FullToolbar
+      workspaceLayout={workspaceLayout}
+      onWorkspaceLayoutChange={onWorkspaceLayoutChange}
+    />
   );
 }

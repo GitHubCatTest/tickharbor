@@ -277,15 +277,24 @@ export function subscribeOrderflowTrades(
   const adapter = LIVE_TRADE_ADAPTERS[source];
   if (!adapter) return startSynthetic("no-live-adapter");
 
+  const retryDelaysMs = [600, 1_200];
   let disposed = false;
   let fallbackStarted = false;
   let liveStreaming = false;
+  let failures = 0;
   let stopLive: Cleanup | null = null;
   let stopSynthetic: Cleanup | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearReconnectTimer = () => {
+    if (reconnectTimer != null) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  };
 
   const startFallback = () => {
     if (disposed || fallbackStarted) return;
     fallbackStarted = true;
+    clearReconnectTimer();
     stopLive?.();
     stopLive = null;
     handlers.onStatus({
@@ -300,21 +309,43 @@ export function subscribeOrderflowTrades(
     );
   };
 
-  handlers.onStatus({ mode: "live", phase: "connecting" });
-  stopLive = adapter(symbol, {
-    onTrades: (trades) => {
-      if (disposed || fallbackStarted) return;
-      if (!liveStreaming) {
-        liveStreaming = true;
-        handlers.onStatus({ mode: "live", phase: "streaming" });
-      }
-      handlers.onTrades(trades);
-    },
-    onFailure: startFallback,
-  });
+  const connectLive = () => {
+    if (disposed || fallbackStarted) return;
+    liveStreaming = false;
+    handlers.onStatus({ mode: "live", phase: "connecting" });
+    stopLive = adapter(symbol, {
+      onTrades: (trades) => {
+        if (disposed || fallbackStarted) return;
+        // A working stream resets the failure budget: transient network drops
+        // may reconnect indefinitely, while a consistently rejected symbol or
+        // unreachable venue exhausts its retries and degrades transparently.
+        failures = 0;
+        if (!liveStreaming) {
+          liveStreaming = true;
+          handlers.onStatus({ mode: "live", phase: "streaming" });
+        }
+        handlers.onTrades(trades);
+      },
+      onFailure: () => {
+        if (disposed || fallbackStarted) return;
+        stopLive?.();
+        stopLive = null;
+        failures += 1;
+        const delay = retryDelaysMs[failures - 1];
+        if (delay == null) {
+          startFallback();
+          return;
+        }
+        reconnectTimer = setTimeout(connectLive, delay);
+      },
+    });
+  };
+
+  connectLive();
 
   return () => {
     disposed = true;
+    clearReconnectTimer();
     stopLive?.();
     stopSynthetic?.();
   };

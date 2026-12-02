@@ -47,6 +47,10 @@ function sameTicker(actual: unknown, expected: string): boolean {
   return typeof actual !== "string" || actual.toUpperCase() === expected.toUpperCase();
 }
 
+function sameText(actual: unknown, expected: string): boolean {
+  return typeof actual === "string" && actual.toUpperCase() === expected.toUpperCase();
+}
+
 /** Binance spot `<symbol>@aggTrade`. `m=true` means buyer is maker, so the taker sold. */
 export function parseBinanceAggTrade(raw: unknown, ticker: string): TradePrint[] {
   let message = asRecord(raw);
@@ -69,7 +73,7 @@ export function parseBinanceAggTrade(raw: unknown, ticker: string): TradePrint[]
 /** Bybit v5 spot `publicTrade.<symbol>` messages. */
 export function parseBybitPublicTrade(raw: unknown, ticker: string): TradePrint[] {
   const message = asRecord(raw);
-  if (!message || message.topic !== `publicTrade.${ticker}` || !Array.isArray(message.data)) {
+  if (!message || !sameText(message.topic, `publicTrade.${ticker}`) || !Array.isArray(message.data)) {
     return [];
   }
 
@@ -96,7 +100,7 @@ export function parseOkxTrade(raw: unknown, ticker: string): TradePrint[] {
   if (
     !message ||
     arg?.channel !== "trades" ||
-    arg.instId !== ticker ||
+    !sameText(arg.instId, ticker) ||
     !Array.isArray(message.data)
   ) {
     return [];
@@ -125,7 +129,7 @@ export function parseBitgetTrade(raw: unknown, ticker: string): TradePrint[] {
   if (
     !message ||
     arg?.channel !== "trade" ||
-    arg.instId !== ticker ||
+    !sameText(arg.instId, ticker) ||
     !Array.isArray(message.data)
   ) {
     return [];
