@@ -1,7 +1,15 @@
 import { DEFAULT_PERIODS } from "../../core/headless/data/periods";
 import type { ChartCell } from "../../core/headless/workspace/types";
 
-export type WorkspaceLayoutId = "1x1" | "2x1" | "2x2";
+export type WorkspaceLayoutId =
+  | "1x1"
+  | "2x1"
+  | "1x2"
+  | "2x2"
+  | "3x1"
+  | "1x3"
+  | "3x2"
+  | "2x3";
 export type WorkspaceNavigationDirection = "left" | "right" | "up" | "down";
 
 export interface WorkspaceLayoutDefinition {
@@ -34,6 +42,15 @@ export const WORKSPACE_LAYOUTS: readonly WorkspaceLayoutDefinition[] = [
     cellIds: ["chart-1", "chart-2"],
   },
   {
+    id: "1x2",
+    label: "1 × 2 stack",
+    shortLabel: "1 × 2",
+    description: "Two charts stacked vertically",
+    rows: 2,
+    columns: 1,
+    cellIds: ["chart-1", "chart-2"],
+  },
+  {
     id: "2x2",
     label: "2 × 2 grid",
     shortLabel: "2 × 2",
@@ -41,6 +58,56 @@ export const WORKSPACE_LAYOUTS: readonly WorkspaceLayoutDefinition[] = [
     rows: 2,
     columns: 2,
     cellIds: ["chart-1", "chart-2", "chart-3", "chart-4"],
+  },
+  {
+    id: "3x1",
+    label: "3 × 1 split",
+    shortLabel: "3 × 1",
+    description: "Three charts side by side",
+    rows: 1,
+    columns: 3,
+    cellIds: ["chart-1", "chart-2", "chart-3"],
+  },
+  {
+    id: "1x3",
+    label: "1 × 3 stack",
+    shortLabel: "1 × 3",
+    description: "Three charts stacked vertically",
+    rows: 3,
+    columns: 1,
+    cellIds: ["chart-1", "chart-2", "chart-3"],
+  },
+  {
+    id: "3x2",
+    label: "3 × 2 grid",
+    shortLabel: "3 × 2",
+    description: "Six charts in a wide grid",
+    rows: 2,
+    columns: 3,
+    cellIds: [
+      "chart-1",
+      "chart-2",
+      "chart-3",
+      "chart-4",
+      "chart-5",
+      "chart-6",
+    ],
+  },
+  {
+    id: "2x3",
+    label: "2 × 3 grid",
+    shortLabel: "2 × 3",
+    description: "Six charts in a tall grid",
+    rows: 3,
+    columns: 2,
+    cellIds: [
+      "chart-1",
+      "chart-2",
+      "chart-3",
+      "chart-4",
+      "chart-5",
+      "chart-6",
+    ],
   },
 ];
 
@@ -66,7 +133,7 @@ export interface WorkspaceCellSeed {
   periods?: readonly ChartCell["period"][];
 }
 
-const PREFERRED_CELL_PERIOD_LABELS = ["15m", "1H", "4H", "D"] as const;
+const PREFERRED_CELL_PERIOD_LABELS = ["15m", "1H", "4H", "D", "1m", "W"] as const;
 
 function samePeriod(a: ChartCell["period"], b: ChartCell["period"]): boolean {
   return a.span === b.span && a.type === b.type;
@@ -157,9 +224,200 @@ export function getAdjacentWorkspaceCellId(
   return layout.cellIds[nextRow * layout.columns + nextColumn] ?? null;
 }
 
+export const MIN_WORKSPACE_TRACK_RATIO = 0.12;
+export const WORKSPACE_RESIZE_KEYBOARD_STEP = 0.05;
+
+export interface WorkspaceGridRatios {
+  columns: number[];
+  rows: number[];
+}
+
+export type WorkspaceRatiosSnapshot = Partial<
+  Record<WorkspaceLayoutId, WorkspaceGridRatios>
+>;
+
+const RATIO_EPSILON = 1e-9;
+
+function sumRatios(values: readonly number[]): number {
+  return values.reduce((total, value) => total + value, 0);
+}
+
+export function createEqualWorkspaceTrackRatios(count: number): number[] {
+  if (!Number.isInteger(count) || count <= 0) return [];
+  return Array.from({ length: count }, () => 1 / count);
+}
+
+function enforceMinimumTrackRatios(
+  weights: readonly number[],
+  minimumRatio: number,
+): number[] {
+  const result = Array.from({ length: weights.length }, () => 0);
+  let remainingRatio = 1;
+  let remaining = weights.map((weight, index) => ({ weight, index }));
+
+  while (remaining.length > 0) {
+    const weightSum = remaining.reduce((total, item) => total + item.weight, 0);
+    if (weightSum <= RATIO_EPSILON) {
+      const share = remainingRatio / remaining.length;
+      remaining.forEach((item) => {
+        result[item.index] = share;
+      });
+      break;
+    }
+
+    const constrained = remaining.filter(
+      (item) =>
+        (item.weight / weightSum) * remainingRatio <
+        minimumRatio - RATIO_EPSILON,
+    );
+    if (constrained.length === 0) {
+      remaining.forEach((item) => {
+        result[item.index] = (item.weight / weightSum) * remainingRatio;
+      });
+      break;
+    }
+
+    const constrainedIndexes = new Set<number>();
+    constrained.forEach((item) => {
+      constrainedIndexes.add(item.index);
+      result[item.index] = minimumRatio;
+    });
+    remainingRatio = Math.max(
+      0,
+      remainingRatio - minimumRatio * constrained.length,
+    );
+    remaining = remaining.filter((item) => !constrainedIndexes.has(item.index));
+  }
+
+  const total = sumRatios(result);
+  if (total > RATIO_EPSILON && Math.abs(total - 1) > RATIO_EPSILON) {
+    let largestIndex = 0;
+    result.forEach((value, index) => {
+      if (value > result[largestIndex]) largestIndex = index;
+    });
+    result[largestIndex] += 1 - total;
+  }
+  return result;
+}
+
+export function normalizeWorkspaceTrackRatios(
+  value: unknown,
+  count: number,
+  minimumRatio = MIN_WORKSPACE_TRACK_RATIO,
+): number[] {
+  const fallback = createEqualWorkspaceTrackRatios(count);
+  if (!Number.isInteger(count) || count <= 0) return [];
+  if (!Array.isArray(value) || value.length !== count) return fallback;
+  if (
+    value.some(
+      (entry) =>
+        typeof entry !== "number" || !Number.isFinite(entry) || entry <= 0,
+    )
+  ) {
+    return fallback;
+  }
+
+  const total = sumRatios(value);
+  if (!Number.isFinite(total) || total <= 0) return fallback;
+  const weights = value.map((entry) => entry / total);
+  if (minimumRatio <= 0 || minimumRatio * count >= 1) return weights;
+  return enforceMinimumTrackRatios(weights, minimumRatio);
+}
+
+export function workspaceTrackRatiosEqual(
+  a: readonly number[],
+  b: readonly number[],
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every((value, index) => Math.abs(value - b[index]) < RATIO_EPSILON)
+  );
+}
+
+export function adjustWorkspaceTrackRatios(
+  ratios: readonly number[],
+  separatorIndex: number,
+  delta: number,
+  minimumRatio = MIN_WORKSPACE_TRACK_RATIO,
+): number[] {
+  const normalized = normalizeWorkspaceTrackRatios(
+    ratios,
+    ratios.length,
+    minimumRatio,
+  );
+  if (
+    !Number.isFinite(delta) ||
+    separatorIndex < 0 ||
+    separatorIndex >= normalized.length - 1
+  ) {
+    return normalized;
+  }
+
+  const before = normalized[separatorIndex];
+  const after = normalized[separatorIndex + 1];
+  const effectiveDelta = Math.min(
+    Math.max(delta, minimumRatio - before),
+    after - minimumRatio,
+  );
+  if (Math.abs(effectiveDelta) < RATIO_EPSILON) return normalized;
+
+  const next = [...normalized];
+  next[separatorIndex] = before + effectiveDelta;
+  next[separatorIndex + 1] = after - effectiveDelta;
+  return next;
+}
+
+export function buildWorkspaceGridTemplate(
+  ratios: readonly number[],
+  separatorSizePx: number,
+): string {
+  if (ratios.length === 0) return "";
+  const normalized = normalizeWorkspaceTrackRatios(ratios, ratios.length);
+  const separatorSize = Math.max(0, separatorSizePx);
+  const tracks: string[] = [];
+  normalized.forEach((ratio, index) => {
+    tracks.push(`minmax(0, ${Number(ratio.toFixed(6))}fr)`);
+    if (index < normalized.length - 1) tracks.push(`${separatorSize}px`);
+  });
+  return tracks.join(" ");
+}
+
+export function normalizeWorkspaceRatiosSnapshot(
+  value: unknown,
+): WorkspaceRatiosSnapshot {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const record = value as Record<string, unknown>;
+  const snapshot: WorkspaceRatiosSnapshot = {};
+
+  WORKSPACE_LAYOUTS.forEach((layout) => {
+    const entry = record[layout.id];
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return;
+    const ratios = entry as Record<string, unknown>;
+    snapshot[layout.id] = {
+      columns: normalizeWorkspaceTrackRatios(ratios.columns, layout.columns),
+      rows: normalizeWorkspaceTrackRatios(ratios.rows, layout.rows),
+    };
+  });
+  return snapshot;
+}
+
+export function resolveWorkspaceLayoutRatios(
+  snapshot: WorkspaceRatiosSnapshot | null | undefined,
+  layoutId: WorkspaceLayoutId,
+): WorkspaceGridRatios {
+  const layout = getWorkspaceLayout(layoutId);
+  const entry = snapshot?.[layout.id];
+  return {
+    columns: normalizeWorkspaceTrackRatios(entry?.columns, layout.columns),
+    rows: normalizeWorkspaceTrackRatios(entry?.rows, layout.rows),
+  };
+}
 
 const WORKSPACE_CELL_IDS = new Set(
   WORKSPACE_LAYOUTS.flatMap((layout) => layout.cellIds),
+);
+const MAX_WORKSPACE_CELLS = Math.max(
+  ...WORKSPACE_LAYOUTS.map((layout) => layout.cellIds.length),
 );
 
 function normalizedPersistedSymbol(value: unknown): ChartCell["symbol"] | null {
@@ -204,7 +462,7 @@ export function normalizeWorkspaceCellSnapshot(value: unknown): ChartCell[] {
   const seen = new Set<string>();
   const cells: ChartCell[] = [];
   for (const entry of value) {
-    if (cells.length >= 4) break;
+    if (cells.length >= MAX_WORKSPACE_CELLS) break;
     if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
     const record = entry as Record<string, unknown>;
     if (typeof record.id !== "string" || !WORKSPACE_CELL_IDS.has(record.id)) continue;

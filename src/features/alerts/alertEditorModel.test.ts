@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+import { buildAlertSpec, createAlertDraft, type AlertDraft } from "./alertEditorModel";
+import type { Alert } from "@/core/headless/provider/featureTypes";
+
+function draft(overrides: Partial<AlertDraft> = {}): AlertDraft {
+  return {
+    targetKind: "price",
+    threshold: "100",
+    condition: "crossing_up",
+    channelLower: "",
+    channelUpper: "",
+    indicatorId: "",
+    figureKey: "",
+    candleSource: "live",
+    lookbackBars: "1",
+    frequency: "once",
+    enabled: true,
+    message: "",
+    ...overrides,
+  };
+}
+
+describe("createAlertDraft", () => {
+  it("hydrates advanced candle and channel fields from an alert", () => {
+    const alert: Alert = {
+      id: "a",
+      price: 2,
+      condition: "greater_than",
+      triggered: false,
+      frequency: "repeating",
+      enabled: false,
+      target: { type: "candle", metric: "percent_move", source: "completed", lookbackBars: 5 },
+    };
+    expect(createAlertDraft(alert)).toMatchObject({
+      targetKind: "percent_move",
+      threshold: "2",
+      candleSource: "completed",
+      lookbackBars: "5",
+      frequency: "repeating",
+      enabled: false,
+    });
+
+    const channel: Alert = {
+      id: "c",
+      price: 100,
+      condition: "entering_channel",
+      triggered: false,
+      channel: { lower: 90, upper: 110 },
+    };
+    expect(createAlertDraft(channel)).toMatchObject({
+      channelLower: "90",
+      channelUpper: "110",
+    });
+  });
+
+  it("prefills a right-click price for a new price alert", () => {
+    expect(createAlertDraft(null, 42.5).threshold).toBe("42.5");
+  });
+});
+
+describe("buildAlertSpec", () => {
+  it("builds a default price target and trims the optional message", () => {
+    const result = buildAlertSpec(draft({ message: "  breakout  " }));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.spec).toMatchObject({
+        price: 100,
+        target: { type: "price" },
+        message: "breakout",
+      });
+    }
+  });
+
+  it("builds channel bounds and keeps their midpoint as the legacy finite price field", () => {
+    const result = buildAlertSpec(draft({
+      condition: "leaving_channel",
+      threshold: "ignored",
+      channelLower: "90.5",
+      channelUpper: "110.5",
+    }));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.spec.price).toBeCloseTo(100.5);
+      expect(result.spec.channel).toEqual({ lower: 90.5, upper: 110.5 });
+    }
+  });
+
+  it("rejects malformed channels and channels without valid bounds", () => {
+    expect(buildAlertSpec(draft({
+      condition: "entering_channel",
+      channelLower: "110",
+      channelUpper: "90",
+    })).ok).toBe(false);
+    expect(buildAlertSpec(draft({ condition: "entering_channel" })).ok).toBe(false);
+  });
+
+  it("requires both parts of an indicator target", () => {
+    const missing = buildAlertSpec(draft({ targetKind: "indicator", indicatorId: "sub_RSI_TV" }));
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.errors).toContain("indicator_required");
+
+    const valid = buildAlertSpec(draft({
+      targetKind: "indicator",
+      indicatorId: "sub_RSI_TV",
+      figureKey: "rsi",
+    }));
+    expect(valid.ok).toBe(true);
+  });
+
+  it("validates candle percent lookback as a bounded integer", () => {
+    expect(buildAlertSpec(draft({ targetKind: "percent_move", lookbackBars: "1.5" })).ok).toBe(false);
+    expect(buildAlertSpec(draft({ targetKind: "percent_move", lookbackBars: "0" })).ok).toBe(false);
+    const valid = buildAlertSpec(draft({ targetKind: "percent_move", lookbackBars: "3" }));
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.spec.target).toEqual({
+        type: "candle",
+        metric: "percent_move",
+        source: "live",
+        lookbackBars: 3,
+      });
+    }
+  });
+
+  it("strictly rejects negative volume and non-finite thresholds", () => {
+    expect(buildAlertSpec(draft({ targetKind: "volume", threshold: "-1" })).ok).toBe(false);
+    expect(buildAlertSpec(draft({ threshold: "" })).ok).toBe(false);
+    expect(buildAlertSpec(draft({ threshold: "Infinity" })).ok).toBe(false);
+  });
+});

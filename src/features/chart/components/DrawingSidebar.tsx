@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import { useChartDrawingTools } from "@/features/chart/context/chart-drawing-tools-context";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
-import { Repeat } from "lucide-react";
+import { Palette, Repeat } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -27,6 +27,8 @@ import {
   type ChartToolIconProps,
 } from "./chart-tool-icons";
 import type { FC } from "react";
+import { DrawingPresetDialog } from "@/features/presets/DrawingPresetDialog";
+import { usePresetSnapshot } from "@/features/presets/store";
 
 const CATEGORY_KEYS: Record<string, string> = {
   singleLine: "draw.cat.singleLine",
@@ -76,7 +78,7 @@ function DrawingCategoryPopover({
         }
       }}
     >
-      <Tooltip content={label} side="right" open={open ? false : undefined}>
+      <Tooltip content={label} side="right" disabled={open}>
         <PopoverTrigger asChild>
           <Button
             variant={hasActive ? "secondary" : "ghost"}
@@ -153,6 +155,9 @@ export function DrawingSidebar() {
 
   // Track the most recently selected tool per category so the button icon updates to that tool
   const [lastSelectedCategoryTool, setLastSelectedCategoryTool] = useState<Record<string, string>>({});
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const presetLibrary = usePresetSnapshot();
+  const hasActivePreset = presetLibrary.activeDrawingPresetId !== null;
 
   const handleSelectTool = (categoryKey: string, toolName: string) => {
     setLastSelectedCategoryTool((prev) => ({ ...prev, [categoryKey]: toolName }));
@@ -333,6 +338,24 @@ export function DrawingSidebar() {
         </Button>
       </Tooltip>
 
+      {/* Drawing style presets */}
+      <Tooltip content={t("presets.sidebarTooltip")} side="right">
+        <Button
+          variant="ghost"
+          size="icon"
+          className={cn(
+            "h-9 w-9 shrink-0 rounded-[6px] transition-colors",
+            hasActivePreset
+              ? "bg-primary/15 text-primary hover:bg-primary/20"
+              : "text-muted-foreground hover:bg-accent/80 hover:text-foreground",
+          )}
+          aria-label={t("presets.sidebarTooltip")}
+          onClick={() => setPresetsOpen(true)}
+        >
+          <Palette className="size-[18px]" />
+        </Button>
+      </Tooltip>
+
       {/* Remove All Drawings */}
       <Tooltip content={t("draw.removeAll")} side="right">
         <Button
@@ -344,6 +367,7 @@ export function DrawingSidebar() {
           <ChartTrashIcon className="size-[19px]" />
         </Button>
       </Tooltip>
+      <DrawingPresetDialog open={presetsOpen} onOpenChange={setPresetsOpen} target={null} />
     </aside>
   );
 }

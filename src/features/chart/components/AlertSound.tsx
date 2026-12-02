@@ -7,7 +7,7 @@ import {
 
 let sharedAudioContext: AudioContext | null = null;
 
-function playAlertBeep() {
+export function playAlertSound() {
   void (async () => {
     try {
       const Ctx =
@@ -53,6 +53,22 @@ function showBrowserNotification(alert: Parameters<typeof formatAlertNotificatio
   }
 }
 
+/** Raise one explicit user-initiated test notification. Returns false when unavailable. */
+export function testAlertNotification(title: string, body: string): boolean {
+  try {
+    if (getAlertNotificationPermission() !== "granted") return false;
+    const notification = new window.Notification(title, {
+      body,
+      tag: "tickharbor-alert-test",
+      silent: true,
+    });
+    notification.onclick = () => window.focus();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Plays a short beep and, when permission was explicitly granted in the alerts
  * dialog, raises a browser notification whenever a price alert fires.
@@ -65,7 +81,7 @@ export function AlertSound() {
   useEffect(
     () =>
       onAlertTriggered((alert) => {
-        playAlertBeep();
+        playAlertSound();
         showBrowserNotification(alert);
       }),
     [onAlertTriggered],

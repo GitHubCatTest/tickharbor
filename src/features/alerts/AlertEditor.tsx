@@ -1,0 +1,431 @@
+import { useEffect, useId, useMemo, useState } from "react";
+import { Check, X } from "lucide-react";
+import { useKlinechartsUI, useAlerts } from "@/core/headless";
+import type { Alert, AlertCondition } from "@/core/headless/provider/featureTypes";
+import { isAlertChannelCondition } from "@/core/headless/provider/featureTypes";
+import { useChartT } from "@/features/chart/hooks/use-chart-t";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
+import {
+  buildAlertSpec,
+  createAlertDraft,
+  type AlertDraft,
+  type AlertEditorTargetKind,
+} from "./alertEditorModel";
+
+interface AlertEditorProps {
+  editingAlert: Alert | null;
+  initialPrice?: number | null;
+  onCancelEdit: () => void;
+  onSaved: () => void;
+}
+
+interface IndicatorOption {
+  id: string;
+  label: string;
+  figures: string[];
+}
+
+const selectClass =
+  "h-8 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-not-allowed disabled:opacity-50";
+
+const labelClass = "grid gap-1 text-[11px] font-medium text-muted-foreground";
+
+const CROSSING_CONDITIONS: AlertCondition[] = ["crossing_up", "crossing_down", "crossing"];
+const CHANNEL_CONDITIONS: AlertCondition[] = ["entering_channel", "leaving_channel"];
+const EDGE_CONDITIONS: AlertCondition[] = ["greater_than", "less_than"];
+
+function conditionLabelKey(condition: AlertCondition): string {
+  switch (condition) {
+    case "crossing_up": return "al.crossingUp";
+    case "crossing_down": return "al.crossingDown";
+    case "crossing": return "al.crossing";
+    case "greater_than": return "al.greaterThan";
+    case "less_than": return "al.lessThan";
+    case "entering_channel": return "al.enteringChannel";
+    case "leaving_channel": return "al.leavingChannel";
+  }
+}
+
+function validationFallback(code: string): string {
+  switch (code) {
+    case "price_finite": return "Enter a finite threshold.";
+    case "condition_invalid": return "Choose a valid alert condition.";
+    case "frequency_invalid": return "Choose a valid alert frequency.";
+    case "target_invalid": return "The alert target is invalid.";
+    case "channel_required": return "Channel alerts need lower and upper bounds.";
+    case "channel_invalid": return "Channel lower bound must be below the upper bound.";
+    case "channel_unexpected": return "A channel is only valid for channel conditions.";
+    case "channel_target_invalid": return "Channels are available for price and indicator targets.";
+    case "indicator_required": return "Choose an indicator and figure.";
+    case "lookback_invalid": return "Lookback must be a whole number of bars.";
+    case "volume_threshold_range": return "Volume threshold is outside the supported range.";
+    case "percent_threshold_range": return "Percentage threshold is outside the supported range.";
+    default: return "The alert definition is invalid.";
+  }
+}
+
+export function AlertEditor({
+  editingAlert,
+  initialPrice,
+  onCancelEdit,
+  onSaved,
+}: AlertEditorProps) {
+  const { t } = useChartT();
+  const { state } = useKlinechartsUI();
+  const { addAlert, updateAlert } = useAlerts();
+  const [draft, setDraft] = useState<AlertDraft>(() => createAlertDraft(editingAlert, initialPrice));
+  const [formErrors, setFormErrors] = useState<string[]>([]);
+  const idPrefix = useId();
+  const editingId = editingAlert?.id ?? null;
+
+  const tt = (key: string, fallback: string) => t(key, { defaultValue: fallback });
+
+  useEffect(() => {
+    setDraft(createAlertDraft(editingAlert, initialPrice));
+    setFormErrors([]);
+    // Reset only when another alert is selected for editing (or edit mode is
+    // closed); trigger-history updates must not erase half-typed edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingId, initialPrice]);
+
+  const indicatorOptions = useMemo<IndicatorOption[]>(() => {
+    const seen = new Set<string>();
+    const indicators = state.chart?.getIndicators() ?? [];
+    return indicators.flatMap((indicator) => {
+      if (!indicator.id || seen.has(indicator.id)) return [];
+      seen.add(indicator.id);
+      const figures = [
+        ...new Set(
+          (indicator.figures ?? [])
+            .map((figure) => figure.key)
+            .filter((key): key is string => typeof key === "string" && key.length > 0),
+        ),
+      ];
+      return [{
+        id: indicator.id,
+        label: `${indicator.shortName || indicator.name} · ${indicator.id}`,
+        figures,
+      }];
+    });
+  }, [state.chart, state.mainIndicators, state.subIndicators]);
+
+  const selectedIndicator = indicatorOptions.find((option) => option.id === draft.indicatorId);
+  const figureOptions = selectedIndicator?.figures ?? [];
+  const channelCondition = isAlertChannelCondition(draft.condition);
+  const candleTarget = draft.targetKind === "percent_move" || draft.targetKind === "volume";
+  const conditionOptions = candleTarget
+    ? [...CROSSING_CONDITIONS, ...EDGE_CONDITIONS]
+    : [...CROSSING_CONDITIONS, ...EDGE_CONDITIONS, ...CHANNEL_CONDITIONS];
+
+  const patchDraft = (patch: Partial<AlertDraft>) => {
+    setDraft((current) => ({ ...current, ...patch }));
+    setFormErrors([]);
+  };
+
+  const changeTargetKind = (targetKind: AlertEditorTargetKind) => {
+    const first = indicatorOptions[0];
+    setDraft((current) => ({
+      ...current,
+      targetKind,
+      condition:
+        (targetKind === "percent_move" || targetKind === "volume") &&
+        isAlertChannelCondition(current.condition)
+          ? "crossing_up"
+          : current.condition,
+      indicatorId:
+        targetKind === "indicator"
+          ? current.indicatorId || first?.id || ""
+          : current.indicatorId,
+      figureKey:
+        targetKind === "indicator"
+          ? current.figureKey || first?.figures[0] || ""
+          : current.figureKey,
+    }));
+    setFormErrors([]);
+  };
+
+  const validationText = (code: string) =>
+    tt(`al.validation.${code}`, validationFallback(code));
+
+  const submit = () => {
+    const built = buildAlertSpec(draft);
+    if (!built.ok) {
+      setFormErrors(built.errors);
+      return;
+    }
+    const { spec } = built;
+    const ok = editingAlert
+      ? updateAlert(editingAlert.id, {
+          price: spec.price,
+          condition: spec.condition,
+          frequency: spec.frequency,
+          enabled: spec.enabled,
+          message: spec.message,
+          target: spec.target,
+          channel: spec.channel,
+        })
+      : addAlert(
+          spec.price,
+          spec.condition,
+          spec.message,
+          undefined,
+          spec.target,
+          {
+            frequency: spec.frequency,
+            enabled: spec.enabled,
+            channel: spec.channel,
+          },
+        ) !== "";
+    if (!ok) {
+      setFormErrors(["definition_rejected"]);
+      return;
+    }
+    setFormErrors([]);
+    onSaved();
+  };
+
+  const thresholdLabel =
+    draft.targetKind === "percent_move"
+      ? tt("al.percentThreshold", "Move %")
+      : draft.targetKind === "volume"
+        ? tt("al.volumeThreshold", "Volume")
+        : tt("al.pricePh", "Price");
+
+  return (
+    <form
+      className="space-y-2 rounded-md border border-border bg-muted/20 p-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+    >
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <label className={labelClass} htmlFor={`${idPrefix}-target`}>
+          {tt("al.target", "Target")}
+          <select
+            id={`${idPrefix}-target`}
+            value={draft.targetKind}
+            onChange={(event) => changeTargetKind(event.target.value as AlertEditorTargetKind)}
+            className={selectClass}
+          >
+            <option value="price" className="bg-popover">{tt("al.targetPrice", "Price")}</option>
+            <option value="indicator" className="bg-popover">{tt("al.targetIndicator", "Indicator")}</option>
+            <option value="percent_move" className="bg-popover">{tt("al.targetPercentMove", "Candle move %")}</option>
+            <option value="volume" className="bg-popover">{tt("al.targetVolume", "Candle volume")}</option>
+          </select>
+        </label>
+
+        <label className={labelClass} htmlFor={`${idPrefix}-condition`}>
+          {tt("al.condition", "Condition")}
+          <select
+            id={`${idPrefix}-condition`}
+            value={draft.condition}
+            onChange={(event) => patchDraft({ condition: event.target.value as AlertCondition })}
+            className={selectClass}
+          >
+            {conditionOptions.map((condition) => (
+              <option key={condition} value={condition} className="bg-popover">
+                {tt(conditionLabelKey(condition), condition)}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {channelCondition ? (
+          <>
+            <label className={labelClass} htmlFor={`${idPrefix}-channel-lower`}>
+              {tt("al.channelLower", "Channel lower")}
+              <Input
+                id={`${idPrefix}-channel-lower`}
+                type="number"
+                step="any"
+                value={draft.channelLower}
+                onChange={(event) => patchDraft({ channelLower: event.target.value })}
+                className="h-8 text-xs"
+              />
+            </label>
+            <label className={labelClass} htmlFor={`${idPrefix}-channel-upper`}>
+              {tt("al.channelUpper", "Channel upper")}
+              <Input
+                id={`${idPrefix}-channel-upper`}
+                type="number"
+                step="any"
+                value={draft.channelUpper}
+                onChange={(event) => patchDraft({ channelUpper: event.target.value })}
+                className="h-8 text-xs"
+              />
+            </label>
+          </>
+        ) : (
+          <label className={labelClass} htmlFor={`${idPrefix}-threshold`}>
+            {thresholdLabel}
+            <Input
+              id={`${idPrefix}-threshold`}
+              type="number"
+              step="any"
+              value={draft.threshold}
+              onChange={(event) => patchDraft({ threshold: event.target.value })}
+              className="h-8 text-xs"
+              aria-invalid={formErrors.length > 0 || undefined}
+            />
+          </label>
+        )}
+
+        <label className={labelClass} htmlFor={`${idPrefix}-frequency`}>
+          {tt("al.frequency", "Frequency")}
+          <select
+            id={`${idPrefix}-frequency`}
+            value={draft.frequency}
+            onChange={(event) => patchDraft({ frequency: event.target.value as AlertDraft["frequency"] })}
+            className={selectClass}
+          >
+            <option value="once" className="bg-popover">{tt("al.once", "Once")}</option>
+            <option value="repeating" className="bg-popover">{tt("al.repeating", "Repeating")}</option>
+          </select>
+        </label>
+      </div>
+
+      {draft.targetKind === "indicator" && (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label className={labelClass} htmlFor={`${idPrefix}-indicator`}>
+            {tt("al.indicator", "Indicator")}
+            {indicatorOptions.length > 0 ? (
+              <select
+                id={`${idPrefix}-indicator`}
+                value={draft.indicatorId}
+                onChange={(event) => {
+                  const next = indicatorOptions.find((option) => option.id === event.target.value);
+                  patchDraft({
+                    indicatorId: event.target.value,
+                    figureKey: next?.figures[0] ?? draft.figureKey,
+                  });
+                }}
+                className={selectClass}
+              >
+                {!indicatorOptions.some((option) => option.id === draft.indicatorId) && (
+                  <option value={draft.indicatorId} className="bg-popover">
+                    {draft.indicatorId || tt("al.selectIndicator", "Select indicator")}
+                  </option>
+                )}
+                {indicatorOptions.map((option) => (
+                  <option key={option.id} value={option.id} className="bg-popover">
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                id={`${idPrefix}-indicator`}
+                value={draft.indicatorId}
+                onChange={(event) => patchDraft({ indicatorId: event.target.value })}
+                placeholder="sub_RSI_TV"
+                className="h-8 font-mono text-xs"
+              />
+            )}
+          </label>
+          <label className={labelClass} htmlFor={`${idPrefix}-figure`}>
+            {tt("al.figure", "Figure")}
+            {figureOptions.length > 0 ? (
+              <select
+                id={`${idPrefix}-figure`}
+                value={draft.figureKey}
+                onChange={(event) => patchDraft({ figureKey: event.target.value })}
+                className={selectClass}
+              >
+                {!figureOptions.includes(draft.figureKey) && (
+                  <option value={draft.figureKey} className="bg-popover">
+                    {draft.figureKey || tt("al.selectFigure", "Select figure")}
+                  </option>
+                )}
+                {figureOptions.map((figure) => (
+                  <option key={figure} value={figure} className="bg-popover">{figure}</option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                id={`${idPrefix}-figure`}
+                value={draft.figureKey}
+                onChange={(event) => patchDraft({ figureKey: event.target.value })}
+                placeholder="rsi"
+                className="h-8 font-mono text-xs"
+              />
+            )}
+          </label>
+        </div>
+      )}
+
+      {candleTarget && (
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+          <label className={labelClass} htmlFor={`${idPrefix}-candle-source`}>
+            {tt("al.candleSource", "Candle")}
+            <select
+              id={`${idPrefix}-candle-source`}
+              value={draft.candleSource}
+              onChange={(event) => patchDraft({ candleSource: event.target.value as AlertDraft["candleSource"] })}
+              className={selectClass}
+            >
+              <option value="live" className="bg-popover">{tt("al.liveCandle", "Live / forming")}</option>
+              <option value="completed" className="bg-popover">{tt("al.completedCandle", "Latest completed")}</option>
+            </select>
+          </label>
+          {draft.targetKind === "percent_move" && (
+            <label className={labelClass} htmlFor={`${idPrefix}-lookback`}>
+              {tt("al.lookback", "Lookback bars")}
+              <Input
+                id={`${idPrefix}-lookback`}
+                type="number"
+                min={1}
+                step={1}
+                value={draft.lookbackBars}
+                onChange={(event) => patchDraft({ lookbackBars: event.target.value })}
+                className="h-8 text-xs"
+              />
+            </label>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        <label className={cn(labelClass, "flex-1")} htmlFor={`${idPrefix}-message`}>
+          {tt("al.msgPh", "Message (optional)")}
+          <Input
+            id={`${idPrefix}-message`}
+            value={draft.message}
+            onChange={(event) => patchDraft({ message: event.target.value })}
+            className="h-8 text-xs"
+            maxLength={500}
+          />
+        </label>
+        <label className="flex h-8 items-center gap-2 text-xs text-muted-foreground" htmlFor={`${idPrefix}-enabled`}>
+          <Switch
+            id={`${idPrefix}-enabled`}
+            size="sm"
+            checked={draft.enabled}
+            onCheckedChange={(enabled) => patchDraft({ enabled })}
+          />
+          {tt("al.enabled", "Enabled")}
+        </label>
+        {editingAlert && (
+          <Button type="button" variant="ghost" size="sm" onClick={onCancelEdit}>
+            <X className="size-3.5" /> {tt("al.cancelEdit", "Cancel")}
+          </Button>
+        )}
+        <Button type="submit" size="sm">
+          <Check className="size-3.5" />
+          {editingAlert ? tt("al.saveAlert", "Save alert") : tt("al.addAlert", "Add alert")}
+        </Button>
+      </div>
+
+      {formErrors.length > 0 && (
+        <div role="alert" className="space-y-0.5 text-xs text-destructive">
+          {formErrors.map((error) => (
+            <div key={error}>{validationText(error)}</div>
+          ))}
+        </div>
+      )}
+    </form>
+  );
+}

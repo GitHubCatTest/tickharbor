@@ -4,7 +4,7 @@ import {
 } from "./accounting";
 import {
   clonePaperTradingState,
-  isPaperTradingState,
+  migratePaperTradingState,
 } from "./persistence";
 import type {
   PaperAccountSummary,
@@ -18,6 +18,7 @@ import type {
   PaperTradingOrder,
   PaperTradingPersistenceAdapter,
   PaperTradingState,
+  PersistedPaperTradingState,
   PaperTradingValidationIssue,
   PaperTrade,
 } from "./types";
@@ -26,6 +27,7 @@ import {
   isPositiveFinite,
   normalizeAmount,
   normalizePrice,
+  orderTypeIsMarketLike,
   PRICE_EPSILON,
   validateOrderShape,
   validatePaperTradingConfig,
@@ -40,7 +42,7 @@ const DEFAULT_CONFIG: PaperTradingConfig = {
 };
 
 interface PaperTradingStateDraft {
-  version: 1;
+  version: 2;
   initialCashBalance: number;
   cashBalance: number;
   realizedPnl: number;
@@ -50,13 +52,24 @@ interface PaperTradingStateDraft {
   positionHistory: PaperPositionHistoryEntry[];
   trades: PaperTrade[];
   marketPrices: Record<string, number>;
+  latestCandleTimestamps: Record<string, number>;
   createdAt: number;
   updatedAt: number;
 }
 
+interface CandleInput {
+  timestamp?: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+type TriggerDirection = "up" | "down";
+
 function stateToDraft(state: PaperTradingState): PaperTradingStateDraft {
   return {
-    version: 1,
+    version: 2,
     initialCashBalance: state.initialCashBalance,
     cashBalance: state.cashBalance,
     realizedPnl: state.realizedPnl,
@@ -66,6 +79,7 @@ function stateToDraft(state: PaperTradingState): PaperTradingStateDraft {
     positionHistory: state.positionHistory.map((entry) => ({ ...entry })),
     trades: state.trades.map((trade) => ({ ...trade })),
     marketPrices: { ...state.marketPrices },
+    latestCandleTimestamps: { ...state.latestCandleTimestamps },
     createdAt: state.createdAt,
     updatedAt: state.updatedAt,
   };
@@ -73,7 +87,7 @@ function stateToDraft(state: PaperTradingState): PaperTradingStateDraft {
 
 function createInitialState(initialCash: number, timestamp: number): PaperTradingState {
   return {
-    version: 1,
+    version: 2,
     initialCashBalance: initialCash,
     cashBalance: initialCash,
     realizedPnl: 0,
@@ -83,6 +97,7 @@ function createInitialState(initialCash: number, timestamp: number): PaperTradin
     positionHistory: [],
     trades: [],
     marketPrices: {},
+    latestCandleTimestamps: {},
     createdAt: timestamp,
     updatedAt: timestamp,
   };
@@ -98,6 +113,88 @@ function createDefaultIdFactory(): () => string {
         : Math.random().toString(36).slice(2, 10);
     return `${Date.now().toString(36)}-${counter.toString(36)}-${random}`;
   };
+}
+
+function fixedTriggerDirection(order: PaperTradingOrder): TriggerDirection | null {
+  if (order.type === "stop-market" || order.type === "stop-limit") {
+    return order.side === "sell" ? "down" : "up";
+  }
+  if (order.type === "take-profit-market" || order.type === "take-profit-limit") {
+    return order.side === "sell" ? "up" : "down";
+  }
+  return null;
+}
+
+function crossesFixedTrigger(order: PaperTradingOrder, price: number): boolean {
+  const direction = fixedTriggerDirection(order);
+  if (!direction || order.triggerPrice == null) return false;
+  return direction === "up"
+    ? price + PRICE_EPSILON >= order.triggerPrice
+    : price <= order.triggerPrice + PRICE_EPSILON;
+}
+
+function candleCrossesFixedTrigger(
+  order: PaperTradingOrder,
+  candle: Required<CandleInput>,
+): boolean {
+  const direction = fixedTriggerDirection(order);
+  if (!direction || order.triggerPrice == null) return false;
+  return direction === "up"
+    ? candle.high + PRICE_EPSILON >= order.triggerPrice
+    : candle.low <= order.triggerPrice + PRICE_EPSILON;
+}
+
+function isFixedTakeProfitFamily(order: PaperTradingOrder): boolean {
+  return order.type === "take-profit-market" || order.type === "take-profit-limit";
+}
+
+function gapAwareReferencePrice(
+  direction: TriggerDirection,
+  triggerPrice: number,
+  open: number,
+): number {
+  return direction === "up"
+    ? Math.max(triggerPrice, open)
+    : Math.min(triggerPrice, open);
+}
+
+function calculateTrailingStopPrice(
+  side: "buy" | "sell",
+  referencePrice: number,
+  trailingAmount?: number,
+  trailingPercent?: number,
+): number {
+  if (trailingAmount != null) {
+    return normalizePrice(
+      side === "sell" ? referencePrice - trailingAmount : referencePrice + trailingAmount,
+    );
+  }
+  const percent = trailingPercent ?? 0;
+  return normalizePrice(
+    side === "sell" ? referencePrice * (1 - percent) : referencePrice * (1 + percent),
+  );
+}
+
+function trailingStopTriggersCandle(
+  order: PaperTradingOrder,
+  candle: Required<CandleInput>,
+): boolean {
+  if (order.type !== "trailing-stop-market") return false;
+  const stop =
+    order.trailingStopPrice ??
+    calculateTrailingStopPrice(
+      order.side,
+      candle.open,
+      order.trailingAmount,
+      order.trailingPercent,
+    );
+  return order.side === "sell"
+    ? candle.low <= stop + PRICE_EPSILON
+    : candle.high + PRICE_EPSILON >= stop;
+}
+
+function orderActivityTime(order: PaperTradingOrder): number {
+  return order.workingAt ?? order.createdAt;
 }
 
 export class PaperTradingError extends Error {
@@ -120,10 +217,21 @@ export class PaperTradingError extends Error {
  * - realized PnL is reported net of allocated entry and exit fees;
  * - positions are netted one-per-symbol rather than carried as overlapping
  *   long/short lots;
- * - resting limit orders do not escrow cash. Each trigger is revalidated
- *   against current free cash and rejected if the account can no longer fund it;
+ * - resting orders do not escrow cash. Each trigger is revalidated against
+ *   current free cash and rejected if the account can no longer fund it;
  * - there is no liquidation engine. Orders that would push free cash negative
  *   are rejected by validation.
+ *
+ * Advanced order simulation is deliberately local and conservative. Stop and
+ * take-profit triggers use only the side-based semantics documented in
+ * types.ts. Exact price updates are treated as contemporaneous trigger events.
+ * OHLC candles are accepted only in strictly increasing timestamp order, and a
+ * resting order may use a candle's high/low only when that candle starts at or
+ * after the order became active. Candle timestamps therefore must represent
+ * bar-open time in the same clock used for order timestamps. Triggered
+ * stop/take-profit limits never fill from the same candle that activated them,
+ * because OHLC data cannot prove whether the limit was reachable after the
+ * trigger. These are paper-fill approximations, not exchange execution claims.
  */
 export class PaperTradingEngine {
   private state: PaperTradingState;
@@ -151,17 +259,19 @@ export class PaperTradingEngine {
     this.now = options.now ?? (() => Date.now());
     this.persistence = options.persistence;
 
-    let persisted: PaperTradingState | null = null;
+    let persisted: PersistedPaperTradingState | null = null;
     try {
       persisted = this.persistence?.load() ?? null;
     } catch {
       persisted = null;
     }
 
-    if (persisted && isPaperTradingState(persisted)) {
-      this.state = clonePaperTradingState(persisted);
-    } else if (options.initialState && isPaperTradingState(options.initialState)) {
-      this.state = clonePaperTradingState(options.initialState);
+    const migratedPersisted = migratePaperTradingState(persisted);
+    const migratedInitial = migratePaperTradingState(options.initialState);
+    if (migratedPersisted) {
+      this.state = migratedPersisted;
+    } else if (migratedInitial) {
+      this.state = migratedInitial;
     } else {
       this.state = createInitialState(this.config.initialCash, this.now());
     }
@@ -207,13 +317,36 @@ export class PaperTradingEngine {
     if (issues.length > 0) throw new PaperTradingError(issues);
 
     const draft = stateToDraft(this.state);
+    const parent = input.parentOrderId
+      ? draft.orders.find((candidate) => candidate.id === input.parentOrderId)
+      : undefined;
+    const initializeTrailing =
+      input.type === "trailing-stop-market" && isPositiveFinite(marketPrice);
     const order: PaperTradingOrder = {
       id: this.nextId("ord"),
       symbol: input.symbol,
       side: input.side,
       type: input.type,
       quantity: input.quantity,
-      limitPrice: input.type === "limit" ? input.limitPrice : undefined,
+      limitPrice: "limitPrice" in input ? input.limitPrice : undefined,
+      triggerPrice: "triggerPrice" in input ? input.triggerPrice : undefined,
+      trailingAmount: input.type === "trailing-stop-market" ? input.trailingAmount : undefined,
+      trailingPercent: input.type === "trailing-stop-market" ? input.trailingPercent : undefined,
+      trailingReferencePrice: initializeTrailing ? marketPrice : undefined,
+      trailingStopPrice: initializeTrailing
+        ? calculateTrailingStopPrice(
+            input.side,
+            marketPrice,
+            input.type === "trailing-stop-market" ? input.trailingAmount : undefined,
+            input.type === "trailing-stop-market" ? input.trailingPercent : undefined,
+          )
+        : undefined,
+      workingAt:
+        input.parentOrderId && parent?.status === "filled" ? timestamp : undefined,
+      reduceOnly: input.reduceOnly,
+      postOnly: input.postOnly,
+      ocoGroupId: input.ocoGroupId,
+      parentOrderId: input.parentOrderId,
       status: "open",
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -224,22 +357,7 @@ export class PaperTradingEngine {
 
     if (isPositiveFinite(marketPrice)) {
       draft.marketPrices[input.symbol] = marketPrice;
-    }
-
-    if (input.type === "market") {
-      if (!isPositiveFinite(marketPrice)) {
-        throw new PaperTradingError([
-          { code: "market-price-required", message: "A market price is required." },
-        ]);
-      }
-      const fillPrice = this.marketExecutionPrice(input.side, marketPrice);
-      this.applyFill(draft, order.id, fillPrice, timestamp);
-      draft.marketPrices[input.symbol] = marketPrice;
-    } else if (
-      isPositiveFinite(marketPrice) &&
-      this.isLimitMarketable(input.side, input.limitPrice, marketPrice)
-    ) {
-      this.applyFill(draft, order.id, marketPrice, timestamp);
+      this.processOrderAtPrice(draft, order.id, marketPrice, timestamp);
     }
 
     draft.updatedAt = timestamp;
@@ -253,15 +371,12 @@ export class PaperTradingEngine {
       throw new Error(`Order ${orderId} is not open and cannot be cancelled.`);
     }
     const draft = stateToDraft(this.state);
-    const index = draft.orders.findIndex((order) => order.id === orderId);
-    draft.orders[index] = {
-      ...draft.orders[index],
-      status: "cancelled",
-      updatedAt: timestamp,
-    };
+    this.cancelOrderCascade(draft, [orderId], timestamp);
     draft.updatedAt = timestamp;
     this.commit(draft);
-    return draft.orders[index];
+    const cancelled = draft.orders.find((order) => order.id === orderId);
+    if (!cancelled) throw new Error(`Order ${orderId} was not found.`);
+    return cancelled;
   }
 
   closePosition(
@@ -280,6 +395,7 @@ export class PaperTradingEngine {
         symbol: normalizedSymbol,
         side: position.side === "long" ? "sell" : "buy",
         quantity: position.quantity,
+        reduceOnly: true,
       },
       marketPrice,
       timestamp,
@@ -287,8 +403,11 @@ export class PaperTradingEngine {
   }
 
   /**
-   * Mark a symbol and fill resting limits that the price touches. Buy limits
-   * fill at or below their limit; sell limits fill at or above theirs.
+   * Mark a symbol and process resting orders against one contemporaneous price.
+   * Buy limits fill at or below their limit; sell limits fill at or above theirs.
+   * Triggered market orders use this exact observed price plus configured adverse
+   * slippage. Processing follows order creation time so earlier orders receive
+   * first opportunity to consume account buying power.
    */
   processPriceUpdate(
     symbol: string,
@@ -298,18 +417,13 @@ export class PaperTradingEngine {
     const normalizedSymbol = symbol.trim().toUpperCase();
     this.assertSymbolAndPrice(normalizedSymbol, price);
 
-    const triggeredIds = this.state.orders
-      .filter(
-        (order) =>
-          order.status === "open" &&
-          order.symbol === normalizedSymbol &&
-          this.isLimitMarketable(order.side, order.limitPrice ?? 0, price),
-      )
+    const candidates = this.state.orders
+      .filter((order) => order.status === "open" && order.symbol === normalizedSymbol)
       .sort((a, b) => a.createdAt - b.createdAt)
       .map((order) => order.id);
 
     if (
-      triggeredIds.length === 0 &&
+      candidates.length === 0 &&
       this.state.marketPrices[normalizedSymbol] === price
     ) {
       return [];
@@ -317,17 +431,11 @@ export class PaperTradingEngine {
 
     const draft = stateToDraft(this.state);
     const filled: PaperTradingOrder[] = [];
-    for (const orderId of triggeredIds) {
-      const order = draft.orders.find((candidate) => candidate.id === orderId);
-      if (!order || order.status !== "open") continue;
-      const input = this.orderToInput(order);
-      const issues = this.validateOrderForState(draft, input, price);
-      if (issues.length > 0) {
-        this.rejectOrder(draft, orderId, issues, timestamp);
-      } else {
-        this.applyFill(draft, orderId, price, timestamp);
-        const filledOrder = draft.orders.find((candidate) => candidate.id === orderId);
-        if (filledOrder) filled.push({ ...filledOrder });
+    for (const orderId of candidates) {
+      this.processOrderAtPrice(draft, orderId, price, timestamp);
+      const processed = draft.orders.find((candidate) => candidate.id === orderId);
+      if (processed?.status === "filled" && processed.filledAt === timestamp) {
+        filled.push({ ...processed });
       }
     }
 
@@ -338,66 +446,126 @@ export class PaperTradingEngine {
   }
 
   /**
-   * Fill resting limits from an OHLC candle. If the open gaps through a limit,
-   * the open is used as the better executable price; otherwise the limit price
-   * is used. Candle path ambiguity inside the bar is intentionally not guessed.
+   * Fill resting orders from one chronological OHLC candle.
+   *
+   * The candle timestamp is interpreted as bar-open time. To avoid retroactive
+   * lookahead, high/low triggers are considered only for orders active at that
+   * bar open; equality is allowed because it means the order existed when the
+   * bar started. Candles must be strictly increasing per symbol. If the open
+   * gaps through a limit or trigger, the open is used as the executable reference;
+   * otherwise the limit/trigger price is used. Candle path ambiguity inside the
+   * bar is intentionally not guessed: newly triggered limit orders rest until a
+   * later candle or exact price update. If both sides of a reduce-only OCO
+   * bracket trigger in one candle, a marketable stop leg is processed before
+   * take-profit legs as a deterministic conservative tie-break; exact sequencing
+   * remains unknowable from OHLC data. Aggregate candle fills are stamped at the
+   * bar-open timestamp supplied by the caller.
    */
-  processCandle(
-    symbol: string,
-    candle: {
-      timestamp?: number;
-      open: number;
-      high: number;
-      low: number;
-      close: number;
-    },
-  ): PaperTradingOrder[] {
+  processCandle(symbol: string, candle: CandleInput): PaperTradingOrder[] {
     const normalizedSymbol = symbol.trim().toUpperCase();
     this.assertSymbolAndPrice(normalizedSymbol, candle.close);
     if (
       !isPositiveFinite(candle.open) ||
       !isPositiveFinite(candle.high) ||
       !isPositiveFinite(candle.low) ||
-      candle.high + PRICE_EPSILON < candle.low
+      candle.high + PRICE_EPSILON < candle.low ||
+      candle.high + PRICE_EPSILON < Math.max(candle.open, candle.close) ||
+      candle.low - PRICE_EPSILON > Math.min(candle.open, candle.close)
     ) {
       throw new Error("Candle open/high/low/close must be positive and consistent.");
     }
     const timestamp = candle.timestamp ?? this.now();
-
-    const candidates = this.state.orders
-      .filter((order) => order.status === "open" && order.symbol === normalizedSymbol)
-      .sort((a, b) => a.createdAt - b.createdAt);
-    const draft = stateToDraft(this.state);
-    const filled: PaperTradingOrder[] = [];
-
-    for (const candidate of candidates) {
-      const order = draft.orders.find((item) => item.id === candidate.id);
-      if (!order || order.status !== "open" || order.limitPrice == null) continue;
-      const triggered =
-        order.side === "buy"
-          ? candle.low <= order.limitPrice + PRICE_EPSILON
-          : candle.high + PRICE_EPSILON >= order.limitPrice;
-      if (!triggered) continue;
-
-      const fillPrice =
-        order.side === "buy"
-          ? Math.min(order.limitPrice, candle.open)
-          : Math.max(order.limitPrice, candle.open);
-      const issues = this.validateOrderForState(
-        draft,
-        this.orderToInput(order),
-        fillPrice,
+    if (!Number.isFinite(timestamp) || timestamp < 0) {
+      throw new Error("Candle timestamp must be a non-negative finite number.");
+    }
+    const latest = this.state.latestCandleTimestamps[normalizedSymbol];
+    if (latest != null && timestamp <= latest) {
+      throw new Error(
+        `Candles for ${normalizedSymbol} must be processed in strictly increasing timestamp order.`,
       );
-      if (issues.length > 0) {
-        this.rejectOrder(draft, order.id, issues, timestamp);
-      } else {
-        this.applyFill(draft, order.id, fillPrice, timestamp);
-        const filledOrder = draft.orders.find((item) => item.id === order.id);
-        if (filledOrder) filled.push({ ...filledOrder });
+    }
+    const normalizedCandle: Required<CandleInput> = {
+      timestamp,
+      open: candle.open,
+      high: candle.high,
+      low: candle.low,
+      close: candle.close,
+    };
+
+    // Children activated by a parent fill inside this same candle are not
+    // allowed to consume that candle's high/low: the aggregate bar cannot prove
+    // they were active early enough. They become eligible on the next candle.
+    const workingOrders = this.state.orders.filter(
+      (order) =>
+        order.status === "open" &&
+        order.symbol === normalizedSymbol &&
+        this.isOrderWorking(this.state, order),
+    );
+
+    // OHLC data cannot sequence simultaneous bracket exits. For reduce-only OCO
+    // groups, process a triggered stop-market leg before triggered take-profit
+    // legs so the deterministic tie-break is conservative rather than dependent
+    // on ticket creation order. Other ordering remains creation-time order.
+    const conservativeStopPriority = new Set<string>();
+    const ocoGroups = new Map<string, PaperTradingOrder[]>();
+    for (const order of workingOrders) {
+      if (!order.reduceOnly || !order.ocoGroupId) continue;
+      const group = ocoGroups.get(order.ocoGroupId) ?? [];
+      group.push(order);
+      ocoGroups.set(order.ocoGroupId, group);
+    }
+    for (const group of ocoGroups.values()) {
+      const triggeringStops = group.filter(
+        (order) =>
+          timestamp >= orderActivityTime(order) &&
+          ((order.type === "stop-market" &&
+            order.triggeredAt == null &&
+            candleCrossesFixedTrigger(order, normalizedCandle)) ||
+            (order.type === "trailing-stop-market" &&
+              trailingStopTriggersCandle(order, normalizedCandle))),
+      );
+      const executableTakeProfits = group.filter((order) => {
+        if (!isFixedTakeProfitFamily(order)) return false;
+        if (order.triggeredAt == null) {
+          return (
+            timestamp >= orderActivityTime(order) &&
+            candleCrossesFixedTrigger(order, normalizedCandle)
+          );
+        }
+        return (
+          timestamp >= order.triggeredAt &&
+          order.limitPrice != null &&
+          (order.side === "buy"
+            ? normalizedCandle.low <= order.limitPrice + PRICE_EPSILON
+            : normalizedCandle.high + PRICE_EPSILON >= order.limitPrice)
+        );
+      });
+      if (triggeringStops.length > 0 && executableTakeProfits.length > 0) {
+        for (const order of triggeringStops) conservativeStopPriority.add(order.id);
       }
     }
 
-    draft.marketPrices[normalizedSymbol] = candle.close;
+    const candidates = workingOrders
+      .sort((a, b) => {
+        const priorityDelta =
+          Number(conservativeStopPriority.has(a.id)) -
+          Number(conservativeStopPriority.has(b.id));
+        return priorityDelta !== 0 ? -priorityDelta : a.createdAt - b.createdAt;
+      })
+      .map((order) => order.id);
+    const draft = stateToDraft(this.state);
+    const filled: PaperTradingOrder[] = [];
+
+    for (const orderId of candidates) {
+      this.processOrderAtCandle(draft, orderId, normalizedCandle);
+      const processed = draft.orders.find((candidate) => candidate.id === orderId);
+      if (processed?.status === "filled" && processed.filledAt === timestamp) {
+        filled.push({ ...processed });
+      }
+    }
+
+    draft.marketPrices[normalizedSymbol] = normalizedCandle.close;
+    draft.latestCandleTimestamps[normalizedSymbol] = timestamp;
     draft.updatedAt = timestamp;
     this.commit(draft);
     return filled;
@@ -445,11 +613,12 @@ export class PaperTradingEngine {
     return calculatePaperAccountSummary(this.state, markPriceOverrides);
   }
 
-  restore(state: PaperTradingState): void {
-    if (!isPaperTradingState(state)) {
+  restore(state: PersistedPaperTradingState): void {
+    const migrated = migratePaperTradingState(state);
+    if (!migrated) {
       throw new Error("Invalid paper trading state snapshot.");
     }
-    this.commit(clonePaperTradingState(state));
+    this.commit(migrated);
   }
 
   reset(timestamp = this.now()): void {
@@ -468,87 +637,473 @@ export class PaperTradingEngine {
     state: PaperTradingState,
     input: PaperOrderInput,
     marketPrice?: number,
+    executionContext: "submission" | "trigger" = "submission",
   ): PaperTradingValidationIssue[] {
     const issues = validateOrderShape(input, this.config.minQuantity ?? 0);
     if (issues.length > 0) return issues;
 
-    let validationPrice: number;
-    if (input.type === "market") {
-      if (marketPrice == null) {
-        return [
-          {
-            code: "market-price-required",
-            message: "A current market price is required for market orders.",
-          },
-        ];
+    let parent: PaperTradingOrder | undefined;
+    if (input.parentOrderId) {
+      parent = state.orders.find((candidate) => candidate.id === input.parentOrderId);
+      if (!parent) {
+        issues.push({
+          code: "invalid-parent-order",
+          message: "Parent order does not exist in this paper account.",
+        });
+      } else if (parent.symbol !== input.symbol) {
+        issues.push({
+          code: "invalid-parent-order",
+          message: "Parent-linked orders must use the same symbol as their parent.",
+        });
+      } else if (parent.status === "cancelled" || parent.status === "rejected") {
+        issues.push({
+          code: "invalid-parent-order",
+          message: "Parent order is already terminal and cannot activate child orders.",
+        });
       }
-      if (!isPositiveFinite(marketPrice)) {
-        return [
-          {
-            code: "invalid-price",
-            message: "Market price must be a positive finite number.",
-          },
-        ];
-      }
-      validationPrice = normalizePrice(
-        this.marketExecutionPrice(input.side, marketPrice),
-      );
-    } else {
-      const useMarketablePrice =
-        isPositiveFinite(marketPrice) &&
-        this.isLimitMarketable(input.side, input.limitPrice, marketPrice);
-      validationPrice = useMarketablePrice ? marketPrice : input.limitPrice;
     }
 
     const position =
       state.positions.find((candidate) => candidate.symbol === input.symbol) ?? null;
-    const impact = calculateFillImpact({
-      position,
-      side: input.side,
-      quantity: input.quantity,
-      price: validationPrice,
-      feeRate: this.config.feeRate,
-      initialMarginRate: this.config.initialMarginRate,
-    });
-
-    if (!this.config.allowShort && impact.createsOrIncreasesShort) {
-      issues.push({
-        code: "shorting-disabled",
-        message: "Short selling is disabled for this paper account.",
-      });
-    }
-
-    if (state.cashBalance + impact.cashDelta < -PRICE_EPSILON) {
-      issues.push({
-        code: "insufficient-funds",
-        message: "Insufficient free cash for this order at its worst-case price.",
-      });
-    }
-
-    const orderNotional = input.quantity * validationPrice;
-    if (
-      this.config.maxOrderNotional != null &&
-      orderNotional > this.config.maxOrderNotional + PRICE_EPSILON
-    ) {
-      issues.push({
-        code: "max-order-notional-exceeded",
-        message: `Order notional exceeds the configured maximum of ${this.config.maxOrderNotional}.`,
-      });
+    if (input.reduceOnly) {
+      const waitingForParent = parent?.status === "open";
+      const reducesPosition =
+        position &&
+        ((input.side === "buy" && position.side === "short") ||
+          (input.side === "sell" && position.side === "long"));
+      if (
+        !waitingForParent &&
+        (!reducesPosition || input.quantity > position.quantity + PRICE_EPSILON)
+      ) {
+        issues.push({
+          code: "reduce-only-violation",
+          message:
+            "Reduce-only orders must oppose an existing net position and not exceed its quantity.",
+        });
+      }
     }
 
     if (
-      this.config.maxPositionNotional != null &&
-      impact.projectedPositionSide !== "flat" &&
-      impact.projectedPositionQuantity * validationPrice >
-        this.config.maxPositionNotional + PRICE_EPSILON
+      input.postOnly &&
+      executionContext === "submission" &&
+      input.type === "limit" &&
+      isPositiveFinite(marketPrice) &&
+      this.isLimitMarketable(input.side, input.limitPrice, marketPrice)
     ) {
       issues.push({
-        code: "max-position-notional-exceeded",
-        message: `Position notional exceeds the configured maximum of ${this.config.maxPositionNotional}.`,
+        code: "post-only-violation",
+        message:
+          "Post-only local validation rejects this limit because it is immediately marketable at the current mark.",
       });
+    }
+
+    let validationPrice: number | null = null;
+    if (input.type === "market") {
+      if (marketPrice == null) {
+        issues.push({
+          code: "market-price-required",
+          message: "A current market price is required for market orders.",
+        });
+      } else if (!isPositiveFinite(marketPrice)) {
+        issues.push({
+          code: "invalid-price",
+          message: "Market price must be a positive finite number.",
+        });
+      } else {
+        validationPrice = normalizePrice(
+          this.marketExecutionPrice(input.side, marketPrice),
+        );
+      }
+    } else if (
+      input.type === "limit" ||
+      input.type === "stop-limit" ||
+      input.type === "take-profit-limit"
+    ) {
+      const useMarketablePrice =
+        isPositiveFinite(marketPrice) &&
+        this.isLimitMarketable(input.side, input.limitPrice, marketPrice);
+      validationPrice = useMarketablePrice ? marketPrice : input.limitPrice;
+    } else if (input.type === "stop-market" || input.type === "take-profit-market") {
+      // Resting trigger orders are pre-validated at their trigger estimate.
+      // Once actually triggered, however, the contemporaneous/gap reference is
+      // authoritative so adverse gaps cannot bypass cash validation.
+      const referencePrice =
+        executionContext === "trigger" && isPositiveFinite(marketPrice)
+          ? marketPrice
+          : input.triggerPrice;
+      validationPrice = normalizePrice(
+        this.marketExecutionPrice(input.side, referencePrice),
+      );
+    } else if (input.type === "trailing-stop-market" && isPositiveFinite(marketPrice)) {
+      validationPrice = normalizePrice(
+        this.marketExecutionPrice(input.side, marketPrice),
+      );
+    }
+
+    if (validationPrice != null) {
+      const impact = calculateFillImpact({
+        position,
+        side: input.side,
+        quantity: input.quantity,
+        price: validationPrice,
+        feeRate: this.config.feeRate,
+        initialMarginRate: this.config.initialMarginRate,
+      });
+
+      if (!this.config.allowShort && impact.createsOrIncreasesShort) {
+        issues.push({
+          code: "shorting-disabled",
+          message: "Short selling is disabled for this paper account.",
+        });
+      }
+
+      if (state.cashBalance + impact.cashDelta < -PRICE_EPSILON) {
+        issues.push({
+          code: "insufficient-funds",
+          message: "Insufficient free cash for this order at its worst-case price.",
+        });
+      }
+
+      const orderNotional = input.quantity * validationPrice;
+      if (
+        this.config.maxOrderNotional != null &&
+        orderNotional > this.config.maxOrderNotional + PRICE_EPSILON
+      ) {
+        issues.push({
+          code: "max-order-notional-exceeded",
+          message: `Order notional exceeds the configured maximum of ${this.config.maxOrderNotional}.`,
+        });
+      }
+
+      if (
+        this.config.maxPositionNotional != null &&
+        impact.projectedPositionSide !== "flat" &&
+        impact.projectedPositionQuantity * validationPrice >
+          this.config.maxPositionNotional + PRICE_EPSILON
+      ) {
+        issues.push({
+          code: "max-position-notional-exceeded",
+          message: `Position notional exceeds the configured maximum of ${this.config.maxPositionNotional}.`,
+        });
+      }
+    } else if (!this.config.allowShort && input.side === "sell" && !input.reduceOnly) {
+      // Triggered orders without a current reference still know whether their
+      // quantity can only create/increase short exposure. Price affects cash and
+      // notional limits, but not the direction of this structural check.
+      const canCreateShort =
+        !position ||
+        position.side === "short" ||
+        input.quantity > position.quantity + PRICE_EPSILON;
+      if (canCreateShort) {
+        issues.push({
+          code: "shorting-disabled",
+          message: "Short selling is disabled for this paper account.",
+        });
+      }
     }
 
     return issues;
+  }
+
+  private processOrderAtPrice(
+    draft: PaperTradingStateDraft,
+    orderId: string,
+    price: number,
+    timestamp: number,
+  ): void {
+    const order = draft.orders.find((candidate) => candidate.id === orderId);
+    if (!order || order.status !== "open" || !this.isOrderWorking(draft, order)) return;
+
+    if (order.type === "market") {
+      this.validateAndFillMarketOrder(draft, order.id, price, timestamp);
+      return;
+    }
+
+    if (order.type === "limit") {
+      if (this.isLimitMarketable(order.side, order.limitPrice ?? 0, price)) {
+        this.validateAndFillLimitOrder(draft, order.id, price, timestamp);
+      }
+      return;
+    }
+
+    if (order.type === "trailing-stop-market") {
+      this.updateTrailingAtPrice(draft, order.id, price, timestamp);
+      const updated = draft.orders.find((candidate) => candidate.id === orderId);
+      if (
+        updated?.status === "open" &&
+        updated.trailingStopPrice != null &&
+        (updated.side === "sell"
+          ? price <= updated.trailingStopPrice + PRICE_EPSILON
+          : price + PRICE_EPSILON >= updated.trailingStopPrice)
+      ) {
+        this.validateAndFillMarketOrder(draft, orderId, price, timestamp);
+      }
+      return;
+    }
+
+    if (order.triggeredAt != null) {
+      if (this.isLimitMarketable(order.side, order.limitPrice ?? 0, price)) {
+        this.validateAndFillLimitOrder(draft, order.id, price, timestamp);
+      }
+      return;
+    }
+
+    if (!crossesFixedTrigger(order, price)) return;
+    if (orderTypeIsMarketLike(order.type)) {
+      this.validateAndFillMarketOrder(draft, order.id, price, timestamp);
+      return;
+    }
+
+    this.patchOrder(draft, order.id, { triggeredAt: timestamp, updatedAt: timestamp });
+    // Local post-only-like semantics: a limit activated by this very tick must
+    // rest rather than consume contemporaneous liquidity. Non-post-only local
+    // fills are still only approximate because no order book depth is modeled.
+    if (
+      !order.postOnly &&
+      this.isLimitMarketable(order.side, order.limitPrice ?? 0, price)
+    ) {
+      this.validateAndFillLimitOrder(draft, order.id, price, timestamp);
+    }
+  }
+
+  private processOrderAtCandle(
+    draft: PaperTradingStateDraft,
+    orderId: string,
+    candle: Required<CandleInput>,
+  ): void {
+    const order = draft.orders.find((candidate) => candidate.id === orderId);
+    if (!order || order.status !== "open" || !this.isOrderWorking(draft, order)) return;
+    if (candle.timestamp < orderActivityTime(order)) return;
+
+    if (order.type === "trailing-stop-market") {
+      this.processTrailingCandle(draft, order.id, candle);
+      return;
+    }
+
+    if (order.type === "limit") {
+      this.processRestingLimitCandle(draft, order.id, candle);
+      return;
+    }
+
+    if (order.triggeredAt != null) {
+      if (candle.timestamp >= order.triggeredAt) {
+        this.processRestingLimitCandle(draft, order.id, candle);
+      }
+      return;
+    }
+
+    if (!candleCrossesFixedTrigger(order, candle)) return;
+    if (orderTypeIsMarketLike(order.type)) {
+      const direction = fixedTriggerDirection(order);
+      const reference = gapAwareReferencePrice(
+        direction ?? (order.side === "buy" ? "up" : "down"),
+        order.triggerPrice ?? candle.close,
+        candle.open,
+      );
+      this.validateAndFillMarketOrder(draft, order.id, reference, candle.timestamp);
+      return;
+    }
+
+    // OHLC bars do not expose whether the limit touch occurred after the stop
+    // trigger inside the same bar. Activation is therefore deferred to the next
+    // chronological candle or an exact price update rather than guessed.
+    this.patchOrder(draft, order.id, {
+      triggeredAt: candle.timestamp,
+      updatedAt: candle.timestamp,
+    });
+  }
+
+  private processRestingLimitCandle(
+    draft: PaperTradingStateDraft,
+    orderId: string,
+    candle: Required<CandleInput>,
+  ): void {
+    const order = draft.orders.find((candidate) => candidate.id === orderId);
+    if (!order || order.status !== "open" || order.limitPrice == null) return;
+    const activeAt = Math.max(orderActivityTime(order), order.triggeredAt ?? 0);
+    if (candle.timestamp < activeAt) return;
+
+    const triggered =
+      order.side === "buy"
+        ? candle.low <= order.limitPrice + PRICE_EPSILON
+        : candle.high + PRICE_EPSILON >= order.limitPrice;
+    if (!triggered) return;
+
+    const fillPrice =
+      order.side === "buy"
+        ? Math.min(order.limitPrice, candle.open)
+        : Math.max(order.limitPrice, candle.open);
+    this.validateAndFillLimitOrder(draft, order.id, fillPrice, candle.timestamp);
+  }
+
+  private processTrailingCandle(
+    draft: PaperTradingStateDraft,
+    orderId: string,
+    candle: Required<CandleInput>,
+  ): void {
+    let order = draft.orders.find((candidate) => candidate.id === orderId);
+    if (!order || order.status !== "open") return;
+
+    if (order.trailingReferencePrice == null || order.trailingStopPrice == null) {
+      const stop = calculateTrailingStopPrice(
+        order.side,
+        candle.open,
+        order.trailingAmount,
+        order.trailingPercent,
+      );
+      this.patchOrder(draft, order.id, {
+        trailingReferencePrice: candle.open,
+        trailingStopPrice: stop,
+        updatedAt: candle.timestamp,
+      });
+      order = draft.orders.find((candidate) => candidate.id === orderId);
+      if (!order) return;
+    }
+
+    const stop = order.trailingStopPrice;
+    if (stop != null) {
+      const triggers =
+        order.side === "sell"
+          ? candle.low <= stop + PRICE_EPSILON
+          : candle.high + PRICE_EPSILON >= stop;
+      if (triggers) {
+        const direction: TriggerDirection = order.side === "sell" ? "down" : "up";
+        const reference = gapAwareReferencePrice(direction, stop, candle.open);
+        this.validateAndFillMarketOrder(draft, order.id, reference, candle.timestamp);
+        return;
+      }
+    }
+
+    // Conservative OHLC trailing: adverse extremes are tested against the stop
+    // known before the bar. Only if no trigger occurs do we ratchet using the
+    // favorable extreme. This avoids assuming favorable-then-adverse intra-bar
+    // ordering that candles cannot prove.
+    const favorable = order.side === "sell" ? candle.high : candle.low;
+    const improves =
+      order.side === "sell"
+        ? favorable > (order.trailingReferencePrice ?? favorable) + PRICE_EPSILON
+        : favorable + PRICE_EPSILON < (order.trailingReferencePrice ?? favorable);
+    if (!improves) return;
+
+    const nextStop = calculateTrailingStopPrice(
+      order.side,
+      favorable,
+      order.trailingAmount,
+      order.trailingPercent,
+    );
+    this.patchOrder(draft, order.id, {
+      trailingReferencePrice: favorable,
+      trailingStopPrice: nextStop,
+      updatedAt: candle.timestamp,
+    });
+  }
+
+  private updateTrailingAtPrice(
+    draft: PaperTradingStateDraft,
+    orderId: string,
+    price: number,
+    timestamp: number,
+  ): void {
+    const order = draft.orders.find((candidate) => candidate.id === orderId);
+    if (!order || order.status !== "open") return;
+
+    if (order.trailingReferencePrice == null || order.trailingStopPrice == null) {
+      this.patchOrder(draft, orderId, {
+        trailingReferencePrice: price,
+        trailingStopPrice: calculateTrailingStopPrice(
+          order.side,
+          price,
+          order.trailingAmount,
+          order.trailingPercent,
+        ),
+        updatedAt: timestamp,
+      });
+      return;
+    }
+
+    const improves =
+      order.side === "sell"
+        ? price > order.trailingReferencePrice + PRICE_EPSILON
+        : price + PRICE_EPSILON < order.trailingReferencePrice;
+    if (!improves) return;
+
+    this.patchOrder(draft, orderId, {
+      trailingReferencePrice: price,
+      trailingStopPrice: calculateTrailingStopPrice(
+        order.side,
+        price,
+        order.trailingAmount,
+        order.trailingPercent,
+      ),
+      updatedAt: timestamp,
+    });
+  }
+
+  private validateAndFillMarketOrder(
+    draft: PaperTradingStateDraft,
+    orderId: string,
+    referencePrice: number,
+    timestamp: number,
+  ): void {
+    const order = draft.orders.find((candidate) => candidate.id === orderId);
+    if (!order || order.status !== "open") return;
+    const issues = this.validateOrderForState(
+      draft,
+      this.orderToInput(order),
+      referencePrice,
+      "trigger",
+    );
+    if (issues.length > 0) {
+      this.rejectOrder(draft, orderId, issues, timestamp);
+      return;
+    }
+    this.applyFill(
+      draft,
+      orderId,
+      this.marketExecutionPrice(order.side, referencePrice),
+      timestamp,
+    );
+  }
+
+  private validateAndFillLimitOrder(
+    draft: PaperTradingStateDraft,
+    orderId: string,
+    fillPrice: number,
+    timestamp: number,
+  ): void {
+    const order = draft.orders.find((candidate) => candidate.id === orderId);
+    if (!order || order.status !== "open") return;
+    const issues = this.validateOrderForState(
+      draft,
+      this.orderToInput(order),
+      fillPrice,
+      "trigger",
+    );
+    if (issues.length > 0) {
+      this.rejectOrder(draft, orderId, issues, timestamp);
+      return;
+    }
+    this.applyFill(draft, orderId, fillPrice, timestamp);
+  }
+
+  private isOrderWorking(
+    state: { readonly orders: readonly PaperTradingOrder[] },
+    order: PaperTradingOrder,
+  ): boolean {
+    if (!order.parentOrderId) return true;
+    if (order.workingAt != null) return true;
+    const parent = state.orders.find((candidate) => candidate.id === order.parentOrderId);
+    return parent?.status === "filled";
+  }
+
+  private patchOrder(
+    draft: PaperTradingStateDraft,
+    orderId: string,
+    patch: Partial<PaperTradingOrder>,
+  ): void {
+    const index = draft.orders.findIndex((order) => order.id === orderId);
+    if (index < 0) return;
+    draft.orders[index] = { ...draft.orders[index], ...patch };
   }
 
   private applyFill(
@@ -779,6 +1334,7 @@ export class PaperTradingEngine {
       averageFillPrice: fillPrice,
       fee: totalFee,
     };
+    this.handleTerminalOrderEffects(draft, orderId, "filled", timestamp);
   }
 
   private rejectOrder(
@@ -788,13 +1344,91 @@ export class PaperTradingEngine {
     timestamp: number,
   ): void {
     const index = draft.orders.findIndex((order) => order.id === orderId);
-    if (index < 0) return;
+    if (index < 0 || draft.orders[index].status !== "open") return;
     draft.orders[index] = {
       ...draft.orders[index],
       status: "rejected",
       updatedAt: timestamp,
       rejectionReason: issues.map((issue) => issue.message).join(" "),
     };
+    this.handleTerminalOrderEffects(draft, orderId, "rejected", timestamp);
+  }
+
+  private handleTerminalOrderEffects(
+    draft: PaperTradingStateDraft,
+    orderId: string,
+    status: "filled" | "cancelled" | "rejected",
+    timestamp: number,
+  ): void {
+    const terminalOrder = draft.orders.find((order) => order.id === orderId);
+    if (!terminalOrder) return;
+
+    if (status === "filled") {
+      for (const child of draft.orders) {
+        if (
+          child.status === "open" &&
+          child.parentOrderId === orderId &&
+          child.workingAt == null
+        ) {
+          this.patchOrder(draft, child.id, { workingAt: timestamp, updatedAt: timestamp });
+        }
+      }
+    }
+
+    const cancellationIds: string[] = [];
+    if (status !== "filled") {
+      cancellationIds.push(
+        ...draft.orders
+          .filter((order) => order.status === "open" && order.parentOrderId === orderId)
+          .map((order) => order.id),
+      );
+    }
+    if (terminalOrder.ocoGroupId) {
+      cancellationIds.push(
+        ...draft.orders
+          .filter(
+            (order) =>
+              order.status === "open" &&
+              order.id !== orderId &&
+              order.ocoGroupId === terminalOrder.ocoGroupId,
+          )
+          .map((order) => order.id),
+      );
+    }
+    this.cancelOrderCascade(draft, cancellationIds, timestamp);
+  }
+
+  private cancelOrderCascade(
+    draft: PaperTradingStateDraft,
+    initialOrderIds: readonly string[],
+    timestamp: number,
+  ): void {
+    const queue = [...initialOrderIds];
+    const seen = new Set<string>();
+
+    while (queue.length > 0) {
+      const orderId = queue.shift();
+      if (!orderId || seen.has(orderId)) continue;
+      seen.add(orderId);
+      const order = draft.orders.find((candidate) => candidate.id === orderId);
+      if (!order || order.status !== "open") continue;
+
+      this.patchOrder(draft, orderId, { status: "cancelled", updatedAt: timestamp });
+      for (const child of draft.orders) {
+        if (child.status === "open" && child.parentOrderId === orderId) queue.push(child.id);
+      }
+      if (order.ocoGroupId) {
+        for (const sibling of draft.orders) {
+          if (
+            sibling.status === "open" &&
+            sibling.id !== orderId &&
+            sibling.ocoGroupId === order.ocoGroupId
+          ) {
+            queue.push(sibling.id);
+          }
+        }
+      }
+    }
   }
 
   private commit(next: PaperTradingState): void {
@@ -809,9 +1443,14 @@ export class PaperTradingEngine {
 
   private normalizeOrderInput(input: PaperOrderInput): PaperOrderInput {
     const symbol = input.symbol.trim().toUpperCase();
-    return input.type === "market"
-      ? { ...input, symbol }
-      : { ...input, symbol };
+    const ocoGroupId = input.ocoGroupId?.trim() || undefined;
+    const parentOrderId = input.parentOrderId?.trim() || undefined;
+    return {
+      ...input,
+      symbol,
+      ocoGroupId,
+      parentOrderId,
+    } as PaperOrderInput;
   }
 
   private marketExecutionPrice(side: "buy" | "sell", marketPrice: number): number {
@@ -833,20 +1472,50 @@ export class PaperTradingEngine {
   }
 
   private orderToInput(order: PaperTradingOrder): PaperOrderInput {
-    return order.type === "market"
-      ? {
-          type: "market",
-          symbol: order.symbol,
-          side: order.side,
-          quantity: order.quantity,
-        }
-      : {
-          type: "limit",
-          symbol: order.symbol,
-          side: order.side,
-          quantity: order.quantity,
+    const common = {
+      symbol: order.symbol,
+      side: order.side,
+      quantity: order.quantity,
+      reduceOnly: order.reduceOnly,
+      postOnly: order.postOnly,
+      ocoGroupId: order.ocoGroupId,
+      parentOrderId: order.parentOrderId,
+    };
+    switch (order.type) {
+      case "market":
+        return { ...common, type: "market" };
+      case "limit":
+        return { ...common, type: "limit", limitPrice: order.limitPrice ?? 0 };
+      case "stop-market":
+        return { ...common, type: "stop-market", triggerPrice: order.triggerPrice ?? 0 };
+      case "stop-limit":
+        return {
+          ...common,
+          type: "stop-limit",
+          triggerPrice: order.triggerPrice ?? 0,
           limitPrice: order.limitPrice ?? 0,
         };
+      case "take-profit-market":
+        return {
+          ...common,
+          type: "take-profit-market",
+          triggerPrice: order.triggerPrice ?? 0,
+        };
+      case "take-profit-limit":
+        return {
+          ...common,
+          type: "take-profit-limit",
+          triggerPrice: order.triggerPrice ?? 0,
+          limitPrice: order.limitPrice ?? 0,
+        };
+      case "trailing-stop-market":
+        return {
+          ...common,
+          type: "trailing-stop-market",
+          trailingAmount: order.trailingAmount,
+          trailingPercent: order.trailingPercent,
+        };
+    }
   }
 
   private assertSymbolAndPrice(symbol: string, price: number): void {

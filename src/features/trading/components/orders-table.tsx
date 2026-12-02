@@ -32,7 +32,7 @@ export function PaperOrdersTable({
       <div className="flex h-32 flex-col items-center justify-center gap-1 px-4 text-center">
         <p className="text-sm font-medium">No orders</p>
         <p className="text-xs text-muted-foreground">
-          Resting limit orders and order history will appear here.
+          Resting paper orders and order history will appear here.
         </p>
       </div>
     );
@@ -40,7 +40,7 @@ export function PaperOrdersTable({
 
   return (
     <div className={cn("overflow-x-auto", className)}>
-      <table className="w-full min-w-[620px] border-collapse text-xs">
+      <table className="w-full min-w-[720px] border-collapse text-xs">
         <caption className="sr-only">Paper trading orders</caption>
         <thead>
           <tr className="border-b border-border text-left text-[10px] uppercase tracking-wide text-muted-foreground">
@@ -49,6 +49,7 @@ export function PaperOrdersTable({
             <th scope="col" className="px-2 py-2 font-medium">Type</th>
             <th scope="col" className="px-2 py-2 font-medium">Side</th>
             <th scope="col" className="px-2 py-2 text-right font-medium">Qty</th>
+            <th scope="col" className="px-2 py-2 text-right font-medium">Trigger</th>
             <th scope="col" className="px-2 py-2 text-right font-medium">Limit</th>
             <th scope="col" className="px-2 py-2 text-right font-medium">Fill</th>
             <th scope="col" className="px-2 py-2 font-medium">Status</th>
@@ -62,7 +63,17 @@ export function PaperOrdersTable({
                 {formatDateTime(order.createdAt)}
               </td>
               <td className="px-2 py-2 font-medium">{order.symbol}</td>
-              <td className="px-2 py-2 uppercase text-muted-foreground">{order.type}</td>
+              <td className="px-2 py-2 uppercase text-muted-foreground">
+                <span className="block whitespace-nowrap">{order.type.replaceAll("-", " ")}</span>
+                {(order.reduceOnly || order.postOnly || order.ocoGroupId || order.parentOrderId) && (
+                  <span className="mt-0.5 flex max-w-36 flex-wrap gap-1 normal-case">
+                    {order.reduceOnly && <Badge variant="outline" className="px-1 py-0 text-[9px]">RO</Badge>}
+                    {order.postOnly && <Badge variant="outline" className="px-1 py-0 text-[9px]">PO local</Badge>}
+                    {order.ocoGroupId && <Badge variant="outline" className="px-1 py-0 text-[9px]">OCO</Badge>}
+                    {order.parentOrderId && <Badge variant="outline" className="px-1 py-0 text-[9px]">child</Badge>}
+                  </span>
+                )}
+              </td>
               <td
                 className={cn(
                   "px-2 py-2 font-medium uppercase",
@@ -73,6 +84,13 @@ export function PaperOrdersTable({
               </td>
               <td className="px-2 py-2 text-right font-mono tabular-nums">
                 {formatQuantity(order.quantity)}
+              </td>
+              <td className="px-2 py-2 text-right font-mono tabular-nums">
+                {order.triggerPrice != null
+                  ? formatPrice(order.triggerPrice)
+                  : order.trailingStopPrice != null
+                    ? formatPrice(order.trailingStopPrice)
+                    : "—"}
               </td>
               <td className="px-2 py-2 text-right font-mono tabular-nums">
                 {order.limitPrice != null ? formatPrice(order.limitPrice) : "—"}

@@ -42,6 +42,16 @@ function validActiveCell(cells: ChartCell[], activeCellId: string | null): strin
     : (cells[0]?.id ?? null);
 }
 
+function validMaximizedCell(cells: ChartCell[], maximizedCellId: string | null): string | null {
+  return maximizedCellId !== null && cells.some((cell) => cell.id === maximizedCellId)
+    ? maximizedCellId
+    : null;
+}
+
+function currentMaximizedCellId(state: WorkspaceState): string | null {
+  return state.maximizedCellId ?? null;
+}
+
 /**
  * Workspace reducer. Kept pure and identity-conscious: no-op actions return
  * the previous state so per-cell sync reports do not re-render the whole grid.
@@ -53,13 +63,15 @@ export function workspaceReducer(
   switch (action.type) {
     case "SET_CELLS": {
       const activeCellId = validActiveCell(action.cells, state.activeCellId);
+      const maximizedCellId = validMaximizedCell(action.cells, currentMaximizedCellId(state));
       if (
         cellArraysEqual(state.cells, action.cells) &&
-        activeCellId === state.activeCellId
+        activeCellId === state.activeCellId &&
+        maximizedCellId === currentMaximizedCellId(state)
       ) {
         return state;
       }
-      return { ...state, cells: action.cells, activeCellId };
+      return { ...state, cells: action.cells, activeCellId, maximizedCellId };
     }
     case "ADD_CELL":
       if (state.cells.some((cell) => cell.id === action.cell.id)) return state;
@@ -75,6 +87,7 @@ export function workspaceReducer(
         ...state,
         cells,
         activeCellId: validActiveCell(cells, state.activeCellId),
+        maximizedCellId: validMaximizedCell(cells, currentMaximizedCellId(state)),
       };
     }
     case "SET_CELL_SYMBOL": {
@@ -103,6 +116,25 @@ export function workspaceReducer(
         return state;
       }
       return { ...state, activeCellId: action.id };
+    case "SET_MAXIMIZED_CELL":
+      if (action.id === currentMaximizedCellId(state)) return state;
+      if (action.id !== null && !state.cells.some((cell) => cell.id === action.id)) {
+        return state;
+      }
+      return {
+        ...state,
+        maximizedCellId: action.id,
+        activeCellId: action.id ?? state.activeCellId,
+      };
+    case "TOGGLE_MAXIMIZED_CELL": {
+      if (!state.cells.some((cell) => cell.id === action.id)) return state;
+      const maximizedCellId = currentMaximizedCellId(state) === action.id ? null : action.id;
+      return {
+        ...state,
+        maximizedCellId,
+        activeCellId: maximizedCellId ?? state.activeCellId,
+      };
+    }
     default:
       return state;
   }

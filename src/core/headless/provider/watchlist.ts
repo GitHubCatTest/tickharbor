@@ -2,6 +2,8 @@ import type { KLineData } from "klinecharts";
 
 export interface WatchlistItem {
   ticker: string;
+  /** Lowercase market-data source id when the quote subscription is source-aware. */
+  source?: string;
   lastPrice: number | null;
   /**
    * Move of the CURRENTLY FORMING bar (close − open of the subscribed
@@ -16,9 +18,28 @@ export interface WatchlistItem {
   changePercent: number | null;
 }
 
+/** Stable realtime-quote identity. Source-less keys preserve the pre-source-aware API. */
+export function watchlistQuoteKey(ticker: string, source?: string): string {
+  const normalizedTicker = ticker.trim().toUpperCase();
+  const normalizedSource = source?.trim().toLowerCase();
+  return normalizedSource ? `${normalizedSource}:${normalizedTicker}` : normalizedTicker;
+}
+
+function keyForItem(item: Pick<WatchlistItem, "ticker" | "source">): string {
+  return watchlistQuoteKey(item.ticker, item.source);
+}
+
 /** Blank row for a freshly added ticker (no quote yet). */
-export function blankWatchlistItem(ticker: string): WatchlistItem {
-  return { ticker, lastPrice: null, change: null, changePercent: null };
+export function blankWatchlistItem(ticker: string, source?: string): WatchlistItem {
+  const normalizedTicker = ticker.trim().toUpperCase();
+  const normalizedSource = source?.trim().toLowerCase();
+  return {
+    ticker: normalizedTicker,
+    ...(normalizedSource ? { source: normalizedSource } : {}),
+    lastPrice: null,
+    change: null,
+    changePercent: null,
+  };
 }
 
 /**
@@ -29,9 +50,11 @@ export function applyWatchlistTick(
   items: WatchlistItem[],
   ticker: string,
   bar: KLineData,
+  source?: string,
 ): WatchlistItem[] {
+  const key = watchlistQuoteKey(ticker, source);
   return items.map((item) => {
-    if (item.ticker !== ticker) return item;
+    if (keyForItem(item) !== key) return item;
     const change = bar.close - bar.open;
     const changePercent = bar.open !== 0 ? (change / bar.open) * 100 : null;
     return {

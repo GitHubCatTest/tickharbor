@@ -140,7 +140,7 @@ describe("screener column visibility", () => {
 
   it("toggles optional columns without allowing symbol to be hidden", () => {
     const withoutHigh = toggleScreenerColumn(DEFAULT_VISIBLE_SCREENER_COLUMNS, "high");
-    expect(withoutHigh).toEqual(["symbol", "price", "change", "volume", "low"]);
+    expect(withoutHigh).toEqual(["symbol", "price", "change", "volumeValue", "low"]);
     expect(toggleScreenerColumn(withoutHigh, "symbol")).toEqual(withoutHigh);
     expect(toggleScreenerColumn(withoutHigh, "high")).toEqual(
       DEFAULT_VISIBLE_SCREENER_COLUMNS,
@@ -231,5 +231,111 @@ describe("squarifiedTreemap", () => {
     const rects = squarifiedTreemap([0, 0], 100, 100);
     const areas = rects.map((rect) => rect.width * rect.height);
     expect(areas[0]).toBeCloseTo(areas[1], 3);
+  });
+});
+
+describe("computed screener columns", () => {
+  const computedRows = [
+    row({
+      ticker: "AAAUSDT",
+      source: "binance",
+      exchange: "Binance",
+      price: 100,
+      changePercent: 25,
+      volume: 10,
+      quoteVolume: 1_000,
+      high: 120,
+      low: 80,
+    }),
+    row({
+      ticker: "BBBUSDT",
+      source: "okx",
+      exchange: "OKX",
+      price: 50,
+      changePercent: -10,
+      volume: 100,
+      quoteVolume: 5_000,
+      high: 60,
+      low: 45,
+    }),
+    row({
+      ticker: "CCCUSDT",
+      source: "bitget",
+      exchange: "Bitget",
+      price: 200,
+      changePercent: 1,
+      volume: 5,
+      quoteVolume: 500,
+      high: 220,
+      low: 180,
+    }),
+  ];
+
+  it("keeps the original compact default column set while accepting new optional columns", () => {
+    expect(DEFAULT_VISIBLE_SCREENER_COLUMNS).toEqual([
+      "symbol",
+      "price",
+      "change",
+      "volumeValue",
+      "high",
+      "low",
+    ]);
+    expect(normalizeVisibleScreenerColumns(["volatilityProxy", "changeAbs", "source"]))
+      .toEqual(["symbol", "changeAbs", "volatilityProxy", "source"]);
+  });
+
+  it("sorts derived turnover and range columns numerically", () => {
+    expect(
+      sortScreenerRows(computedRows, { key: "volumeValue", direction: "desc" }).map((r) => r.ticker),
+    ).toEqual(["BBBUSDT", "AAAUSDT", "CCCUSDT"]);
+    expect(
+      sortScreenerRows(computedRows, { key: "rangePercent", direction: "asc" }).map((r) => r.ticker),
+    ).toEqual(["CCCUSDT", "BBBUSDT", "AAAUSDT"]);
+  });
+
+  it("sorts source and exchange columns as text", () => {
+    expect(
+      sortScreenerRows(computedRows, { key: "exchange", direction: "asc" }).map((r) => r.exchange),
+    ).toEqual(["Binance", "Bitget", "OKX"]);
+    expect(
+      sortScreenerRows(computedRows, { key: "source", direction: "desc" }).map((r) => r.source),
+    ).toEqual(["okx", "bitget", "binance"]);
+  });
+
+  it("keeps rows with missing numeric values at the bottom in both directions", () => {
+    const withMissing = [
+      row({ ticker: "VALID", source: "binance", changePercent: 1 }),
+      row({ ticker: "MISSING", source: "binance", changePercent: Number.NaN }),
+    ];
+    for (const direction of ["asc", "desc"] as const) {
+      expect(
+        sortScreenerRows(withMissing, { key: "change", direction }).map((r) => r.ticker),
+      ).toEqual(["VALID", "MISSING"]);
+    }
+  });
+
+  it("exports computed columns as locale-independent CSV values", () => {
+    const csv = buildScreenerCsv(
+      [computedRows[0]],
+      [
+        { key: "symbol", label: "Symbol" },
+        { key: "changeAbs", label: "24h change" },
+        { key: "volumeValue", label: "Turnover" },
+        { key: "rangePercent", label: "Range" },
+        { key: "distanceFromHigh", label: "From high" },
+        { key: "distanceFromLow", label: "From low" },
+        { key: "volatilityProxy", label: "Volatility" },
+      ],
+    );
+    const lines = csv.split("\r\n");
+    expect(lines[0]).toBe("Symbol,24h change,Turnover,Range,From high,From low,Volatility");
+    const cells = lines[1].split(",");
+    expect(cells[0]).toBe("AAAUSDT");
+    expect(Number(cells[1])).toBeCloseTo(20, 8);
+    expect(Number(cells[2])).toBe(1_000);
+    expect(Number(cells[3])).toBeCloseTo(50, 8);
+    expect(Number(cells[4])).toBeCloseTo((100 / 120 - 1) * 100, 8);
+    expect(Number(cells[5])).toBeCloseTo(25, 8);
+    expect(Number(cells[6])).toBeCloseTo(Math.log(1.5) * 100, 8);
   });
 });

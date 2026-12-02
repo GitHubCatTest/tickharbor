@@ -7,11 +7,12 @@ import type { WatchlistItem } from "../provider/watchlist";
 import type { SharedState } from "../provider/types";
 
 export type { WatchlistItem } from "../provider/watchlist";
+export { watchlistQuoteKey } from "../provider/watchlist";
 
 export interface UseWatchlistReturn {
   items: WatchlistItem[];
-  addSymbol: (ticker: string) => void;
-  removeSymbol: (ticker: string) => void;
+  addSymbol: (ticker: string, source?: string) => void;
+  removeSymbol: (ticker: string, source?: string) => void;
   switchSymbol: (ticker: string) => void;
   activeSymbol: string | null;
 }
@@ -42,15 +43,15 @@ export function useWatchlist(): UseWatchlistReturn {
   const activeSymbol = state.symbol?.ticker ?? null;
 
   const addSymbol = useCallback(
-    (ticker: string) => {
-      subscribeWatchlist(ticker);
+    (ticker: string, source?: string) => {
+      subscribeWatchlist(ticker, source);
     },
     [subscribeWatchlist],
   );
 
   const removeSymbol = useCallback(
-    (ticker: string) => {
-      unsubscribeWatchlist(ticker);
+    (ticker: string, source?: string) => {
+      unsubscribeWatchlist(ticker, source);
     },
     [unsubscribeWatchlist],
   );

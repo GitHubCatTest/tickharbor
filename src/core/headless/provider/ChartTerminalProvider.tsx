@@ -46,16 +46,20 @@ import {
 } from "./layouts";
 import {
   applyAlertTrigger,
+  claimAlertTrigger,
+  evaluateAlert,
   getAlertFrequency,
   getAlertLineExtendData,
-  isAlertEnabled,
+  getAlertOverlayLines,
+  getAlertTriggerPatch,
   isDuplicateAlertTrigger,
+  validateAlertSpec,
   type Alert,
-  type AlertTriggerDirection,
 } from "./featureTypes";
 import {
   applyWatchlistTick,
   blankWatchlistItem,
+  watchlistQuoteKey,
   type WatchlistItem,
 } from "./watchlist";
 
@@ -207,6 +211,16 @@ export function KlinechartsUIProvider({
     [],
   );
 
+  // Indicator templates must exist before any child chart-ready effect calls
+  // createIndicator. React runs child effects before parent effects, so doing
+  // this registration only in the provider's useEffect is too late: a persisted
+  // custom indicator warns/fails on the first chart bootstrap in production.
+  // Registration is global and idempotent, making this synchronous render-phase
+  // initialization safe even under StrictMode double rendering.
+  useMemo(() => {
+    if (shouldRegister) registerExtensions();
+  }, [shouldRegister]);
+
   // Lazy initializer — runs only once, avoiding a new object on every render.
   const [state, dispatch] = useReducer(
     reducer,
@@ -292,17 +306,27 @@ export function KlinechartsUIProvider({
       // would reconcile into a ghost overlay with id undefined that
       // removeAlert could never target.
       const storedAlerts = read<Alert[]>("alerts", []);
-      const hydratedAlerts = storedAlerts.filter(
-        (a): a is Alert =>
-          a !== null &&
-          typeof a === "object" &&
-          typeof (a as Alert).id === "string" &&
-          typeof (a as Alert).price === "number" &&
-          Number.isFinite((a as Alert).price) &&
-          ((a as Alert).condition === "crossing_up" ||
-            (a as Alert).condition === "crossing_down" ||
-            (a as Alert).condition === "crossing"),
-      );
+      const hydratedAlerts = storedAlerts.flatMap((candidate): Alert[] => {
+        if (candidate === null || typeof candidate !== "object") return [];
+        const a = candidate as Alert;
+        if (typeof a.id !== "string" || a.id.length === 0) return [];
+        if (a.triggered !== undefined && typeof a.triggered !== "boolean") return [];
+        if (a.enabled !== undefined && typeof a.enabled !== "boolean") return [];
+        if (
+          validateAlertSpec({
+            price: a.price,
+            condition: a.condition,
+            frequency: a.frequency,
+            target: a.target,
+            channel: a.channel,
+          }).length > 0
+        ) {
+          return [];
+        }
+        // Normalize legacy entries with a missing boolean rather than trusting
+        // the denormalized field blindly; history/count fields remain optional.
+        return [{ ...a, triggered: a.triggered === true }];
+      });
 
       return {
         chart: null,
@@ -400,7 +424,13 @@ export function KlinechartsUIProvider({
   const watchlistSubsRef = useRef(
     new Map<
       string,
-      { symbolInfo: SymbolInfo; period: TerminalPeriod; feed: Datafeed }
+      {
+        symbolInfo: SymbolInfo;
+        period: TerminalPeriod;
+        feed: Datafeed;
+        ticker: string;
+        source?: string;
+      }
     >(),
   );
 
@@ -505,48 +535,67 @@ export function KlinechartsUIProvider({
     return stopDrawingPoll;
   }, [state.chart, startDrawingPoll, stopDrawingPoll, refreshDrawingOverlays]);
 
-  // --- Shared watchlist subscriptions (one per ticker per provider) ---------
+  // --- Shared watchlist subscriptions (one per source/ticker per provider) ---
   const updateWatchlistItem = useCallback(
-    (ticker: string, bar: KLineData) => {
+    (ticker: string, bar: KLineData, source?: string) => {
+      const key = watchlistQuoteKey(ticker, source);
       const prev = watchlistStore.get() as WatchlistItem[];
-      if (!prev.some((item) => item.ticker === ticker)) return;
-      watchlistStore.set(applyWatchlistTick(prev, ticker, bar));
+      if (!prev.some((item) => watchlistQuoteKey(item.ticker, item.source) === key)) {
+        return;
+      }
+      watchlistStore.set(applyWatchlistTick(prev, ticker, bar, source));
     },
     [watchlistStore],
   );
 
   const subscribeWatchlist = useCallback(
-    (ticker: string) => {
-      if (watchlistSubsRef.current.has(ticker)) return;
-      const symbolInfo = { ticker } as SymbolInfo;
+    (ticker: string, source?: string) => {
+      const normalizedTicker = ticker.trim().toUpperCase();
+      const normalizedSource = source?.trim().toLowerCase() || undefined;
+      if (!normalizedTicker) return;
+      const key = watchlistQuoteKey(normalizedTicker, normalizedSource);
+      if (watchlistSubsRef.current.has(key)) return;
+      const symbolInfo = {
+        ticker: normalizedTicker,
+        ...(normalizedSource ? { source: normalizedSource } : {}),
+      } as SymbolInfo;
       const period = stateRef.current.period;
       // Add the row BEFORE subscribing: a feed that emits its first quote
       // synchronously inside subscribe() would otherwise hit
       // updateWatchlistItem's "not listed" guard and the snapshot was lost.
       const prev = watchlistStore.get() as WatchlistItem[];
-      const addedRow = !prev.some((item) => item.ticker === ticker);
+      const addedRow = !prev.some(
+        (item) => watchlistQuoteKey(item.ticker, item.source) === key,
+      );
       if (addedRow) {
-        watchlistStore.set([...prev, blankWatchlistItem(ticker)]);
+        watchlistStore.set([
+          ...prev,
+          blankWatchlistItem(normalizedTicker, normalizedSource),
+        ]);
       }
       // Record the sub BEFORE subscribing so a concurrent unsubscribe can see
       // it, but roll everything back if the feed throws — otherwise the
       // dup-guard above would block every retry forever. The feed is stored
       // PER SUB: a datafeed swap must unsubscribe from the feed the sub was
       // opened on, never from the new one.
-      watchlistSubsRef.current.set(ticker, {
+      watchlistSubsRef.current.set(key, {
         symbolInfo,
         period,
         feed: datafeed,
+        ticker: normalizedTicker,
+        ...(normalizedSource ? { source: normalizedSource } : {}),
       });
       try {
         datafeed.subscribe(symbolInfo, period, (bar: KLineData) =>
-          updateWatchlistItem(ticker, bar),
+          updateWatchlistItem(normalizedTicker, bar, normalizedSource),
         );
       } catch {
-        watchlistSubsRef.current.delete(ticker);
+        watchlistSubsRef.current.delete(key);
         if (addedRow) {
           const cur = watchlistStore.get() as WatchlistItem[];
-          watchlistStore.set(cur.filter((item) => item.ticker !== ticker));
+          watchlistStore.set(
+            cur.filter((item) => watchlistQuoteKey(item.ticker, item.source) !== key),
+          );
         }
       }
     },
@@ -554,19 +603,22 @@ export function KlinechartsUIProvider({
   );
 
   const unsubscribeWatchlist = useCallback(
-    (ticker: string) => {
-      const sub = watchlistSubsRef.current.get(ticker);
+    (ticker: string, source?: string) => {
+      const key = watchlistQuoteKey(ticker, source);
+      const sub = watchlistSubsRef.current.get(key);
       if (sub) {
         try {
           sub.feed.unsubscribe(sub.symbolInfo, sub.period);
         } catch {
           // a failing feed must not break list management
         }
-        watchlistSubsRef.current.delete(ticker);
+        watchlistSubsRef.current.delete(key);
       }
       const prev = watchlistStore.get() as WatchlistItem[];
-      if (prev.some((item) => item.ticker === ticker)) {
-        watchlistStore.set(prev.filter((item) => item.ticker !== ticker));
+      if (prev.some((item) => watchlistQuoteKey(item.ticker, item.source) === key)) {
+        watchlistStore.set(
+          prev.filter((item) => watchlistQuoteKey(item.ticker, item.source) !== key),
+        );
       }
     },
     [watchlistStore],
@@ -582,7 +634,7 @@ export function KlinechartsUIProvider({
   // reconciliation).
   useEffect(() => {
     const period = state.period;
-    watchlistSubsRef.current.forEach((sub, ticker) => {
+    watchlistSubsRef.current.forEach((sub, key) => {
       const samePeriod =
         sub.period.span === period.span && sub.period.type === period.type;
       const sameFeed = sub.feed === datafeed;
@@ -592,21 +644,20 @@ export function KlinechartsUIProvider({
       } catch {
         // ignore — the row below re-subscribes either way
       }
-      const symbolInfo = { ticker } as SymbolInfo;
       // Record-then-subscribe mirrors subscribeWatchlist; on a throwing feed,
       // drop the record so the NEXT effect run retries instead of leaving the
       // ticker permanently silent behind a fresh-looking entry.
-      watchlistSubsRef.current.set(ticker, {
-        symbolInfo,
+      watchlistSubsRef.current.set(key, {
+        ...sub,
         period,
         feed: datafeed,
       });
       try {
-        datafeed.subscribe(symbolInfo, period, (bar: KLineData) =>
-          updateWatchlistItem(ticker, bar),
+        datafeed.subscribe(sub.symbolInfo, period, (bar: KLineData) =>
+          updateWatchlistItem(sub.ticker, bar, sub.source),
         );
       } catch {
-        watchlistSubsRef.current.delete(ticker);
+        watchlistSubsRef.current.delete(key);
       }
     });
   }, [state.period, datafeed, updateWatchlistItem]);
@@ -677,11 +728,8 @@ export function KlinechartsUIProvider({
   // inline datafeed object / arrow callback every render should memoize it.
 
   useEffect(() => {
-    if (shouldRegister) {
-      registerExtensions();
-    }
     extraOverlaysRef.current?.forEach((overlay) => registerOverlay(overlay));
-  }, [shouldRegister]);
+  }, []);
 
   useEffect(() => {
     if (state.chart && state.styles) {
@@ -703,25 +751,27 @@ export function KlinechartsUIProvider({
     if (alerts.length === 0) return;
     ensureAlertLineRegistered();
     for (const alert of alerts) {
-      // Guard against duplicates: addAlert already creates the overlay on the
-      // happy path, and re-running this effect must not stack a second line.
-      // Scoped lookup: a valid id ignores groupId in klinecharts v10.
-      if (getOverlaysScoped(chart, { id: alert.id, groupId: "price_alerts" }).length > 0)
-        continue;
-      chart.createOverlay({
-        name: "alertLine",
-        id: alert.id,
-        groupId: "price_alerts",
-        points: [{ value: alert.price }],
-        extendData: getAlertLineExtendData(alert),
-        lock: true,
-      });
+      for (const line of getAlertOverlayLines(alert)) {
+        // Guard against duplicates: addAlert already creates the overlay on the
+        // happy path, and re-running this effect must not stack a second line.
+        // Scoped lookup: a valid id ignores groupId in klinecharts v10.
+        if (getOverlaysScoped(chart, { id: line.id, groupId: "price_alerts" }).length > 0)
+          continue;
+        chart.createOverlay({
+          name: "alertLine",
+          id: line.id,
+          groupId: "price_alerts",
+          points: [{ value: line.price }],
+          extendData: getAlertLineExtendData(alert),
+          lock: true,
+        });
+      }
     }
   }, [state.chart, state.alerts]);
 
   // Provider-owned price-alert poller (single owner). Runs one 1s interval —
   // only while there is a chart and at least one alert — reads the live alert
-  // list from stateRef, marks crossings triggered, and notifies the listener
+  // list from stateRef, evaluates every target type, and notifies the listener
   // registered via useAlerts.onAlertTriggered. Replaces the per-hook interval
   // so multiple useAlerts instances can no longer each spawn a poller.
   const hasAlerts = state.alerts.length > 0;
@@ -730,8 +780,9 @@ export function KlinechartsUIProvider({
     if (!chart || !hasAlerts) return;
 
     // Per-alert previous value cache (alertId → last seen value), so indicator
-    // targets get their own crossing baseline (the price baseline only works
-    // for price targets). Seeded lazily — first observation never fires.
+    // and candle-derived targets get their own edge baseline (the previous-bar
+    // close baseline only works for price targets). Seeded lazily — first
+    // observation of those series never fires.
     const prevValueByAlert = new Map<string, number>();
 
     const interval = setInterval(() => {
@@ -774,124 +825,52 @@ export function KlinechartsUIProvider({
       };
 
       const alerts = stateRef.current.alerts;
-      const triggeredIds: string[] = [];
-      const triggerValues: Record<string, number> = {};
       const triggeredAt = Date.now();
       for (const alert of alerts) {
-        const target = alert.target ?? { type: "price" } as const;
-        let currentValue: number | null;
-        // Range of the last bar. Only price targets have one: a 1s sample of
-        // the last close misses a crossing that happened *inside* the bar (the
-        // wick touched the level and came back between two ticks), so the
-        // high/low of the forming bar is used as a second, wider signal.
-        let barLow: number | null = null;
-        let barHigh: number | null = null;
-        if (target.type === "indicator") {
-          currentValue = readIndicatorValue(target.indicatorId, target.figureKey);
-        } else {
-          const bar = dataList[lastIdx];
-          currentValue = bar.close;
-          barLow = bar.low;
-          barHigh = bar.high;
+        const evaluation = evaluateAlert(alert, {
+          bars: dataList,
+          previousValue: prevValueByAlert.get(alert.id) ?? null,
+          period: stateRef.current.period,
+          now: triggeredAt,
+          readIndicatorValue,
+        });
+        if (evaluation.value !== null && Number.isFinite(evaluation.value)) {
+          // Disabled and already-fired alerts still refresh their baseline.
+          // That makes re-enable/reset deterministic: the next active
+          // observation is compared with the latest inactive-period value
+          // instead of a stale baseline that could fire immediately for a
+          // crossing nobody observed.
+          prevValueByAlert.set(alert.id, evaluation.value);
         }
-        if (currentValue === null || !Number.isFinite(currentValue)) continue;
+        const trigger = evaluation.trigger;
+        if (!trigger || isDuplicateAlertTrigger(alert, trigger)) continue;
 
-        const prevValue = prevValueByAlert.get(alert.id) ?? null;
-        prevValueByAlert.set(alert.id, currentValue);
+        const patch = getAlertTriggerPatch(alert, trigger);
+        const recorded = { ...alert, ...patch };
+        // Claim before notifying. Other workspace cells hydrated from the same
+        // storage key may evaluate the same alert in the same tick; every cell
+        // still applies the state patch below, but only the claimant emits
+        // sound/notification/in-app listener events.
+        const claimed = claimAlertTrigger(alert, trigger);
 
-        // Disabled and already-fired alerts still refresh their baseline while
-        // they are inactive. That makes re-enable/reset deterministic: the next
-        // active observation is compared with the latest inactive-period value
-        // instead of a stale baseline that could fire immediately for a
-        // crossing nobody observed.
-        if (!isAlertEnabled(alert) || alert.triggered) continue;
+        // Use the granular UPDATE_ALERT action (not SET_ALERTS or a whole-alert
+        // replacement) so a concurrent add/edit/remove cannot revert the
+        // triggered flag or resurrect stale definition fields. Unlike the
+        // backwards-compatible MARK_ALERT_TRIGGERED action, this patch carries
+        // the bar/direction signature needed for duplicate-wick suppression.
+        enhancedDispatch({ type: "UPDATE_ALERT", id: alert.id, updates: patch });
 
-        // A forming bar that OPENED before the alert was created carries
-        // pre-arming price action: its wick may have touched the level before
-        // the alert existed. For such a bar the baseline is the first observed
-        // price (≈ the price at arming time) and the whole-bar `touched`
-        // signal is suppressed — otherwise a mid-bar-created alert fires
-        // immediately for a crossing it never observed. Alerts without
-        // `createdAt` (hydrated from storage, or dispatched directly) are
-        // considered always-armed and keep the full wick detection.
-        const formingBar = dataList[lastIdx];
-        const barPredatesAlert =
-          alert.createdAt != null && formingBar.timestamp < alert.createdAt;
-
-        // Baseline = close of the PREVIOUS (already final) bar: the value the
-        // level had to be on the other side of for a crossing to count. Using
-        // the previous bar's close instead of the previous 1s sample keeps the
-        // baseline correct even when the poll interval is slower than the bar
-        // rate. On the very first bar there is no previous bar — fall back to
-        // the previous sample (and skip when it is not seeded yet).
-        const prevBar = lastIdx > 0 ? dataList[lastIdx - 1] : null;
-        const prevBarClose =
-          prevBar && typeof prevBar.close === "number" ? prevBar.close : null;
-        const baseline =
-          !barPredatesAlert && barLow !== null && barHigh !== null && prevBarClose !== null
-            ? prevBarClose
-            : prevValue;
-        if (baseline === null || !Number.isFinite(baseline)) continue;
-
-        // The level lies inside the last bar's range, i.e. it was touched at
-        // some point during the bar even though the close is back on the
-        // baseline side.
-        const touched =
-          !barPredatesAlert &&
-          barLow !== null &&
-          barHigh !== null &&
-          barLow <= alert.price &&
-          barHigh >= alert.price;
-
-        const crossedUp =
-          baseline < alert.price && (currentValue >= alert.price || touched);
-        const crossedDown =
-          baseline > alert.price && (currentValue <= alert.price || touched);
-        const direction: AlertTriggerDirection | null = crossedUp
-          ? "up"
-          : crossedDown
-            ? "down"
-            : null;
-        const shouldTrigger =
-          direction !== null &&
-          (alert.condition === "crossing_up"
-            ? direction === "up"
-            : alert.condition === "crossing_down"
-              ? direction === "down"
-              : true);
-        const trigger = direction
-          ? {
-              timestamp: triggeredAt,
-              value: currentValue,
-              barTimestamp: formingBar.timestamp,
-              direction,
-            }
-          : null;
-
-        if (
-          shouldTrigger &&
-          trigger &&
-          !isDuplicateAlertTrigger(alert, trigger)
-        ) {
-          triggeredIds.push(alert.id);
-          triggerValues[alert.id] = currentValue;
-          const recorded = applyAlertTrigger(alert, trigger);
-          // Listeners historically receive `triggered: true` for the firing
-          // even when a repeating alert immediately re-arms in the store.
-          const fired = { ...recorded, triggered: true };
-          alertTriggeredListenersRef.current.forEach((cb) => cb(fired));
-        }
-      }
-
-      // Use the granular MARK_ALERT_TRIGGERED action (not SET_ALERTS) so a
-      // concurrent add/remove cannot revert the triggered flag: the reducer
-      // only flips `triggered` on the listed ids and leaves everything else.
-      if (triggeredIds.length > 0) {
-        enhancedDispatch({
-          type: "MARK_ALERT_TRIGGERED",
-          ids: triggeredIds,
-          triggeredAt,
-          triggerValues,
+        if (!claimed) continue;
+        // Listeners historically receive `triggered: true` for the firing even
+        // when a repeating alert immediately re-arms in the store.
+        const fired = { ...recorded, triggered: true };
+        alertTriggeredListenersRef.current.forEach((cb) => {
+          try {
+            cb(fired);
+          } catch {
+            // A throwing listener must not silence the remaining listeners or
+            // stop the shared evaluator interval.
+          }
         });
       }
     }, 1000);

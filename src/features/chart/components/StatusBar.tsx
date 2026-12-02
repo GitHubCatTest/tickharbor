@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { useKlinechartsUI, useMeasure } from "@/core/headless";
 import { CrosshairDataPanel } from "./CrosshairDataPanel";
+import { BarCloseCountdown } from "./BarCloseCountdown";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import { useChartInteraction } from "@/features/chart/context/chart-interaction-context";
 import { useChartDrawingTools } from "@/features/chart/context/chart-drawing-tools-context";
 import { cn, formatPercent } from "@/lib/utils";
 import { drawToolLabel } from "@/features/chart/utils/draw-tool-label";
+import { useChartCandleTypes } from "@/features/chart/hooks/use-chart-candle-types";
 
 /** Live clock in the chart's selected timezone. */
 function Clock({ timeZone }: { timeZone: string }) {
@@ -39,6 +41,7 @@ export function StatusBar() {
   const { activeTool, autoRetrigger } = useChartDrawingTools();
   const { isActive: measuring, result: measure } = useMeasure();
   const { focusedTarget } = useChartInteraction();
+  const { advancedType } = useChartCandleTypes();
 
   return (
     <footer className="flex min-h-6 shrink-0 items-center gap-2 border-t border-border bg-card px-2 text-xs text-muted-foreground max-md:min-h-8 max-md:py-1">
@@ -73,6 +76,13 @@ export function StatusBar() {
         <span className="shrink-0 text-muted-foreground/80 max-md:hidden">{t("sb.deleteHint")}</span>
       ) : (
         <span className="shrink-0 text-muted-foreground/60 max-md:hidden">{t("sb.escHint")}</span>
+      )}
+
+      {!advancedType && (
+        <>
+          <div className="mx-1 hidden h-3 w-px shrink-0 bg-border sm:block" />
+          <BarCloseCountdown period={state.period} timeZone={state.timezone} />
+        </>
       )}
 
       <div className="mx-1 hidden h-3 w-px shrink-0 bg-border max-md:hidden" />

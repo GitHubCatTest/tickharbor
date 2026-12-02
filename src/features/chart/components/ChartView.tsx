@@ -60,13 +60,13 @@ interface ChartViewProps {
 export function ChartView({ className }: ChartViewProps) {
   const { t } = useChartT();
   const { state, dispatch, datafeed } = useKlinechartsUI();
-  const { heikinEnabled } = useChartCandleTypes();
+  const { transform } = useChartCandleTypes();
   const { open, screenshot, tradeMode, rrMode } = useTerminalActions();
   const isPhone = useIsChartPhoneLayout();
 
   const dataLoader = useMemo(
-    () => createChartDataLoader(datafeed, dispatch, heikinEnabled),
-    [datafeed, dispatch, heikinEnabled],
+    () => createChartDataLoader(datafeed, dispatch, transform),
+    [datafeed, dispatch, transform],
   );
 
   // Read latest indicator lists in onReady without re-creating the callback.

@@ -7,7 +7,11 @@ export type CandleTypeKey =
   | "candle_down_stroke"
   | "ohlc"
   | "area"
-  | "heikin_ashi";
+  | "heikin_ashi"
+  | "renko"
+  | "line_break"
+  | "kagi"
+  | "point_figure";
 
 type IconProps = { className?: string };
 
@@ -163,6 +167,62 @@ function HeikinAshiIcon({ className }: IconProps) {
   );
 }
 
+/** Renko — staggered fixed-size bricks. */
+function RenkoIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <rect x="1.5" y="9" width="4" height="4" rx="0.5" fill={down} />
+      <rect x="6" y="6" width="4" height="4" rx="0.5" fill={up} />
+      <rect x="10.5" y="3" width="4" height="4" rx="0.5" fill={up} />
+    </IconFrame>
+  );
+}
+
+/** Line Break — stepped continuation and reversal lines. */
+function LineBreakIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <rect x="2" y="7" width="3" height="6" rx="0.5" fill={up} />
+      <rect x="6.5" y="4" width="3" height="6" rx="0.5" fill={up} />
+      <rect x="11" y="6" width="3" height="6" rx="0.5" fill={down} />
+    </IconFrame>
+  );
+}
+
+/** Kagi — stepped vertical reversal line. */
+function KagiIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path
+        d="M2 12.5 H5 V4.5 H8 V9.5 H11 V3.5 H14"
+        stroke={up}
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8 9.5 H11 V13.5 H14"
+        stroke={down}
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </IconFrame>
+  );
+}
+
+/** Point and Figure — X and O columns. */
+function PointFigureIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="M3 3.5 L7 7.5 M7 3.5 L3 7.5" stroke={up} strokeWidth="1.25" strokeLinecap="round" />
+      <path d="M3 8.5 L7 12.5 M7 8.5 L3 12.5" stroke={up} strokeWidth="1.25" strokeLinecap="round" />
+      <circle cx="11.5" cy="4.5" r="2" stroke={down} strokeWidth="1.25" />
+      <circle cx="11.5" cy="10.5" r="2" stroke={down} strokeWidth="1.25" />
+    </IconFrame>
+  );
+}
+
 const ICONS: Record<CandleTypeKey, React.ComponentType<IconProps>> = {
   candle_solid: CandleSolidIcon,
   candle_stroke: CandleStrokeIcon,
@@ -171,6 +231,10 @@ const ICONS: Record<CandleTypeKey, React.ComponentType<IconProps>> = {
   ohlc: OhlcIcon,
   area: AreaIcon,
   heikin_ashi: HeikinAshiIcon,
+  renko: RenkoIcon,
+  line_break: LineBreakIcon,
+  kagi: KagiIcon,
+  point_figure: PointFigureIcon,
 };
 
 export function CandleTypeIcon({

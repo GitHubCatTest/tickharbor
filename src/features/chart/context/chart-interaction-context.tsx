@@ -10,6 +10,8 @@ import {
 } from "react";
 import { useIndicators, useKlinechartsUI } from "@/core/headless";
 import { installOverlayInteraction } from "@/features/chart/lib/overlay-interaction";
+import { useChartDrawingTools } from "@/features/chart/context/chart-drawing-tools-context";
+import { deleteFocusedChartTarget } from "@/features/chart/utils/focused-target-actions";
 import {
   focusTargetKey,
   type ChartContextMenuState,
@@ -50,6 +52,7 @@ export function useChartInteraction(): ChartInteractionValue {
 export function ChartInteractionProvider({ children }: { children: ReactNode }) {
   const { state } = useKlinechartsUI();
   const indicators = useIndicators();
+  const drawingTools = useChartDrawingTools();
   const [focusedTarget, setFocusedTarget] = useState<ChartFocusTarget | null>(null);
   const [contextMenu, setContextMenu] = useState<ChartContextMenuState>(null);
   const [indicatorEdit, setIndicatorEdit] = useState<IndicatorEditRequest | null>(null);
@@ -83,21 +86,18 @@ export function ChartInteractionProvider({ children }: { children: ReactNode }) 
   }, []);
 
   const deleteFocusedTarget = useCallback(() => {
-    const chart = state.chart;
     const target = focusedTarget;
     if (!target) return;
 
-    if (target.kind === "overlay") {
-      chart?.removeOverlay?.({ id: target.id });
-    } else if (target.isMain) {
-      indicators.removeMainIndicator(target.name);
-    } else {
-      indicators.removeSubIndicator(target.name);
-    }
+    deleteFocusedChartTarget(target, {
+      removeDrawing: drawingTools.removeDrawing,
+      removeMainIndicator: indicators.removeMainIndicator,
+      removeSubIndicator: indicators.removeSubIndicator,
+    });
 
     clearFocus();
     closeContextMenu();
-  }, [state.chart, focusedTarget, indicators, clearFocus, closeContextMenu]);
+  }, [focusedTarget, drawingTools.removeDrawing, indicators, clearFocus, closeContextMenu]);
 
   const toggleOverlayLock = useCallback(
     (overlayId: string) => {

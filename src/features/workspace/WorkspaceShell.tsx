@@ -1,8 +1,10 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
@@ -26,7 +28,6 @@ import {
   defaultSymbol,
   type PartialSymbolInfo,
 } from "@/features/chart/datafeed";
-import { TradingTerminal } from "@/features/chart/components/TradingTerminal";
 import {
   loadPersisted,
   savePersisted,
@@ -35,24 +36,28 @@ import {
 import { resolveChartPeriod } from "@/features/chart/utils/chart-url-state";
 import { ensureChartSymbolSource } from "@/features/chart/utils/chart-symbol-url";
 import { cn } from "@/lib/utils";
+import { WorkspaceCell } from "./WorkspaceCell";
+import { WorkspaceGridSeparator } from "./WorkspaceGridSeparator";
 import { WorkspaceLayoutMenu } from "./WorkspaceLayoutMenu";
 import {
   DEFAULT_WORKSPACE_SYNC_SETTINGS,
+  adjustWorkspaceTrackRatios,
+  buildWorkspaceGridTemplate,
   createWorkspaceCells,
   getAdjacentWorkspaceCellId,
+  getWorkspaceLayout,
   normalizeWorkspaceCellSnapshot,
+  normalizeWorkspaceRatiosSnapshot,
   normalizeWorkspaceSyncSettings,
+  resolveWorkspaceLayoutRatios,
+  workspaceTrackRatiosEqual,
   type WorkspaceCellSeed,
+  type WorkspaceGridRatios,
   type WorkspaceLayoutId,
   type WorkspaceNavigationDirection,
+  type WorkspaceRatiosSnapshot,
   type WorkspaceSyncSettings,
 } from "./workspace-layout";
-
-const GRID_CLASSES: Record<WorkspaceLayoutId, string> = {
-  "1x1": "md:grid-cols-1 md:grid-rows-1",
-  "2x1": "md:grid-cols-2 md:grid-rows-1",
-  "2x2": "md:grid-cols-2 md:grid-rows-2",
-};
 
 const ARROW_DIRECTIONS: Record<string, WorkspaceNavigationDirection> = {
   ArrowLeft: "left",
@@ -60,6 +65,19 @@ const ARROW_DIRECTIONS: Record<string, WorkspaceNavigationDirection> = {
   ArrowUp: "up",
   ArrowDown: "down",
 };
+
+const WORKSPACE_RATIOS_STORAGE_KEY = "workspace.grid-ratios";
+const WORKSPACE_SEPARATOR_SIZE_PX = 8;
+const DESKTOP_GRID_QUERY = "(min-width: 768px)";
+
+type WorkspaceRatiosUpdater = (
+  current: WorkspaceGridRatios,
+) => WorkspaceGridRatios;
+
+type WorkspaceRatiosChangeHandler = (
+  layoutId: WorkspaceLayoutId,
+  updater: WorkspaceRatiosUpdater,
+) => void;
 
 function readWorkspaceSeed(): WorkspaceCellSeed {
   const persisted = loadPersisted<PartialSymbolInfo>("symbol", defaultSymbol);
@@ -73,6 +91,39 @@ function readWorkspaceSeed(): WorkspaceCellSeed {
     period: resolveChartPeriod(),
     periods: DEFAULT_PERIODS,
   };
+}
+
+function useMediaQuery(query: string): boolean {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+        return () => {};
+      }
+      const media = window.matchMedia(query);
+      media.addEventListener("change", onStoreChange);
+      return () => media.removeEventListener("change", onStoreChange);
+    },
+    [query],
+  );
+
+  return useSyncExternalStore(
+    subscribe,
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia(query).matches,
+    () => false,
+  );
+}
+
+function withResizedTracks(
+  current: WorkspaceGridRatios,
+  axis: "columns" | "rows",
+  nextTracks: readonly number[],
+): WorkspaceGridRatios {
+  return workspaceTrackRatiosEqual(current[axis], nextTracks)
+    ? current
+    : { ...current, [axis]: [...nextTracks] };
 }
 
 function SyncToggleButton({
@@ -129,6 +180,30 @@ export function WorkspaceShell({
     DEFAULT_WORKSPACE_SYNC_SETTINGS,
   );
   const syncSettings = normalizeWorkspaceSyncSettings(storedSync);
+  const [ratioSnapshot, setRatioSnapshot] = useState(() =>
+    normalizeWorkspaceRatiosSnapshot(
+      loadPersisted(WORKSPACE_RATIOS_STORAGE_KEY, {}),
+    ),
+  );
+  const ratioSnapshotRef = useRef(ratioSnapshot);
+
+  useEffect(() => {
+    ratioSnapshotRef.current = ratioSnapshot;
+  }, [ratioSnapshot]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      savePersisted(WORKSPACE_RATIOS_STORAGE_KEY, ratioSnapshot);
+    }, 180);
+    return () => window.clearTimeout(timeout);
+  }, [ratioSnapshot]);
+
+  useEffect(
+    () => () => {
+      savePersisted(WORKSPACE_RATIOS_STORAGE_KEY, ratioSnapshotRef.current);
+    },
+    [],
+  );
 
   const updateSyncSetting = useCallback(
     (key: keyof WorkspaceSyncSettings, enabled: boolean) => {
@@ -138,6 +213,18 @@ export function WorkspaceShell({
       }));
     },
     [setStoredSync],
+  );
+
+  const updateLayoutRatios = useCallback<WorkspaceRatiosChangeHandler>(
+    (layoutId, updater) => {
+      setRatioSnapshot((previous) => {
+        const current = resolveWorkspaceLayoutRatios(previous, layoutId);
+        const next = updater(current);
+        if (next === current) return previous;
+        return { ...previous, [layoutId]: next };
+      });
+    },
+    [],
   );
 
   return (
@@ -157,6 +244,8 @@ export function WorkspaceShell({
         seed={seed}
         syncSettings={syncSettings}
         onSyncSettingChange={updateSyncSetting}
+        ratioSnapshot={ratioSnapshot}
+        onUpdateRatios={updateLayoutRatios}
         className={className}
       />
     </WorkspaceProvider>
@@ -169,15 +258,34 @@ function WorkspaceShellContent({
   seed,
   syncSettings,
   onSyncSettingChange,
+  ratioSnapshot,
+  onUpdateRatios,
   className,
 }: WorkspaceShellProps & {
   seed: WorkspaceCellSeed;
   syncSettings: WorkspaceSyncSettings;
   onSyncSettingChange: (key: keyof WorkspaceSyncSettings, enabled: boolean) => void;
+  ratioSnapshot: WorkspaceRatiosSnapshot;
+  onUpdateRatios: WorkspaceRatiosChangeHandler;
 }) {
   const { state, dispatch } = useWorkspace();
   const cellCacheRef = useRef(new Map<string, ChartCell>());
   const cellElementsRef = useRef(new Map<string, HTMLElement>());
+  const isDesktopGrid = useMediaQuery(DESKTOP_GRID_QUERY);
+  const layoutDefinition = getWorkspaceLayout(layout);
+  const ratios = useMemo(
+    () => resolveWorkspaceLayoutRatios(ratioSnapshot, layout),
+    [ratioSnapshot, layout],
+  );
+  const gridTemplateColumns = useMemo(
+    () => buildWorkspaceGridTemplate(ratios.columns, WORKSPACE_SEPARATOR_SIZE_PX),
+    [ratios.columns],
+  );
+  const gridTemplateRows = useMemo(
+    () => buildWorkspaceGridTemplate(ratios.rows, WORKSPACE_SEPARATOR_SIZE_PX),
+    [ratios.rows],
+  );
+  const maximizedCellId = state.maximizedCellId ?? null;
 
   // Keep the last known configuration of every cell, including cells removed
   // by a smaller layout, so returning to a larger layout restores them.
@@ -243,6 +351,57 @@ function WorkspaceShellContent({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncSettings.interval]);
 
+  const handleColumnDragResize = useCallback(
+    (separatorIndex: number, startRatios: readonly number[], delta: number) => {
+      onUpdateRatios(layout, (current) =>
+        withResizedTracks(
+          current,
+          "columns",
+          adjustWorkspaceTrackRatios(startRatios, separatorIndex, delta),
+        ),
+      );
+    },
+    [layout, onUpdateRatios],
+  );
+
+  const handleRowDragResize = useCallback(
+    (separatorIndex: number, startRatios: readonly number[], delta: number) => {
+      onUpdateRatios(layout, (current) =>
+        withResizedTracks(
+          current,
+          "rows",
+          adjustWorkspaceTrackRatios(startRatios, separatorIndex, delta),
+        ),
+      );
+    },
+    [layout, onUpdateRatios],
+  );
+
+  const handleColumnKeyboardResize = useCallback(
+    (separatorIndex: number, delta: number) => {
+      onUpdateRatios(layout, (current) =>
+        withResizedTracks(
+          current,
+          "columns",
+          adjustWorkspaceTrackRatios(current.columns, separatorIndex, delta),
+        ),
+      );
+    },
+    [layout, onUpdateRatios],
+  );
+
+  const handleRowKeyboardResize = useCallback(
+    (separatorIndex: number, delta: number) => {
+      onUpdateRatios(layout, (current) =>
+        withResizedTracks(
+          current,
+          "rows",
+          adjustWorkspaceTrackRatios(current.rows, separatorIndex, delta),
+        ),
+      );
+    },
+    [layout, onUpdateRatios],
+  );
 
   const setCellElement = useCallback((id: string, element: HTMLElement | null) => {
     if (element) {
@@ -252,12 +411,30 @@ function WorkspaceShellContent({
     }
   }, []);
 
+  const focusCellElement = useCallback((id: string) => {
+    window.requestAnimationFrame(() => {
+      cellElementsRef.current.get(id)?.focus({ preventScroll: true });
+    });
+  }, []);
+
   const focusCell = useCallback(
     (id: string) => {
       dispatch({ type: "SET_ACTIVE_CELL", id });
-      window.requestAnimationFrame(() => {
-        cellElementsRef.current.get(id)?.focus({ preventScroll: true });
-      });
+      focusCellElement(id);
+    },
+    [dispatch, focusCellElement],
+  );
+
+  const activateCell = useCallback(
+    (id: string) => {
+      dispatch({ type: "SET_ACTIVE_CELL", id });
+    },
+    [dispatch],
+  );
+
+  const toggleMaximizedCell = useCallback(
+    (id: string) => {
+      dispatch({ type: "TOGGLE_MAXIMIZED_CELL", id });
     },
     [dispatch],
   );
@@ -267,18 +444,41 @@ function WorkspaceShellContent({
       if (event.target !== event.currentTarget) return;
       if (event.altKey || event.ctrlKey || event.metaKey) return;
 
+      if (event.key === "m" || event.key === "M") {
+        event.preventDefault();
+        dispatch({ type: "TOGGLE_MAXIMIZED_CELL", id });
+        return;
+      }
+      if (event.key === "Escape" && maximizedCellId) {
+        event.preventDefault();
+        dispatch({ type: "SET_MAXIMIZED_CELL", id: null });
+        return;
+      }
+
       const direction = ARROW_DIRECTIONS[event.key];
       if (!direction) return;
       const nextId = getAdjacentWorkspaceCellId(layout, id, direction);
       if (!nextId) return;
 
       event.preventDefault();
-      focusCell(nextId);
+      if (maximizedCellId) {
+        dispatch({ type: "SET_MAXIMIZED_CELL", id: nextId });
+        focusCellElement(nextId);
+      } else {
+        focusCell(nextId);
+      }
     },
-    [focusCell, layout],
+    [dispatch, focusCell, focusCellElement, layout, maximizedCellId],
   );
 
   const activeIndex = state.cells.findIndex((cell) => cell.id === state.activeCellId);
+  const hasMaximizedCell = maximizedCellId !== null;
+  const gridStyle = isDesktopGrid
+    ? {
+        gridTemplateColumns,
+        gridTemplateRows,
+      }
+    : undefined;
 
   return (
     <div
@@ -337,7 +537,7 @@ function WorkspaceShellContent({
 
         <div className="ml-auto flex shrink-0 items-center gap-3">
           <span className="hidden text-xs text-muted-foreground xl:inline">
-            Focus a chart cell, then use arrow keys to switch
+            Focus a chart cell, then use arrow keys to switch · M maximizes · drag separators to resize
           </span>
           <span className="hidden text-xs tabular-nums text-muted-foreground sm:inline" aria-live="polite">
             Chart {activeIndex + 1} of {state.cells.length}
@@ -348,37 +548,92 @@ function WorkspaceShellContent({
       <div className="min-h-0 flex-1 overflow-auto bg-background md:overflow-hidden">
         <div
           className={cn(
-            "grid min-h-full grid-cols-1 auto-rows-[24rem] gap-px bg-border p-px md:h-full md:min-h-0 md:auto-rows-auto",
-            GRID_CLASSES[layout],
+            "relative grid min-h-full grid-cols-1 gap-px bg-border p-px md:h-full md:min-h-0 md:gap-0",
+            hasMaximizedCell
+              ? "h-full auto-rows-[minmax(0,1fr)]"
+              : "auto-rows-[24rem] md:auto-rows-auto",
           )}
+          style={gridStyle}
         >
           {state.cells.map((cell, index) => {
             const isActive = cell.id === state.activeCellId;
+            const isMaximized = cell.id === maximizedCellId;
+            const row = Math.floor(index / layoutDefinition.columns);
+            const column = index % layoutDefinition.columns;
             return (
-              <section
+              <WorkspaceCell
                 key={cell.id}
-                ref={(element) => setCellElement(cell.id, element)}
-                tabIndex={0}
-                aria-label={`Chart ${index + 1}${isActive ? ", active" : ""}`}
-                onFocus={() => dispatch({ type: "SET_ACTIVE_CELL", id: cell.id })}
-                onPointerDown={() => dispatch({ type: "SET_ACTIVE_CELL", id: cell.id })}
-                onKeyDown={(event) => handleCellKeyDown(event, cell.id)}
-                className={cn(
-                  "relative min-h-0 min-w-0 overflow-hidden bg-background outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  isActive && "z-10 ring-2 ring-inset ring-primary/70",
-                )}
-              >
-                <TradingTerminal
-                  compact
-                  workspaceCellId={cell.id}
-                  initialSymbol={cell.symbol}
-                  initialPeriod={cell.period}
-                  appName="TickHarbor"
-                  className="h-full min-h-0"
-                />
-              </section>
+                cell={cell}
+                index={index}
+                isActive={isActive}
+                isMaximized={isMaximized}
+                isHidden={hasMaximizedCell && !isMaximized}
+                preserveHiddenLayout={isDesktopGrid}
+                gridColumn={
+                  isDesktopGrid
+                    ? isMaximized
+                      ? "1 / -1"
+                      : String(column * 2 + 1)
+                    : undefined
+                }
+                gridRow={
+                  isDesktopGrid
+                    ? isMaximized
+                      ? "1 / -1"
+                      : String(row * 2 + 1)
+                    : undefined
+                }
+                onRegisterElement={setCellElement}
+                onCellKeyDown={handleCellKeyDown}
+                onActivateCell={activateCell}
+                onToggleMaximized={toggleMaximizedCell}
+              />
             );
           })}
+
+          {isDesktopGrid && !hasMaximizedCell
+            ? Array.from({ length: layoutDefinition.columns - 1 }, (_, index) => {
+                const before = Math.round((ratios.columns[index] ?? 0) * 100);
+                const after = Math.round((ratios.columns[index + 1] ?? 0) * 100);
+                return (
+                  <WorkspaceGridSeparator
+                    key={`column-separator-${index}`}
+                    orientation="vertical"
+                    index={index}
+                    ratios={ratios.columns}
+                    gridColumn={String(index * 2 + 2)}
+                    gridRow="1 / -1"
+                    label={`Resize columns ${index + 1} and ${index + 2}`}
+                    valueText={`Column ${index + 1} width ${before} percent, column ${index + 2} width ${after} percent`}
+                    separatorSizePx={WORKSPACE_SEPARATOR_SIZE_PX}
+                    onDragResize={handleColumnDragResize}
+                    onKeyboardResize={handleColumnKeyboardResize}
+                  />
+                );
+              })
+            : null}
+
+          {isDesktopGrid && !hasMaximizedCell
+            ? Array.from({ length: layoutDefinition.rows - 1 }, (_, index) => {
+                const before = Math.round((ratios.rows[index] ?? 0) * 100);
+                const after = Math.round((ratios.rows[index + 1] ?? 0) * 100);
+                return (
+                  <WorkspaceGridSeparator
+                    key={`row-separator-${index}`}
+                    orientation="horizontal"
+                    index={index}
+                    ratios={ratios.rows}
+                    gridColumn="1 / -1"
+                    gridRow={String(index * 2 + 2)}
+                    label={`Resize rows ${index + 1} and ${index + 2}`}
+                    valueText={`Row ${index + 1} height ${before} percent, row ${index + 2} height ${after} percent`}
+                    separatorSizePx={WORKSPACE_SEPARATOR_SIZE_PX}
+                    onDragResize={handleRowDragResize}
+                    onKeyboardResize={handleRowKeyboardResize}
+                  />
+                );
+              })
+            : null}
         </div>
       </div>
     </div>

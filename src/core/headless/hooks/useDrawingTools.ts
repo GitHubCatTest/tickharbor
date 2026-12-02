@@ -6,6 +6,7 @@ import {
   useEffect,
   useSyncExternalStore,
 } from "react";
+import type { DeepPartial, OverlayMode, OverlayStyle } from "klinecharts";
 import { useKlinechartsUI, useKlinechartsUIDispatch } from "../provider/ChartTerminalContext";
 import { DRAWING_CATEGORIES, type MagnetMode } from "../data/drawings";
 import {
@@ -35,6 +36,28 @@ export interface DrawingCategoryItem {
   tools: DrawingToolItem[];
 }
 
+/**
+ * Style/mode template applied to subsequently created drawing overlays. The
+ * feature layer owns preset persistence and validation; the headless hook only
+ * accepts an already-normalized klinecharts style patch.
+ */
+export interface DrawingTemplate {
+  styles?: DeepPartial<OverlayStyle>;
+  mode?: OverlayMode;
+}
+
+function cloneStyleValue<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((item) => cloneStyleValue(item)) as T;
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, child]) => [key, cloneStyleValue(child)]),
+    ) as T;
+  }
+  return value;
+}
+
 export interface UseDrawingToolsReturn {
   categories: DrawingCategoryItem[];
   activeTool: string | null;
@@ -43,6 +66,8 @@ export interface UseDrawingToolsReturn {
   isVisible: boolean;
   /** Whether drawing tools auto-retrigger after completing a shape. Default: true. */
   autoRetrigger: boolean;
+  /** Template currently applied to newly created drawings, or null for library defaults. */
+  drawingTemplate: DrawingTemplate | null;
   /**
    * Реактивный список рисунков группы `drawing_tools`. Обновляется при
    * добавлении/удалении/изменении свойств как через сам хук, так и при
@@ -63,6 +88,14 @@ export interface UseDrawingToolsReturn {
   setDrawingVisible: (id: string, visible: boolean) => void;
   /** Заблокировать/разблокировать один рисунок. */
   setDrawingLocked: (id: string, locked: boolean) => void;
+  /** Set/clear the style template used by subsequently created drawings. */
+  setDrawingTemplate: (template: DrawingTemplate | null) => void;
+  /**
+   * Apply a style template to existing drawings in the drawing-tools group.
+   * Returns the number of matched drawings. Successful patches are recorded as
+   * one undoable batch with exact before/after style and mode snapshots.
+   */
+  applyDrawingTemplate: (ids: string | string[], template: DrawingTemplate) => number;
 }
 
 /**
@@ -98,6 +131,7 @@ export function useDrawingTools(): UseDrawingToolsReturn {
   const [isLocked, setIsLocked] = useState(false);
   const [isVisible, setIsVisible] = useState(true);
   const [autoRetrigger, setAutoRetrigger] = useState(true);
+  const [drawingTemplate, setDrawingTemplateState] = useState<DrawingTemplate | null>(null);
 
   // Refs to capture latest state for the onDrawEnd closure. Mutating a ref
   // during render is not allowed by React 19, so the sync happens in a
@@ -107,6 +141,7 @@ export function useDrawingTools(): UseDrawingToolsReturn {
   const isLockedRef = useRef(isLocked);
   const isVisibleRef = useRef(isVisible);
   const magnetModeRef = useRef(magnetMode);
+  const drawingTemplateRef = useRef(drawingTemplate);
 
   useEffect(() => {
     activeToolRef.current = activeTool;
@@ -114,6 +149,7 @@ export function useDrawingTools(): UseDrawingToolsReturn {
     isLockedRef.current = isLocked;
     isVisibleRef.current = isVisible;
     magnetModeRef.current = magnetMode;
+    drawingTemplateRef.current = drawingTemplate;
   });
 
   // ─── Per-drawing API: реактивный snapshot overlays ───────────────────────
@@ -187,12 +223,14 @@ export function useDrawingTools(): UseDrawingToolsReturn {
           : magnetModeRef.current === "weak"
             ? "weak_magnet"
             : "normal";
+      const template = drawingTemplateRef.current;
       state.chart?.createOverlay({
         name,
         groupId: DRAWING_GROUP_ID,
         lock: isLockedRef.current,
         visible: isVisibleRef.current,
-        mode: mode as any,
+        mode: (template?.mode ?? mode) as any,
+        ...(template?.styles ? { styles: template.styles } : {}),
         onDrawEnd: (event: any) => {
           const o = event.overlay;
           undoRedoListenerRef.current?.({
@@ -406,6 +444,69 @@ export function useDrawingTools(): UseDrawingToolsReturn {
     [state.chart],
   );
 
+  const setDrawingTemplate = useCallback((template: DrawingTemplate | null) => {
+    setDrawingTemplateState(template);
+    drawingTemplateRef.current = template;
+  }, []);
+
+  const applyDrawingTemplate = useCallback(
+    (ids: string | string[], template: DrawingTemplate) => {
+      const chart = state.chart;
+      if (!chart) return 0;
+      const patch: Record<string, unknown> = {};
+      if (template.styles) patch.styles = template.styles;
+      if (template.mode) patch.mode = template.mode;
+      if (Object.keys(patch).length === 0) return 0;
+
+      const uniqueIds = [...new Set(Array.isArray(ids) ? ids : [ids])];
+      const patched: {
+        id: string;
+        before: { styles: unknown; mode?: OverlayMode };
+        after: { styles: unknown; mode?: OverlayMode };
+      }[] = [];
+      for (const id of uniqueIds) {
+        const beforeTarget = getOverlaysScoped<{ id: string; groupId?: string; [key: string]: any }>(chart, {
+          id,
+          groupId: DRAWING_GROUP_ID,
+        })[0];
+        if (!beforeTarget) continue;
+        const before = {
+          styles: cloneStyleValue(beforeTarget.styles ?? null),
+          mode: beforeTarget.mode as OverlayMode | undefined,
+        };
+        if (
+          overrideOverlayScoped(chart, {
+            id,
+            groupId: DRAWING_GROUP_ID,
+            ...patch,
+          })
+        ) {
+          const afterTarget = getOverlaysScoped<{ id: string; groupId?: string; [key: string]: any }>(chart, {
+            id,
+            groupId: DRAWING_GROUP_ID,
+          })[0];
+          patched.push({
+            id,
+            before,
+            after: {
+              styles: cloneStyleValue(afterTarget?.styles ?? null),
+              mode: afterTarget?.mode as OverlayMode | undefined,
+            },
+          });
+        }
+      }
+      if (patched.length > 0) {
+        undoRedoListenerRef.current?.({
+          type: "overlays_style_patched",
+          data: { overlays: patched },
+        });
+        refreshOverlaysRef.current();
+      }
+      return patched.length;
+    },
+    [state.chart, undoRedoListenerRef],
+  );
+
   return {
     categories,
     activeTool,
@@ -413,6 +514,7 @@ export function useDrawingTools(): UseDrawingToolsReturn {
     isLocked,
     isVisible,
     autoRetrigger,
+    drawingTemplate,
     overlays,
     selectTool,
     clearActiveTool,
@@ -424,5 +526,7 @@ export function useDrawingTools(): UseDrawingToolsReturn {
     removeDrawing,
     setDrawingVisible,
     setDrawingLocked,
+    setDrawingTemplate,
+    applyDrawingTemplate,
   };
 }

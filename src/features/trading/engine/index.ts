@@ -9,6 +9,7 @@ export {
   clonePaperTradingState,
   DEFAULT_PAPER_TRADING_STORAGE_KEY,
   isPaperTradingState,
+  migratePaperTradingState,
 } from "./persistence";
 export {
   createPaperTradingEngine,
@@ -21,6 +22,9 @@ export {
   normalizePrice,
   validateOrderShape,
   validatePaperTradingConfig,
+  orderTypeIsMarketLike,
+  orderTypeUsesLimitPrice,
+  orderTypeUsesTriggerPrice,
 } from "./validation";
 export type {
   FillImpact,
@@ -28,6 +32,12 @@ export type {
 export type {
   LimitPaperOrderInput,
   MarketPaperOrderInput,
+  StopLimitPaperOrderInput,
+  StopMarketPaperOrderInput,
+  TakeProfitLimitPaperOrderInput,
+  TakeProfitMarketPaperOrderInput,
+  TrailingStopMarketPaperOrderInput,
+  PaperOrderExecutionOptions,
   PaperAccountSummary,
   PaperOrderInput,
   PaperOrderSide,
@@ -45,5 +55,7 @@ export type {
   PaperTradingOrder,
   PaperTradingPersistenceAdapter,
   PaperTradingState,
+  PaperTradingStateV1,
+  PersistedPaperTradingState,
   PaperTradingValidationIssue,
 } from "./types";

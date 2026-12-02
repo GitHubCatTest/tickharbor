@@ -14,12 +14,15 @@ import {
   applyAlertTrigger,
   formatAlertNotification,
   getAlertDefaultText,
+  getAlertDefinitionDefaultText,
   getAlertFrequency,
+  getAlertOverlayLines,
   getAlertStatus,
   isValidAlertCondition,
   isDuplicateAlertTrigger,
   isValidAlertFrequency,
   isValidAlertTarget,
+  validateAlertSpec,
   MAX_ALERT_TRIGGER_HISTORY,
   type Alert,
 } from "./useAlerts";
@@ -164,5 +167,73 @@ describe("formatAlertNotification", () => {
         }),
       ).body,
     ).toBe("RSI rsi crossed 100");
+  });
+});
+
+describe("advanced public alert helpers", () => {
+  it("validates advanced targets through the hook re-export", () => {
+    expect(
+      isValidAlertTarget({ type: "candle", metric: "percent_move", source: "live", lookbackBars: 2 }),
+    ).toBe(true);
+    expect(
+      isValidAlertTarget({ type: "candle", metric: "volume", source: "live", lookbackBars: 2 }),
+    ).toBe(false);
+    expect(
+      validateAlertSpec({
+        price: 100,
+        condition: "entering_channel",
+        channel: { lower: 90, upper: 110 },
+      }),
+    ).toEqual([]);
+  });
+
+  it("formats full definition labels without changing the legacy price label", () => {
+    expect(getAlertDefaultText(100, undefined, 2)).toBe("100.00");
+    expect(
+      getAlertDefinitionDefaultText({ price: 100, condition: "crossing_up" }, undefined, 2),
+    ).toBe("100.00");
+    expect(
+      getAlertDefinitionDefaultText({ price: 2, condition: "greater_than", target: { type: "candle", metric: "percent_move", source: "live" } }, undefined, 1),
+    ).toBe("> 2.0%");
+    expect(
+      getAlertDefinitionDefaultText(
+        { price: 100, condition: "entering_channel", channel: { lower: 90, upper: 110 } },
+        undefined,
+        0,
+      ),
+    ).toBe("90–110");
+  });
+
+  it("derives channel overlay lines and candle targets omit misleading price lines", () => {
+    expect(
+      getAlertOverlayLines(alert({
+        id: "ch",
+        condition: "entering_channel",
+        channel: { lower: 90, upper: 110 },
+      })).map((line) => line.price),
+    ).toEqual([110, 90]);
+    expect(
+      getAlertOverlayLines(alert({
+        target: { type: "candle", metric: "volume", source: "completed" },
+      })),
+    ).toEqual([]);
+  });
+
+  it("builds target-aware notification fallback text", () => {
+    expect(
+      formatAlertNotification(alert({ condition: "greater_than" })).body,
+    ).toBe("Price is above 100");
+    expect(
+      formatAlertNotification(alert({
+        condition: "entering_channel",
+        channel: { lower: 90, upper: 110 },
+      })).body,
+    ).toBe("Price entered channel 90–110");
+    expect(
+      formatAlertNotification(alert({
+        target: { type: "candle", metric: "volume", source: "completed" },
+        condition: "less_than",
+      })).body,
+    ).toBe("completed candle volume is below 100");
   });
 });

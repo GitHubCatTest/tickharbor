@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useState } from "react";
-import { Lock, LockOpen, Settings2, Trash2 } from "lucide-react";
+import { Lock, LockOpen, Palette, Settings2, Trash2 } from "lucide-react";
 import { useIndicators, useKlinechartsUI } from "@/core/headless";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import { useChartInteraction } from "@/features/chart/context/chart-interaction-context";
 import { IndicatorParamsPopover } from "@/features/chart/components/indicator-params-popover";
+import { DrawingPresetDialog } from "@/features/presets/DrawingPresetDialog";
+import { useDrawingPresetTemplateSync } from "@/features/presets/use-drawing-preset-template-sync";
 import { drawToolLabel } from "@/features/chart/utils/draw-tool-label";
 import {
   ChartContextMenuItem,
@@ -28,6 +30,9 @@ export function ChartObjectContextMenu() {
   } = useChartInteraction();
 
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
+  const [drawingPresetTarget, setDrawingPresetTarget] = useState<{ id: string; name: string } | null>(null);
+  const [drawingPresetsOpen, setDrawingPresetsOpen] = useState(false);
+  useDrawingPresetTemplateSync();
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -59,7 +64,7 @@ export function ChartObjectContextMenu() {
       ? (state.chart?.getOverlays?.({ id: contextMenu.target.id })?.[0]?.lock ?? false)
       : false;
 
-  if (!contextMenu && !indicatorEdit) return null;
+  if (!contextMenu && !indicatorEdit && !drawingPresetsOpen) return null;
 
   const menuTarget = contextMenu?.target;
   const menuTitle =
@@ -96,11 +101,22 @@ export function ChartObjectContextMenu() {
             />
           )}
           {menuTarget.kind === "overlay" && (
-            <ChartContextMenuItem
-              icon={overlayLocked ? LockOpen : Lock}
-              label={overlayLocked ? t("ctx.unlock") : t("ctx.lock")}
-              onClick={() => toggleOverlayLock(menuTarget.id)}
-            />
+            <>
+              <ChartContextMenuItem
+                icon={Palette}
+                label={t("ctx.presets")}
+                onClick={() => {
+                  setDrawingPresetTarget({ id: menuTarget.id, name: menuTarget.name });
+                  setDrawingPresetsOpen(true);
+                  closeContextMenu();
+                }}
+              />
+              <ChartContextMenuItem
+                icon={overlayLocked ? LockOpen : Lock}
+                label={overlayLocked ? t("ctx.unlock") : t("ctx.lock")}
+                onClick={() => toggleOverlayLock(menuTarget.id)}
+              />
+            </>
           )}
           <ChartContextMenuSeparator />
           <ChartContextMenuItem
@@ -112,6 +128,12 @@ export function ChartObjectContextMenu() {
           />
         </ChartFloatingContextMenu>
       )}
+
+      <DrawingPresetDialog
+        open={drawingPresetsOpen}
+        onOpenChange={setDrawingPresetsOpen}
+        target={drawingPresetTarget}
+      />
 
       {indicatorEdit && (
         <IndicatorParamsPopover

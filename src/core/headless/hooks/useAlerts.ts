@@ -7,8 +7,15 @@ import {
 import {
   getAlertFrequency,
   getAlertLineExtendData,
+  getAlertOverlayLines,
+  isAlertChannelCondition,
   isAlertEnabled,
+  isValidAlertFrequency,
+  isValidAlertTarget,
+  validateAlertSpec,
+  ALERT_CHANNEL_LOWER_OVERLAY_SUFFIX,
   type Alert,
+  type AlertChannel,
   type AlertCondition,
   type AlertFrequency,
   type AlertTarget,
@@ -19,8 +26,17 @@ import { removeOverlayScoped } from "../utils/overlays";
 
 export type {
   Alert,
+  AlertChannel,
+  AlertCandleMetric,
+  AlertCandleSource,
   AlertCondition,
+  AlertEvaluationBar,
+  AlertEvaluationInput,
+  AlertEvaluationPeriod,
+  AlertEvaluationResult,
+  AlertEvaluationSkip,
   AlertFrequency,
+  AlertOverlayLineSpec,
   AlertStatus,
   AlertTarget,
   AlertTrigger,
@@ -28,11 +44,27 @@ export type {
 } from "../provider/featureTypes";
 export {
   applyAlertTrigger,
-  isDuplicateAlertTrigger,
+  claimAlertTrigger,
+  evaluateAlert,
   getAlertFrequency,
+  getAlertOverlayLines,
+  getAlertPeriodDurationMs,
   getAlertStatus,
+  getAlertTargetKind,
+  getAlertTriggerPatch,
+  isAlertBarComplete,
+  isAlertChannelCondition,
   isAlertEnabled,
+  isDuplicateAlertTrigger,
+  isValidAlertChannel,
+  isValidAlertFrequency,
+  isValidAlertTarget,
+  validateAlertSpec,
+  MAX_ALERT_LOOKBACK_BARS,
+  MAX_ALERT_PERCENT_THRESHOLD,
+  MAX_ALERT_TARGET_TEXT_CHARS,
   MAX_ALERT_TRIGGER_HISTORY,
+  MAX_ALERT_VOLUME_THRESHOLD,
 } from "../provider/featureTypes";
 export type { AlertLineExtendData } from "../extensions/overlays/alertLine";
 
@@ -41,9 +73,11 @@ export interface AddAlertOptions {
   enabled?: boolean;
   /** Defaults to one-shot (`"once"`). */
   frequency?: AlertFrequency;
+  /** Inclusive lower/upper bounds, required by entering/leaving-channel alerts. */
+  channel?: AlertChannel;
 }
 
-/** Editable alert fields. Price/condition/target/frequency edits re-arm the alert. */
+/** Editable alert fields. Price/condition/target/channel/frequency edits re-arm the alert. */
 export interface AlertUpdate {
   price?: number;
   condition?: AlertCondition;
@@ -52,6 +86,7 @@ export interface AlertUpdate {
   frequency?: AlertFrequency;
   extendData?: AlertLineExtendData;
   target?: AlertTarget;
+  channel?: AlertChannel;
 }
 
 export type AlertNotificationPermission = NotificationPermission | "unsupported";
@@ -67,13 +102,13 @@ export interface UseAlertsReturn {
     condition: AlertCondition,
     message?: string,
     extendData?: AlertLineExtendData,
-    /** Alert target: price (default) or an indicator figure value. */
+    /** Alert target: price (default), an indicator figure value, or a candle metric. */
     target?: AlertTarget,
     options?: AddAlertOptions,
   ) => string;
   /**
    * Patch an existing alert. Returns false when the id is unknown or a supplied
-   * value fails validation. Editing price/condition/target/frequency re-arms it.
+   * value fails validation. Editing price/condition/target/channel/frequency re-arms it.
    */
   updateAlert: (id: string, updates: AlertUpdate) => boolean;
   /** Enable or disable an alert without deleting its history. */
@@ -108,34 +143,15 @@ const ALERT_CONDITIONS: readonly AlertCondition[] = [
   "crossing_up",
   "crossing_down",
   "crossing",
+  "greater_than",
+  "less_than",
+  "entering_channel",
+  "leaving_channel",
 ];
 
 /** Runtime guard for values arriving through imperative/public APIs. */
 export function isValidAlertCondition(value: unknown): value is AlertCondition {
   return ALERT_CONDITIONS.includes(value as AlertCondition);
-}
-
-/** Runtime guard for alert frequency values. */
-export function isValidAlertFrequency(value: unknown): value is AlertFrequency {
-  return value === "once" || value === "repeating";
-}
-
-/** Runtime guard for price/indicator alert targets. */
-export function isValidAlertTarget(value: unknown): value is AlertTarget {
-  if (!value || typeof value !== "object") return false;
-  const target = value as {
-    type?: unknown;
-    indicatorId?: unknown;
-    figureKey?: unknown;
-  };
-  if (target.type === "price") return true;
-  return (
-    target.type === "indicator" &&
-    typeof target.indicatorId === "string" &&
-    target.indicatorId.length > 0 &&
-    typeof target.figureKey === "string" &&
-    target.figureKey.length > 0
-  );
 }
 
 /** Read Notification permission without assuming the browser supports it. */
@@ -164,41 +180,108 @@ export function getAlertDefaultText(
   return price.toFixed(digits);
 }
 
+/** Default overlay text for the full definition, including channels and units. */
+export function getAlertDefinitionDefaultText(
+  spec: {
+    price: number;
+    condition: AlertCondition;
+    target?: AlertTarget;
+    channel?: AlertChannel;
+  },
+  message?: string,
+  precision = 2,
+): string {
+  if (message?.trim()) return message.trim();
+  const digits =
+    Number.isFinite(precision) && precision >= 0
+      ? Math.min(20, Math.floor(precision))
+      : 2;
+  const format = (value: number) => value.toFixed(digits);
+  if (isAlertChannelCondition(spec.condition) && spec.channel) {
+    return `${format(spec.channel.lower)}–${format(spec.channel.upper)}`;
+  }
+  const base = format(spec.price);
+  const unit = spec.target?.type === "candle" && spec.target.metric === "percent_move" ? "%" : "";
+  if (spec.condition === "greater_than") return `> ${base}${unit}`;
+  if (spec.condition === "less_than") return `< ${base}${unit}`;
+  return `${base}${unit}`;
+}
+
+function notificationTargetText(alert: Alert): string {
+  const target = alert.target ?? { type: "price" as const };
+  if (target.type === "indicator") {
+    return `${target.indicatorId} ${target.figureKey}`;
+  }
+  if (target.type === "candle") {
+    const source = target.source === "completed" ? "completed candle" : "live candle";
+    const metric = target.metric === "volume" ? "volume" : "percent move";
+    return `${source} ${metric}`;
+  }
+  return "Price";
+}
+
+function notificationConditionText(alert: Alert): string {
+  switch (alert.condition) {
+    case "crossing_up":
+      return "crossed up";
+    case "crossing_down":
+      return "crossed down";
+    case "crossing":
+      return "crossed";
+    case "greater_than":
+      return "is above";
+    case "less_than":
+      return "is below";
+    case "entering_channel":
+      return "entered channel";
+    case "leaving_channel":
+      return "left channel";
+  }
+}
+
 /** Build concise browser-notification content for a fired alert. */
 export function formatAlertNotification(alert: Alert): {
   title: string;
   body: string;
 } {
-  const subject =
-    alert.target?.type === "indicator"
-      ? `${alert.target.indicatorId} ${alert.target.figureKey}`
-      : "Price";
-  const condition =
-    alert.condition === "crossing_up"
-      ? "crossed up"
-      : alert.condition === "crossing_down"
-        ? "crossed down"
-        : "crossed";
+  const subject = notificationTargetText(alert);
+  const condition = notificationConditionText(alert);
+  const threshold = isAlertChannelCondition(alert.condition) && alert.channel
+    ? `${alert.channel.lower}–${alert.channel.upper}`
+    : String(alert.price);
   return {
     title: "Price alert",
-    body: alert.message?.trim() || `${subject} ${condition} ${alert.price}`,
+    body: alert.message?.trim() || `${subject} ${condition} ${threshold}`,
   };
 }
 
 function createAlertOverlay(chart: Chart, alert: Alert) {
   ensureAlertLineRegistered();
-  chart.createOverlay({
-    name: "alertLine",
-    id: alert.id,
+  for (const line of getAlertOverlayLines(alert)) {
+    chart.createOverlay({
+      name: "alertLine",
+      id: line.id,
+      groupId: "price_alerts",
+      points: [{ value: line.price }],
+      extendData: getAlertLineExtendData(alert),
+      lock: true,
+    });
+  }
+}
+
+function removeAlertOverlays(chart: Chart, alertId: string) {
+  // Remove both possible line ids rather than deriving them from the edited
+  // alert: changing a channel alert into a threshold alert must not leave its
+  // companion bound behind. Scoped removal keeps foreign overlays isolated.
+  removeOverlayScoped(chart, { id: alertId, groupId: "price_alerts" });
+  removeOverlayScoped(chart, {
+    id: `${alertId}${ALERT_CHANNEL_LOWER_OVERLAY_SUFFIX}`,
     groupId: "price_alerts",
-    points: [{ value: alert.price }],
-    extendData: getAlertLineExtendData(alert),
-    lock: true,
   });
 }
 
 /**
- * Headless hook for price-crossing alerts.
+ * Headless hook for browser-local price, indicator, channel, and candle alerts.
  *
  * The alert list lives in the shared provider store, and the 1s crossing
  * poller + the `onAlertTriggered` listener are owned by the provider. This
@@ -224,24 +307,32 @@ export function useAlerts(): UseAlertsReturn {
     ): string => {
       // A non-finite price can never cross anything: the poller's comparisons
       // stay false forever and the overlay label renders "NaN". Ignore the
-      // call instead of recording a dead alert.
-      if (!Number.isFinite(price) || !isValidAlertCondition(condition)) return "";
+      // call instead of recording a dead alert. The full spec is validated as
+      // one unit so condition/target/channel combinations cannot disagree.
       if (
-        options?.frequency !== undefined &&
-        !isValidAlertFrequency(options.frequency)
+        validateAlertSpec({
+          price,
+          condition,
+          frequency: options?.frequency,
+          target,
+          channel: options?.channel,
+        }).length > 0
       ) {
         return "";
       }
-      if (target !== undefined && !isValidAlertTarget(target)) return "";
 
       const id = `alert_${ALERT_ID_SESSION}_${++alertCounter}`;
 
-      // Default label: explicit text → message → formatted price (using the
-      // symbol's precision when available).
+      // Default label: explicit text → message → formatted definition (using
+      // the symbol's precision when available).
       const precision = state.chart?.getSymbol()?.pricePrecision ?? 2;
       const resolvedExtendData: AlertLineExtendData = {
         ...extendData,
-        text: extendData?.text ?? getAlertDefaultText(price, message, precision),
+        text: extendData?.text ?? getAlertDefinitionDefaultText(
+          { price, condition, target, channel: options?.channel },
+          message,
+          precision,
+        ),
       };
 
       const alert: Alert = {
@@ -258,9 +349,10 @@ export function useAlerts(): UseAlertsReturn {
         // stay compact and backwards compatible.
         ...(options?.enabled === false ? { enabled: false } : {}),
         ...(options?.frequency === "repeating" ? { frequency: "repeating" } : {}),
-        // Persist the target only when it's an indicator alert; omit for the
-        // default price target so existing serialized alerts stay compatible.
-        ...(target && target.type === "indicator" ? { target } : {}),
+        // Persist the target only when it is non-default; omit the default
+        // price target so existing serialized alerts stay compatible.
+        ...(target && target.type !== "price" ? { target } : {}),
+        ...(options?.channel ? { channel: { ...options.channel } } : {}),
       };
 
       // Use the granular ADD_ALERT action (not SET_ALERTS) so this append
@@ -281,23 +373,21 @@ export function useAlerts(): UseAlertsReturn {
     (id: string, updates: AlertUpdate): boolean => {
       const current = state.alerts.find((a) => a.id === id);
       if (!current) return false;
-      if (updates.price !== undefined && !Number.isFinite(updates.price)) return false;
-      if (
-        updates.condition !== undefined &&
-        !isValidAlertCondition(updates.condition)
-      ) {
-        return false;
-      }
-      if (
-        updates.frequency !== undefined &&
-        !isValidAlertFrequency(updates.frequency)
-      ) {
-        return false;
-      }
       if (updates.enabled !== undefined && typeof updates.enabled !== "boolean") {
         return false;
       }
-      if (updates.target !== undefined && !isValidAlertTarget(updates.target)) {
+
+      const nextTarget = "target" in updates ? updates.target : current.target;
+      const nextChannel = "channel" in updates ? updates.channel : current.channel;
+      if (
+        validateAlertSpec({
+          price: updates.price ?? current.price,
+          condition: updates.condition ?? current.condition,
+          frequency: updates.frequency ?? current.frequency,
+          target: nextTarget,
+          channel: nextChannel,
+        }).length > 0
+      ) {
         return false;
       }
 
@@ -308,25 +398,42 @@ export function useAlerts(): UseAlertsReturn {
       if (updates.enabled !== undefined) patch.enabled = updates.enabled;
       if (updates.frequency !== undefined) patch.frequency = updates.frequency;
       if ("extendData" in updates) patch.extendData = updates.extendData;
+      if ("channel" in updates) {
+        patch.channel = updates.channel ? { ...updates.channel } : undefined;
+      }
 
       // Keep the overlay label in sync when editing the auto-generated inputs.
       // A custom extendData.text is preserved unless it exactly matches the old
       // generated value (the shape addAlert itself writes).
       if (
         !("extendData" in updates) &&
-        (updates.price !== undefined || "message" in updates)
+        (updates.price !== undefined ||
+          updates.condition !== undefined ||
+          "message" in updates ||
+          "target" in updates ||
+          "channel" in updates)
       ) {
         const precision = state.chart?.getSymbol()?.pricePrecision ?? 2;
-        const oldGenerated = getAlertDefaultText(
-          current.price,
+        const oldGenerated = getAlertDefinitionDefaultText(
+          {
+            price: current.price,
+            condition: current.condition,
+            target: current.target,
+            channel: current.channel,
+          },
           current.message,
           precision,
         );
         if (!current.extendData?.text || current.extendData.text === oldGenerated) {
           patch.extendData = {
             ...current.extendData,
-            text: getAlertDefaultText(
-              updates.price ?? current.price,
+            text: getAlertDefinitionDefaultText(
+              {
+                price: updates.price ?? current.price,
+                condition: updates.condition ?? current.condition,
+                target: nextTarget,
+                channel: nextChannel,
+              },
               "message" in updates ? updates.message : current.message,
               precision,
             ),
@@ -335,8 +442,8 @@ export function useAlerts(): UseAlertsReturn {
       }
       if ("target" in updates) {
         patch.target =
-          updates.target && updates.target.type === "indicator"
-            ? updates.target
+          updates.target && updates.target.type !== "price"
+            ? { ...updates.target }
             : undefined;
       }
 
@@ -346,6 +453,7 @@ export function useAlerts(): UseAlertsReturn {
         updates.price !== undefined ||
         updates.condition !== undefined ||
         "target" in updates ||
+        "channel" in updates ||
         (updates.frequency !== undefined &&
           updates.frequency !== getAlertFrequency(current));
       if (rearm) {
@@ -360,7 +468,7 @@ export function useAlerts(): UseAlertsReturn {
 
       const next: Alert = { ...current, ...patch, id };
       if (state.chart) {
-        removeOverlayScoped(state.chart, { id, groupId: "price_alerts" });
+        removeAlertOverlays(state.chart, id);
         createAlertOverlay(state.chart, next);
       }
       return true;
@@ -376,7 +484,17 @@ export function useAlerts(): UseAlertsReturn {
   const resetAlert = useCallback(
     (id: string): boolean => {
       if (!state.alerts.some((a) => a.id === id)) return false;
-      dispatch({ type: "UPDATE_ALERT", id, updates: { triggered: false } });
+      dispatch({
+        type: "UPDATE_ALERT",
+        id,
+        updates: {
+          triggered: false,
+          // Reset means the user deliberately re-arms the definition. Keeping
+          // the same-bar signature would suppress the next legitimate touch.
+          lastTriggerBarTimestamp: undefined,
+          lastTriggerDirection: undefined,
+        },
+      });
       return true;
     },
     [state.alerts, dispatch],
@@ -389,7 +507,7 @@ export function useAlerts(): UseAlertsReturn {
       // bare {id} could delete a foreign overlay on an id collision (see
       // utils/overlays).
       if (state.chart) {
-        removeOverlayScoped(state.chart, { id, groupId: "price_alerts" });
+        removeAlertOverlays(state.chart, id);
       }
     },
     [state.chart, dispatch],

@@ -216,6 +216,10 @@ export function TradingTerminal({
         defaultLocale={chartLocale(i18n.language)}
         defaultMainIndicators={bootstrap.indicators.main}
         defaultSubIndicators={bootstrap.indicators.sub}
+        storage={compact ? undefined : {
+          keyPrefix: "tickharbor:chart:",
+          namespaces: ["alerts", "settings", "layouts"],
+        }}
         overlays={[orderLineOverlay, longPositionOverlay, shortPositionOverlay, fixedRangeVolumeProfileOverlay]}
         onSymbolChange={(s) => {
           const resolved = ensureChartSymbolSource(

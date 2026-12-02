@@ -14,13 +14,17 @@ export function SimpleTooltip({
   side = "top",
   children,
   open,
+  disabled = false,
 }: {
   content: React.ReactNode
   side?: "top" | "right" | "bottom" | "left"
   children: React.ReactNode
   /** Force tooltip closed (e.g. while a nested popover is open). */
   open?: boolean
+  disabled?: boolean
 }) {
+  if (disabled) return children
+
   return (
     <Tooltip {...(open !== undefined ? { open } : {})}>
       <TooltipTrigger asChild>{children}</TooltipTrigger>

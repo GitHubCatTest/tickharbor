@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Columns3,
   FileDown,
+  Filter,
   FlaskConical,
   LayoutGrid,
   RefreshCw,
@@ -14,6 +15,9 @@ import {
 } from "lucide-react";
 import { useKlinechartsUI, useSymbolSearch } from "@/core/headless";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
+import { watchlistEntryKey } from "@/features/chart/utils/chart-symbol-url";
+import { activeWatchlist } from "@/features/watchlist/watchlist-utils";
+import { useWatchlists } from "@/features/watchlist/use-watchlists";
 import { usePersistentState } from "@/features/chart/hooks/use-persistent-state";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -31,6 +35,14 @@ import { SimpleTooltip as Tooltip } from "@/features/chart/components/ui/simple-
 import { cn } from "@/lib/utils";
 import { LIVE_SOURCE_META } from "../market-data";
 import {
+  applyAdvancedScreenerFilters,
+  countActiveAdvancedScreenerFilters,
+  createDefaultScreenerAdvancedFilters,
+  normalizeScreenerAdvancedFilters,
+  normalizeScreenerFilterPresets,
+  serializeScreenerFilterState,
+} from "../screener-filters";
+import {
   DEFAULT_VISIBLE_SCREENER_COLUMNS,
   SCREENER_COLUMNS,
   SCREENER_EXPORT_COLUMNS,
@@ -46,15 +58,26 @@ import {
 } from "../screener-utils";
 import { useMarketScreener } from "../use-market-screener";
 import type {
+  ScreenerAdvancedFilterState,
+  ScreenerFilterPreset,
+  ScreenerFilterState,
   ScreenerSort,
   ScreenerSortKey,
   ScreenerSymbolSelection,
   ScreenerTicker,
 } from "../types";
+import { ScreenerFilterBuilder } from "./ScreenerFilterBuilder";
 import { ScreenerHeatmap } from "./ScreenerHeatmap";
 import { ScreenerTable } from "./ScreenerTable";
 
-const DEFAULT_SORT: ScreenerSort = { key: "volume", direction: "desc" };
+function makePresetId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `preset-${crypto.randomUUID()}`;
+  }
+  return `preset-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+const DEFAULT_SORT: ScreenerSort = { key: "volumeValue", direction: "desc" };
 
 function LoadingState({ label }: { label: string }) {
   return (
@@ -119,6 +142,11 @@ export function ScreenerPanel({
   const { t } = useChartT();
   const { state } = useKlinechartsUI();
   const { selectSymbol } = useSymbolSearch();
+  const {
+    state: watchlistsState,
+    addEntry: addWatchlistEntry,
+    removeEntry: removeWatchlistEntry,
+  } = useWatchlists();
   const [storedRefreshMs, setStoredRefreshMs] = usePersistentState(
     "screener.refreshMs",
     15_000,
@@ -129,6 +157,15 @@ export function ScreenerPanel({
 
   const [query, setQuery] = useState("");
   const [source, setSource] = usePersistentState("screener.source", "all");
+  const [storedAdvancedFilters, setStoredAdvancedFilters] =
+    usePersistentState<ScreenerAdvancedFilterState>(
+      "screener.advancedFilters",
+      createDefaultScreenerAdvancedFilters(),
+    );
+  const [storedFilterPresets, setStoredFilterPresets] = usePersistentState<
+    ScreenerFilterPreset[]
+  >("screener.filterPresets", []);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [storedView, setStoredView] = usePersistentState("screener.view", "table");
   const [storedVisibleColumns, setStoredVisibleColumns] = usePersistentState<
     ScreenerSortKey[]
@@ -151,9 +188,25 @@ export function ScreenerPanel({
       ? source
       : "all";
 
-  const filteredRows = useMemo(
+  const normalizedAdvancedFilters = useMemo(
+    () => normalizeScreenerAdvancedFilters(storedAdvancedFilters),
+    [storedAdvancedFilters],
+  );
+  const filterPresets = useMemo(
+    () => normalizeScreenerFilterPresets(storedFilterPresets),
+    [storedFilterPresets],
+  );
+  const activeFilterCount = useMemo(
+    () => countActiveAdvancedScreenerFilters(normalizedAdvancedFilters),
+    [normalizedAdvancedFilters],
+  );
+  const baseFilteredRows = useMemo(
     () => filterScreenerRows(rows, query, effectiveSource),
     [rows, query, effectiveSource],
+  );
+  const filteredRows = useMemo(
+    () => applyAdvancedScreenerFilters(baseFilteredRows, normalizedAdvancedFilters),
+    [baseFilteredRows, normalizedAdvancedFilters],
   );
   const sortedRows = useMemo(
     () => sortScreenerRows(filteredRows, sort),
@@ -192,6 +245,103 @@ export function ScreenerPanel({
       else selectSymbol(selection);
     },
     [onSelectSymbol, selectSymbol],
+  );
+
+  const activeList = useMemo(() => activeWatchlist(watchlistsState), [watchlistsState]);
+  const activeWatchlistKeys = useMemo(
+    () => new Set(activeList.entries.map((entry) => watchlistEntryKey(entry))),
+    [activeList],
+  );
+
+  const toggleWatchlistRow = useCallback(
+    (row: ScreenerTicker) => {
+      const key = watchlistEntryKey(row);
+      if (activeWatchlistKeys.has(key)) {
+        removeWatchlistEntry(key, activeList.id);
+        setExportNotice(
+          t("screener.removedFromWatchlist", {
+            ticker: row.ticker,
+            list: activeList.name,
+          }),
+        );
+      } else {
+        const added = addWatchlistEntry(
+          { source: row.source, ticker: row.ticker },
+          activeList.id,
+        );
+        setExportNotice(
+          t(added ? "screener.addedToWatchlist" : "screener.watchlistDuplicate", {
+            ticker: row.ticker,
+            list: activeList.name,
+          }),
+        );
+      }
+    },
+    [
+      activeList.id,
+      activeList.name,
+      activeWatchlistKeys,
+      addWatchlistEntry,
+      removeWatchlistEntry,
+      t,
+    ],
+  );
+
+  const currentFilterState = useMemo<ScreenerFilterState>(
+    () => ({
+      query,
+      source: effectiveSource,
+      advanced: normalizedAdvancedFilters,
+    }),
+    [query, effectiveSource, normalizedAdvancedFilters],
+  );
+  const serializedFilterState = useMemo(
+    () => serializeScreenerFilterState(currentFilterState),
+    [currentFilterState],
+  );
+
+  const applyFilterState = useCallback(
+    (nextState: ScreenerFilterState) => {
+      setQuery(nextState.query);
+      setSource(nextState.source);
+      setStoredAdvancedFilters(nextState.advanced);
+    },
+    [setSource, setStoredAdvancedFilters],
+  );
+
+  const saveFilterPreset = useCallback(
+    (name: string) => {
+      const cleanName = name.trim().replace(/\s+/g, " ").slice(0, 48);
+      if (!cleanName) return false;
+      const existingIndex = filterPresets.findIndex(
+        (preset) => preset.name.toLowerCase() === cleanName.toLowerCase(),
+      );
+      const existing = existingIndex >= 0 ? filterPresets[existingIndex] : null;
+      const preset: ScreenerFilterPreset = {
+        id: existing?.id ?? makePresetId(),
+        name: existing?.name ?? cleanName,
+        state: currentFilterState,
+        updatedAt: Date.now(),
+      };
+      const next = [...filterPresets];
+      if (existingIndex >= 0) next[existingIndex] = preset;
+      else next.push(preset);
+      setStoredFilterPresets(next);
+      return true;
+    },
+    [currentFilterState, filterPresets, setStoredFilterPresets],
+  );
+
+  const applyFilterPreset = useCallback(
+    (preset: ScreenerFilterPreset) => applyFilterState(preset.state),
+    [applyFilterState],
+  );
+
+  const deleteFilterPreset = useCallback(
+    (presetId: string) => {
+      setStoredFilterPresets(filterPresets.filter((preset) => preset.id !== presetId));
+    },
+    [filterPresets, setStoredFilterPresets],
   );
 
   const exportRows = useCallback(
@@ -284,7 +434,7 @@ export function ScreenerPanel({
                 <Columns3 className="size-3.5" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuContent align="end" className="max-h-80 w-52 overflow-y-auto">
               <DropdownMenuLabel>{t("screener.columns")}</DropdownMenuLabel>
               {SCREENER_COLUMNS.map((column) => (
                 <DropdownMenuCheckboxItem
@@ -341,6 +491,23 @@ export function ScreenerPanel({
           />
         </div>
         <div className="flex min-w-0 items-center gap-1">
+          <Button
+            type="button"
+            variant={activeFilterCount > 0 ? "secondary" : "outline"}
+            size="xs"
+            className="h-7 shrink-0 px-1.5 text-[11px]"
+            aria-expanded={filtersOpen}
+            aria-label={t("screener.filters.toggle")}
+            title={t("screener.filters.toggle")}
+            onClick={() => setFiltersOpen((open) => !open)}
+          >
+            <Filter className="size-3" />
+            {activeFilterCount > 0 && (
+              <span className="rounded-full bg-primary px-1 text-[9px] font-semibold leading-3 text-primary-foreground">
+                {activeFilterCount}
+              </span>
+            )}
+          </Button>
           <label className="relative min-w-0 flex-1">
             <span className="sr-only">{t("screener.source")}</span>
             <select
@@ -412,6 +579,19 @@ export function ScreenerPanel({
             </button>
           </div>
         </div>
+        {filtersOpen && (
+          <ScreenerFilterBuilder
+            value={storedAdvancedFilters}
+            serializedState={serializedFilterState}
+            presets={filterPresets}
+            syntheticAvailable={syntheticAvailable}
+            onChange={setStoredAdvancedFilters}
+            onApplyState={applyFilterState}
+            onSavePreset={saveFilterPreset}
+            onApplyPreset={applyFilterPreset}
+            onDeletePreset={deleteFilterPreset}
+          />
+        )}
       </div>
 
       {snapshot?.isFallback ? (
@@ -445,7 +625,7 @@ export function ScreenerPanel({
         <CenteredState
           icon={<Search className="size-6" />}
           title={t("screener.empty")}
-          body={query ? t("screener.emptyHint") : undefined}
+          body={query || activeFilterCount > 0 ? t("screener.emptyHint") : undefined}
         />
       ) : view === "heatmap" ? (
         <ScreenerHeatmap
@@ -461,9 +641,11 @@ export function ScreenerPanel({
           sort={sort}
           visibleColumns={visibleColumns}
           selectedRowIds={selectedRowIds}
+          watchlistKeys={activeWatchlistKeys}
           onSortChange={setSort}
           onSelect={selectRow}
           onSelectionChange={setSelectedRowIds}
+          onToggleWatchlist={toggleWatchlistRow}
           t={t}
         />
       )}

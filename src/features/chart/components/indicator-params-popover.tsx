@@ -20,6 +20,9 @@ import { mergeIndicatorParamFields } from "@/features/chart/utils/indicator-para
 import { getCustomIndicatorParams } from "@/features/chart/utils/custom-indicators";
 import { indicatorParamOptionLabel } from "@/features/chart/utils/indicator-param-option-label";
 import { cn } from "@/lib/utils";
+import { IndicatorPresetControls } from "@/features/presets/IndicatorPresetControls";
+import type { IndicatorStyleObject } from "@/features/presets/indicator-style";
+import { validateIndicatorCalcParams, validateIndicatorStyleObject } from "@/features/presets/validation";
 
 function readLiveCalcParamsKey(
   chart: ReturnType<typeof useKlinechartsUI>["state"]["chart"],
@@ -50,7 +53,7 @@ export function IndicatorParamsPopover({
   onOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useChartT();
-  const { getIndicatorParams } = useIndicators();
+  const { getIndicatorParams, updateIndicatorSettings } = useIndicators();
   const { state } = useKlinechartsUI();
   const [internalOpen, setInternalOpen] = useState(false);
   const isControlled = controlledOpen !== undefined;
@@ -68,18 +71,24 @@ export function IndicatorParamsPopover({
     return mergeIndicatorParamFields(resolved, state.chart, name);
   }, [getIndicatorParams, name, state.chart, calcParamsKey]);
   const [values, setValues] = useState<number[]>([]);
+  const [styleOverrides, setStyleOverrides] = useState<IndicatorStyleObject>({});
+  const [applyError, setApplyError] = useState<string | null>(null);
   const description = getIndicatorDescription(t, name);
   const locationLabel = paneId === "candle_pane" ? t("ind.onChart") : t("ind.inPanes");
 
   useEffect(() => {
-    if (open && fields.length > 0) {
+    if (open) {
       setValues(fields.map((p) => p.defaultValue));
+      const canonicalId = paneId === "candle_pane" ? `main_${name}` : `sub_${name}`;
+      const liveStyles = state.chart?.getIndicators({ id: canonicalId })?.[0]?.styles;
+      setStyleOverrides(
+        liveStyles && typeof liveStyles === "object" && !Array.isArray(liveStyles)
+          ? JSON.parse(JSON.stringify(liveStyles)) as IndicatorStyleObject
+          : {},
+      );
+      setApplyError(null);
     }
-  }, [open, fields]);
-
-  if (fields.length === 0) {
-    return null;
-  }
+  }, [open, fields, name, paneId, state.chart]);
 
   const openEditor = () => {
     setValues(fields.map((p) => p.defaultValue));
@@ -87,8 +96,30 @@ export function IndicatorParamsPopover({
   };
 
   const handleApply = () => {
-    onApply(paneId, values);
-    savePersistedIndicatorParams(name, values);
+    const schema = fields.map((field) => ({
+      label: field.label,
+      defaultValue: field.defaultValue,
+      kind: field.kind,
+      options: field.options,
+    }));
+    const paramsValidation = validateIndicatorCalcParams(values, schema);
+    const stylesValidation = validateIndicatorStyleObject(styleOverrides);
+    if (!paramsValidation.ok || !stylesValidation.ok) {
+      setApplyError(!paramsValidation.ok ? t("presets.invalidParams") : t("presets.invalidPayload"));
+      return;
+    }
+    const sanitizedStyles = stylesValidation.value ?? null;
+    const applied = updateIndicatorSettings(name, paneId, {
+      calcParams: paramsValidation.value,
+      styles: sanitizedStyles,
+    });
+    if (!applied) {
+      setApplyError(t("presets.invalidPayload"));
+      return;
+    }
+    onApply(paneId, paramsValidation.value);
+    savePersistedIndicatorParams(name, paramsValidation.value);
+    setApplyError(null);
     setOpen(false);
   };
 
@@ -107,7 +138,7 @@ export function IndicatorParamsPopover({
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-md">
+        <DialogContent className="max-h-[86vh] gap-0 overflow-y-auto p-0 sm:max-w-md">
           <div className="border-b border-border/60 bg-muted/30 px-6 py-5">
             <DialogHeader className="gap-3 text-left">
               <div className="flex items-start gap-3">
@@ -171,6 +202,17 @@ export function IndicatorParamsPopover({
                 )}
               </label>
             ))}
+            {applyError ? (
+              <p role="alert" className="text-xs text-destructive">{applyError}</p>
+            ) : null}
+            <IndicatorPresetControls
+              name={name}
+              paneId={paneId}
+              values={values}
+              onValuesChange={setValues}
+              styles={styleOverrides}
+              onStylesChange={setStyleOverrides}
+            />
           </div>
 
           <DialogFooter className="border-t border-border/60 px-6 py-4 sm:justify-end">

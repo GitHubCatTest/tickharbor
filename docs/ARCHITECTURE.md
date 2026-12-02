@@ -130,14 +130,17 @@ Additional feature folders compose around the same chart/provider boundary rathe
 
 - `features/orderflow/` normalizes depth and trade prints into ladder, depth-curve, imbalance, and tape views;
 - `features/liquidations/` ingests public or explicitly synthetic liquidation snapshots and aggregates tape/table/heatmap views;
-- `features/trading/` contains the local persistent paper-trading account engine, validation/accounting logic, and workstation tables;
-- `features/backtesting/` contains next-open candle backtesting, example strategies, metrics, equity-curve reporting, and trade inspection;
+- `features/trading/` contains the local persistent paper-trading account engine, advanced-order validation/accounting logic, and workstation tables;
+- `features/backtesting/` contains next-open candle backtesting, example strategies, metrics, equity-curve reporting, trade inspection, and bounded deterministic parameter sweeps;
+- `features/alerts/` contains browser-local alert evaluation, channel overlays, history, and validated alert transfer logic;
+- `features/presets/` contains validated drawing-style and indicator parameter/style preset state and transfer logic;
+- `features/watchlist/` contains multi-list watchlist state, row rendering, and provider quote-subscription reconciliation;
 - `features/terminal-panels/` provides the reusable bottom workstation dock that hosts order-flow, liquidation, paper-trading, and backtesting panels;
-- `features/workspace/` provides the multi-chart shell, layout switching, and chart synchronization bridge used by the standalone app.
+- `features/workspace/` provides the multi-chart shell, expanded layout switching, grid resizing, cell maximize/restore, and chart synchronization bridge used by the standalone app.
 
 These modules are intentionally local-first. They do not introduce a backend account system, exchange credentials, order routing, or a market-data redistribution service.
 
-The standalone app in `src/App.tsx` mounts this terminal shell directly.
+The standalone app in `src/App.tsx` mounts `TradingTerminal` for the single-chart layout and `WorkspaceShell` for multi-chart layouts.
 
 ### 6. UI primitives and styling
 
@@ -188,7 +191,7 @@ Overlay templates live in `src/core/headless/overlays`; custom indicators live i
 
 ### Compose a custom terminal
 
-Use `KlinechartsUIProvider`, headless hooks, and the React KLineChart bridge directly when the full `TradingTerminal` shell is not appropriate. `WorkspaceProvider` and `useChartSync` provide primitives for multi-chart cells and crosshair/scroll/zoom/symbol/period mirroring. The standalone shell persists validated per-cell symbol/timeframe snapshots locally and mirrors the focused cell back into the single-chart state when switching layouts.
+Use `KlinechartsUIProvider`, headless hooks, and the React KLineChart bridge directly when the full `TradingTerminal` shell is not appropriate. `WorkspaceProvider` and `useChartSync` provide primitives for multi-chart cells and crosshair/scroll/zoom/symbol/period mirroring. The standalone shell supports one-to-six-cell rectangular layouts, normalized resizable row/column ratios, focus navigation, and temporary per-cell maximize state. It persists validated per-cell symbol/timeframe snapshots locally and mirrors the focused cell back into the single-chart state when switching layouts.
 
 ## Security and trust boundaries
 

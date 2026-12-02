@@ -39,6 +39,7 @@ export function WorkspaceProvider({
   const [state, dispatch] = useReducer(workspaceReducer, defaultCells, (cells) => ({
     cells,
     activeCellId: cells[0]?.id ?? null,
+    maximizedCellId: null,
   }));
 
   // Mutable registry — chart instances come and go as cells mount/unmount.

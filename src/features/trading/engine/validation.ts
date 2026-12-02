@@ -1,5 +1,6 @@
 import type {
   PaperOrderInput,
+  PaperOrderType,
   PaperPosition,
   PaperTradingConfig,
   PaperTradingValidationIssue,
@@ -25,6 +26,28 @@ export function normalizePrice(value: number): number {
   if (!Number.isFinite(value)) return value;
   const rounded = Math.round(value * 1e12) / 1e12;
   return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+export function orderTypeUsesLimitPrice(type: PaperOrderType): boolean {
+  return type === "limit" || type === "stop-limit" || type === "take-profit-limit";
+}
+
+export function orderTypeUsesTriggerPrice(type: PaperOrderType): boolean {
+  return (
+    type === "stop-market" ||
+    type === "stop-limit" ||
+    type === "take-profit-market" ||
+    type === "take-profit-limit"
+  );
+}
+
+export function orderTypeIsMarketLike(type: PaperOrderType): boolean {
+  return (
+    type === "market" ||
+    type === "stop-market" ||
+    type === "take-profit-market" ||
+    type === "trailing-stop-market"
+  );
 }
 
 export function validatePaperTradingConfig(
@@ -111,12 +134,70 @@ export function validateOrderShape(
       message: `Quantity must be at least ${minQuantity}.`,
     });
   }
-  if (input.type === "limit" && !isPositiveFinite(input.limitPrice)) {
+
+  if ("limitPrice" in input && !isPositiveFinite(input.limitPrice)) {
     issues.push({
       code: "invalid-price",
       message: "Limit price must be a positive finite number.",
     });
   }
+  if ("triggerPrice" in input && !isPositiveFinite(input.triggerPrice)) {
+    issues.push({
+      code: "invalid-trigger-price",
+      message: "Trigger price must be a positive finite number.",
+    });
+  }
+
+  if (input.type === "trailing-stop-market") {
+    const hasAmount = input.trailingAmount != null;
+    const hasPercent = input.trailingPercent != null;
+    if (hasAmount === hasPercent) {
+      issues.push({
+        code: "invalid-trailing-offset",
+        message: "Trailing stops require exactly one of trailing amount or trailing percent.",
+      });
+    }
+    if (hasAmount && !isPositiveFinite(input.trailingAmount)) {
+      issues.push({
+        code: "invalid-trailing-offset",
+        message: "Trailing amount must be a positive finite number.",
+      });
+    }
+    if (
+      hasPercent &&
+      (!isFiniteNumber(input.trailingPercent) ||
+        input.trailingPercent <= 0 ||
+        input.trailingPercent >= 1)
+    ) {
+      issues.push({
+        code: "invalid-trailing-offset",
+        message: "Trailing percent must be greater than 0 and less than 1.",
+      });
+    }
+  }
+
+  if (input.postOnly && !orderTypeUsesLimitPrice(input.type)) {
+    issues.push({
+      code: "invalid-order-flag",
+      message: "Post-only local validation is meaningful only for limit-priced order types.",
+    });
+  }
+  if (
+    input.ocoGroupId != null &&
+    (input.ocoGroupId.trim().length === 0 || input.ocoGroupId.trim().length > 64)
+  ) {
+    issues.push({
+      code: "invalid-oco-group",
+      message: "OCO group must be between 1 and 64 characters when provided.",
+    });
+  }
+  if (input.parentOrderId != null && input.parentOrderId.trim().length === 0) {
+    issues.push({
+      code: "invalid-parent-order",
+      message: "Parent order id must not be empty when provided.",
+    });
+  }
+
   return issues;
 }
 

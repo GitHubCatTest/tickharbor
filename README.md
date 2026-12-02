@@ -25,20 +25,24 @@ The project is independent community software. It is not affiliated with, endors
 | Public exchange market data | Implemented | Browser-native REST and WebSocket adapters for Binance, Bybit, OKX, Bitget, Kraken, and Hyperliquid. No API key is required for public market data. |
 | Synthetic demo data | Implemented | Locally generated `SIM:` symbols for offline demonstration and development. Synthetic data is not exchange data. |
 | Drawing tools | Implemented | Twenty-six registered drawing overlays, including lines, channels, geometric shapes, Fibonacci tools, waves, measure, brush, and long/short position tools. |
-| Technical indicators | Implemented | Built-in KLineChart indicators plus additional terminal indicators such as VWAP, SuperTrend, Ichimoku, pivot points, MA ribbon, and volume-profile variants. |
+| Technical indicators | Implemented | A catalog of 76 user-facing moving-average, trend, momentum, volatility, volume, channel, regression, and statistics indicators, including independently implemented expansion indicators and volume-profile variants. Formula variants and approximation choices are documented in code and tests. |
 | Volume profile | Implemented | Visible-range and fixed-range volume-profile calculations with point-of-control and value-area logic. |
-| Market screener | Implemented | A dock panel provides sortable/filterable table and heatmap views, persisted column visibility and refresh controls, keyboard multi-select, CSV export, and clearly marked simulated rows if every live venue is unavailable. |
-| Watchlist, symbol info, and order book | Implemented | Right-side market panels use the active symbol's data source where supported. |
+| Advanced chart types | Implemented | Renko, Line Break, Kagi approximation, and Point & Figure approximation are generated client-side from closing prices with configurable reversal/box settings. They disclose close-only and limited-backfill semantics rather than claiming proprietary rendering parity. |
+| Bar-close countdown | Implemented | The status bar exposes an accessible countdown for time-based charts and hides it for non-time-based chart types. |
+| Market screener | Implemented | A dock panel provides sortable table and heatmap views, computed range/turnover/volatility columns, advanced numeric/text/source filters, named filter presets, serialized filter-state sharing, persisted columns, keyboard multi-select, CSV export, watchlist actions, and clearly marked simulated rows if every live venue is unavailable. |
+| Watchlists | Implemented | Multiple named source-aware watchlists with notes, flag colors, reordering, duplicate prevention, validated import/export, legacy migration, screener integration, and source-routed realtime quotes where venue streams are available. The compact realtime percent is the move of the currently forming subscribed bar, not a rolling 24h venue ticker statistic. |
+| Symbol info and order book | Implemented | Right-side market panels use the active symbol's data source where supported. |
 | Order-flow analysis | Implemented | Order-book ladder, depth chart, microprice/imbalance metrics, and a live or clearly-labelled simulated trade tape. |
 | Liquidation monitor | Implemented in beta | Expandable workstation panel for Binance USDⓈ-M public liquidation-order snapshots, aggregation windows, heatmap, tape, and explicit synthetic demo mode. |
-| Paper trading | Implemented in beta | Local persistent paper account with market/limit orders, validation, fees/slippage, positions, orders, trades, and account summary in the bottom workstation dock. |
-| Backtesting | Implemented in beta | Bottom-dock example strategies run against loaded chart candles with next-open execution, fees/slippage, equity curve, drawdown, metrics, and trade list. |
+| Paper trading | Implemented in beta | Local persistent paper account with market/limit plus stop, stop-limit, take-profit, trailing-stop, reduce-only, post-only-validation, OCO, and parent/child bracket behavior; includes conservative candle replay validation, fees/slippage, positions, orders, trades, and account summary. It is a local approximation, not exchange execution. |
+| Backtesting | Implemented in beta | Bottom-dock example strategies run against loaded chart candles with next-open execution, cash/fees/slippage/sizing/shorting controls, equity curve, drawdown, metrics, trade list, deterministic parameter sweeps, cancellation/progress, ranking, and overfitting warnings. |
 | Object tree | Implemented | Right-dock drawing inventory with grouping, focus, visibility, lock, rename, delete, keyboard navigation, and undo-aware batch clearing. |
-| Alerts, annotations, layouts, and settings | Implemented | Headless state hooks and browser persistence are included; layouts can be exported/imported through validated portable JSON, and interface density is configurable. |
-| Multi-chart workspace | Implemented | The standalone app supports 1×1, 2×1, and 2×2 chart layouts with persisted per-cell symbols/timeframes, cell focus navigation, and optional crosshair/range/zoom/symbol/interval synchronization. |
+| Alerts | Implemented | Browser-local alert center supports price, indicator-value, candle-move, volume, and channel conditions; crossing/directional comparisons; validation; history; import/export; sound and browser-notification tests. Alerts are evaluated only while the tab is open. |
+| Annotations, layouts, presets, and settings | Implemented | Headless state hooks and browser persistence are included; layouts and drawing/indicator presets can be exported/imported through validated portable JSON, and interface density is configurable. |
+| Multi-chart workspace | Implemented | The standalone app supports 1×1, 2×1, 1×2, 2×2, 3×1, 1×3, 3×2, and 2×3 layouts with up to six synchronized or independent charts, persisted per-cell symbols/timeframes, resizable grid separators, keyboard navigation, per-cell maximize/restore, and optional crosshair/range/zoom/symbol/interval synchronization. |
 | Localization | Implemented | English, Vietnamese, and Simplified Chinese translation resources are included. |
 | Live trading or broker execution | Not included | Buy/sell controls create visual order lines and a local journal-draft dialog only. TickHarbor does not transmit orders to a broker or exchange. |
-| Accounts, authentication, and backend sync | Not included in the standalone app | The application is client-side and uses public market-data endpoints. |
+| Accounts, authentication, backend sync, server alerts, webhooks, and broker execution | Not included in the standalone app | The application is client-side and uses public market-data endpoints. Features requiring a backend service, licensed data entitlements, user accounts, server-side evaluation, or real order routing remain outside the repository. |
 
 ## Quickstart
 
@@ -134,6 +138,10 @@ src/
 ├── features/orderflow/       # Depth, ladder, imbalance, and trade-tape models/components
 ├── features/liquidations/    # Public liquidation feed aggregation and monitor panel
 ├── features/trading/         # Paper-trading engine and account/position/order tables
+├── features/backtesting/     # Candle backtests, strategy configuration, and parameter sweeps
+├── features/alerts/          # Browser-local alert center, evaluation, history, and transfer format
+├── features/presets/         # Drawing-style and indicator parameter/style presets
+├── features/watchlist/       # Multi-list watchlist state, rows, and quote reconciliation
 ├── features/workspace/       # Multi-chart workspace shell and layout state
 ├── features/terminal-panels/ # Reusable bottom workstation dock
 ├── hooks/                  # Shared application hooks

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, useId } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Star } from "lucide-react";
 import type { PartialSymbolInfo } from "@/features/chart/datafeed";
-import { isSameChartSymbol } from "@/features/chart/utils/chart-symbol-url";
+import { isSameChartSymbol, watchlistEntryKey } from "@/features/chart/utils/chart-symbol-url";
 import { CoinIcon } from "@/lib/market-icons";
 import { cn, formatCompact, formatPercent, formatPrice } from "@/lib/utils";
+import { deriveScreenerValues } from "../screener-derived";
 import {
   SCREENER_COLUMNS,
   rangeScreenerRowSelection,
@@ -27,9 +28,11 @@ export function ScreenerTable({
   sort,
   visibleColumns,
   selectedRowIds,
+  watchlistKeys,
   onSortChange,
   onSelect,
   onSelectionChange,
+  onToggleWatchlist,
   t,
 }: {
   rows: ScreenerTicker[];
@@ -37,9 +40,11 @@ export function ScreenerTable({
   sort: ScreenerSort;
   visibleColumns: readonly ScreenerSortKey[];
   selectedRowIds: readonly string[];
+  watchlistKeys?: ReadonlySet<string>;
   onSortChange: (sort: ScreenerSort) => void;
   onSelect: (row: ScreenerTicker) => void;
   onSelectionChange: (rowIds: string[]) => void;
+  onToggleWatchlist?: (row: ScreenerTicker) => void;
   t: Translate;
 }) {
   const [viewportRef, viewportSize] = useElementSize<HTMLDivElement>();
@@ -69,6 +74,7 @@ export function ScreenerTable({
     (total, column) => total + column.width,
     0,
   );
+  const hasWatchlistActions = onToggleWatchlist != null;
   const topSpacer = startIndex * ROW_HEIGHT;
   const bottomSpacer = Math.max(0, (rows.length - endIndex) * ROW_HEIGHT);
   const boundedFocusIndex = rows.length === 0 ? 0 : Math.min(focusIndex, rows.length - 1);
@@ -188,7 +194,16 @@ export function ScreenerTable({
     }
   };
 
-  const renderCell = (row: ScreenerTicker, key: ScreenerSortKey) => {
+  const formatUnsignedPercent = (value: number | null) =>
+    value == null ? "—" : `${value.toFixed(2)}%`;
+  const formatSignedPrice = (value: number | null) =>
+    value == null ? "—" : `${value > 0 ? "+" : ""}${formatPrice(value)}`;
+
+  const renderCell = (
+    row: ScreenerTicker,
+    key: ScreenerSortKey,
+    derived: ReturnType<typeof deriveScreenerValues>,
+  ) => {
     switch (key) {
       case "symbol":
         return (
@@ -208,12 +223,28 @@ export function ScreenerTable({
         return formatPrice(row.price);
       case "change":
         return formatPercent(row.changePercent);
+      case "changeAbs":
+        return formatSignedPrice(derived.changeAbs);
       case "volume":
         return formatCompact(row.volume);
+      case "volumeValue":
+        return formatCompact(derived.volumeValue);
       case "high":
         return formatPrice(row.high);
       case "low":
         return formatPrice(row.low);
+      case "rangePercent":
+        return formatUnsignedPercent(derived.rangePercent);
+      case "distanceFromHigh":
+        return formatPercent(derived.distanceFromHigh);
+      case "distanceFromLow":
+        return formatPercent(derived.distanceFromLow);
+      case "volatilityProxy":
+        return formatUnsignedPercent(derived.volatilityProxy);
+      case "source":
+        return row.source;
+      case "exchange":
+        return row.exchange;
     }
   };
 
@@ -234,12 +265,13 @@ export function ScreenerTable({
         style={{
           minWidth: `${visibleColumnDefs.reduce(
             (total, column) => total + (column.key === "symbol" ? 11 : 5),
-            0,
+            hasWatchlistActions ? 2 : 0,
           )}rem`,
         }}
       >
         <caption className="sr-only">{t("screener.title")}</caption>
         <colgroup>
+          {hasWatchlistActions && <col style={{ width: "2rem" }} />}
           {visibleColumnDefs.map((column) => (
             <col
               key={column.key}
@@ -249,6 +281,11 @@ export function ScreenerTable({
         </colgroup>
         <thead className="sticky top-0 z-10 bg-card">
           <tr role="row" className="shadow-[inset_0_-1px_0_var(--border)]">
+            {hasWatchlistActions && (
+              <th scope="col" className="h-8 w-8 px-1 text-center">
+                <span className="sr-only">{t("screener.watchlistActions")}</span>
+              </th>
+            )}
             {visibleColumnDefs.map((column) => {
               const active = sort.key === column.key;
               const direction = active ? sort.direction : undefined;
@@ -300,7 +337,7 @@ export function ScreenerTable({
         <tbody>
           {topSpacer > 0 && (
             <tr aria-hidden="true">
-              <td colSpan={visibleColumnDefs.length} style={{ height: topSpacer }} className="p-0" />
+              <td colSpan={visibleColumnDefs.length + (hasWatchlistActions ? 1 : 0)} style={{ height: topSpacer }} className="p-0" />
             </tr>
           )}
           {visibleRows.map((row, offset) => {
@@ -308,6 +345,7 @@ export function ScreenerTable({
             const active = isSameChartSymbol(activeSymbol, row);
             const selected = selectedIdSet.has(row.id);
             const up = row.changePercent >= 0;
+            const derived = deriveScreenerValues(row);
             return (
               <tr
                 key={row.id}
@@ -337,6 +375,47 @@ export function ScreenerTable({
                 onFocus={() => setFocusIndex(index)}
                 onKeyDown={(event) => handleRowKeyDown(event, index, row)}
               >
+                {hasWatchlistActions && (
+                  <td role="gridcell" className="border-b border-border/45 px-1 py-0 text-center">
+                    {(() => {
+                      const key = watchlistEntryKey(row);
+                      const inWatchlist = watchlistKeys?.has(key) ?? false;
+                      return (
+                        <button
+                          type="button"
+                          aria-pressed={inWatchlist}
+                          aria-label={t(
+                            inWatchlist
+                              ? "screener.removeFromWatchlist"
+                              : "screener.addToWatchlist",
+                            { ticker: row.ticker },
+                          )}
+                          title={t(
+                            inWatchlist
+                              ? "screener.removeFromWatchlist"
+                              : "screener.addToWatchlist",
+                            { ticker: row.ticker },
+                          )}
+                          className={cn(
+                            "inline-flex size-5 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
+                            inWatchlist && "text-warning",
+                          )}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onToggleWatchlist(row);
+                          }}
+                          onKeyDown={(event) => event.stopPropagation()}
+                        >
+                          <Star
+                            className="size-3"
+                            fill={inWatchlist ? "currentColor" : "none"}
+                            aria-hidden
+                          />
+                        </button>
+                      );
+                    })()}
+                  </td>
+                )}
                 {visibleColumnDefs.map((column) => (
                   <td
                     key={column.key}
@@ -344,14 +423,22 @@ export function ScreenerTable({
                     className={cn(
                       "border-b border-border/45 px-2 py-0",
                       column.align === "right" && "text-right font-mono tabular-nums",
-                      column.key === "change" && (up ? "text-bull" : "text-bear"),
+                      (column.key === "change" || column.key === "changeAbs") &&
+                        (up ? "text-bull" : "text-bear"),
                       (column.key === "volume" ||
+                        column.key === "volumeValue" ||
                         column.key === "high" ||
-                        column.key === "low") &&
+                        column.key === "low" ||
+                        column.key === "rangePercent" ||
+                        column.key === "distanceFromHigh" ||
+                        column.key === "distanceFromLow" ||
+                        column.key === "volatilityProxy" ||
+                        column.key === "source" ||
+                        column.key === "exchange") &&
                         "text-muted-foreground",
                     )}
                   >
-                    {renderCell(row, column.key)}
+                    {renderCell(row, column.key, derived)}
                   </td>
                 ))}
               </tr>
@@ -359,7 +446,7 @@ export function ScreenerTable({
           })}
           {bottomSpacer > 0 && (
             <tr aria-hidden="true">
-              <td colSpan={visibleColumnDefs.length} style={{ height: bottomSpacer }} className="p-0" />
+              <td colSpan={visibleColumnDefs.length + (hasWatchlistActions ? 1 : 0)} style={{ height: bottomSpacer }} className="p-0" />
             </tr>
           )}
         </tbody>

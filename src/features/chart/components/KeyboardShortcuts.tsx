@@ -10,6 +10,7 @@ import { useTerminalActions } from "./actions";
 import { useChartInteraction } from "@/features/chart/context/chart-interaction-context";
 import { useChartDrawingTools } from "@/features/chart/context/chart-drawing-tools-context";
 import { useChartEscCascade } from "@/features/chart/hooks/use-chart-esc-cascade";
+import { DRAWING_HOTKEY_TOOLS } from "./drawing-hotkeys";
 
 /** True when focus is in an editable field — keystrokes must pass through. */
 function inEditable(target: EventTarget | null): boolean {
@@ -65,15 +66,7 @@ export function KeyboardShortcuts() {
       // Alt + key → quick drawing tools. This must run before the generic
       // modifier guard below, otherwise Alt is filtered out before reaching it.
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
-        const drawMap: Record<string, string> = {
-          t: "straight_line",
-          h: "horizontal_straight_line",
-          v: "vertical_straight_line",
-          r: "rect",
-          f: "fibonacci_line",
-          p: "price_line",
-        };
-        const tool = drawMap[e.key.toLowerCase()];
+        const tool = DRAWING_HOTKEY_TOOLS[e.key.toLowerCase()];
         if (tool) {
           e.preventDefault();
           selectTool(tool);

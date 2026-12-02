@@ -15,7 +15,10 @@ export interface ScreenerTicker {
   exchange: string;
   price: number;
   changePercent: number;
+  /** Raw 24h base-asset volume when the venue reports it. */
   volume: number;
+  /** Reported 24h quote-currency turnover, when available. */
+  quoteVolume?: number;
   high: number;
   low: number;
   updatedAt: number;
@@ -38,15 +41,21 @@ export type ScreenerSortKey =
   | "symbol"
   | "price"
   | "change"
+  | "changeAbs"
   | "volume"
+  | "volumeValue"
   | "high"
-  | "low";
+  | "low"
+  | "rangePercent"
+  | "distanceFromHigh"
+  | "distanceFromLow"
+  | "volatilityProxy"
+  | "source"
+  | "exchange";
 
 export type ScreenerExportColumnKey =
   | ScreenerSortKey
   | "name"
-  | "source"
-  | "exchange"
   | "updatedAt";
 
 export type SortDirection = "asc" | "desc";
@@ -54,4 +63,52 @@ export type SortDirection = "asc" | "desc";
 export interface ScreenerSort {
   key: ScreenerSortKey;
   direction: SortDirection;
+}
+
+export type ScreenerNumericFilterField = Exclude<
+  ScreenerSortKey,
+  "symbol" | "source" | "exchange"
+>;
+
+export type ScreenerNumericFilterOperator =
+  | "gt"
+  | "gte"
+  | "lt"
+  | "lte"
+  | "between"
+  | "topN"
+  | "bottomN";
+
+export interface ScreenerNumericFilterRule {
+  id: string;
+  field: ScreenerNumericFilterField;
+  operator: ScreenerNumericFilterOperator;
+  enabled: boolean;
+  value?: number;
+  min?: number;
+  max?: number;
+  count?: number;
+}
+
+export interface ScreenerAdvancedFilterState {
+  numericRules: ScreenerNumericFilterRule[];
+  includeText: string;
+  excludeText: string;
+  /** Empty means every source. Values are lowercase source ids. */
+  sources: string[];
+  /** Empty means every exchange. Values are case-insensitive fragments. */
+  exchanges: string[];
+}
+
+export interface ScreenerFilterState {
+  query: string;
+  source: string;
+  advanced: ScreenerAdvancedFilterState;
+}
+
+export interface ScreenerFilterPreset {
+  id: string;
+  name: string;
+  state: ScreenerFilterState;
+  updatedAt: number;
 }

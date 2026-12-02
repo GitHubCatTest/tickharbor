@@ -1,193 +1,407 @@
-import { useEffect, useRef, useState } from "react";
-import { useKlinechartsUI, useSymbolSearch, useWatchlist } from "@/core/headless";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  CirclePlus,
+  Download,
+  ListPlus,
+  Pencil,
+  Plus,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import { useKlinechartsUI, useSymbolSearch } from "@/core/headless";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
-import type { WatchlistItem } from "@/core/headless";
-import { Plus, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ExchangeBadge } from "@/lib/market-icons";
-import { loadPersisted, savePersisted } from "@/features/chart/hooks/use-persistent-state";
 import {
-  type ChartWatchlistEntry,
   isSameChartSymbol,
-  migrateWatchlistEntries,
+  parseWatchlistEntry,
   watchlistEntryKey,
 } from "@/features/chart/utils/chart-symbol-url";
 import type { RoutedSymbolInfo } from "@/features/chart/datafeed";
-import { cn, formatPrice, formatPercent } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { WatchlistRow } from "@/features/watchlist/components/WatchlistRow";
+import { useSyncedWatchlistQuotes } from "@/features/watchlist/use-watchlist-quotes";
+import { watchlistQuoteKey } from "@/core/headless";
+import { useWatchlists } from "@/features/watchlist/use-watchlists";
+import {
+  activeWatchlist,
+  normalizeWatchlistEntry,
+  normalizeWatchlistSource,
+  normalizeWatchlistTicker,
+  parseWatchlistImport,
+  serializeWatchlistsState,
+  watchlistEntryExists,
+  watchlistExportFilename,
+} from "@/features/watchlist/watchlist-utils";
 
-const DEFAULT_LIST: ChartWatchlistEntry[] = [
-  { source: "binance", ticker: "BTCUSDT" },
-  { source: "binance", ticker: "ETHUSDT" },
-  { source: "binance", ticker: "SOLUSDT" },
-  { source: "binance", ticker: "BNBUSDT" },
-  { source: "binance", ticker: "XRPUSDT" },
-];
-
-function WatchRow({
-  t,
-  entry,
-  item,
-  active,
-  onSelect,
-  onRemove,
-}: {
-  t: (k: string, p?: Record<string, string | number>) => string;
-  entry: ChartWatchlistEntry;
-  item: WatchlistItem | undefined;
-  active: boolean;
-  onSelect: () => void;
-  onRemove: () => void;
-}) {
-  const up = (item?.changePercent ?? 0) >= 0;
-  const [flash, setFlash] = useState<"up" | "down" | "">("");
-  const prev = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (item?.lastPrice == null) return;
-    if (prev.current != null && item.lastPrice !== prev.current) {
-      setFlash(item.lastPrice > prev.current ? "up" : "down");
-      const timer = setTimeout(() => setFlash(""), 450);
-      prev.current = item.lastPrice;
-      return () => clearTimeout(timer);
-    }
-    prev.current = item.lastPrice;
-  }, [item?.lastPrice]);
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onSelect}
-      onKeyDown={(e) => e.key === "Enter" && onSelect()}
-      className={cn(
-        "group flex cursor-pointer items-center justify-between gap-2 px-3 py-1.5 transition-colors hover:bg-accent",
-        active && "bg-primary/10",
-        flash === "up" && "flash-up",
-        flash === "down" && "flash-down",
-      )}
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate text-sm font-medium">{entry.ticker}</span>
-        <ExchangeBadge sourceId={entry.source} label={entry.source} />
-      </div>
-      <div className="flex items-center gap-2 text-end tabular-nums">
-        <span className="text-xs">{formatPrice(item?.lastPrice)}</span>
-        <span className={cn("w-16 text-xs", up ? "text-bull" : "text-bear")}>
-          {formatPercent(item?.changePercent)}
-        </span>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onRemove();
-          }}
-          className="cursor-pointer opacity-0 transition-opacity group-hover:opacity-100"
-          aria-label={t("wl.remove", { ticker: entry.ticker })}
-        >
-          <X className="size-3.5 text-muted-foreground hover:text-foreground" />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function loadWatchlistEntries(): ChartWatchlistEntry[] {
-  const v2 = loadPersisted<ChartWatchlistEntry[] | null>("watchlist.v2", null);
-  if (v2?.length) return v2;
-
-  const legacy = migrateWatchlistEntries(
-    loadPersisted<unknown>("watchlist", DEFAULT_LIST),
-  );
-  return legacy.length > 0 ? legacy : DEFAULT_LIST;
+function downloadJsonFile(filename: string, json: string) {
+  const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
 export function WatchlistPanel() {
   const { t } = useChartT();
   const { state } = useKlinechartsUI();
   const { selectSymbol } = useSymbolSearch();
-  const { items, addSymbol, removeSymbol } = useWatchlist();
-  const [entries, setEntries] = useState<ChartWatchlistEntry[]>(loadWatchlistEntries);
-  const [ticker, setTicker] = useState("");
-  const seeded = useRef(false);
+  const {
+    state: watchlistsState,
+    replaceState,
+    setActiveList,
+    createList,
+    renameList,
+    removeList,
+    addEntry,
+    removeEntry,
+    moveEntry,
+    setEntryNote,
+    setEntryFlag,
+  } = useWatchlists();
+  const quoteItems = useSyncedWatchlistQuotes(watchlistsState);
+  const activeList = useMemo(() => activeWatchlist(watchlistsState), [watchlistsState]);
   const activeSymbol = state.symbol as RoutedSymbolInfo | null;
 
-  useEffect(() => {
-    if (seeded.current) return;
-    entries.forEach((entry) => addSymbol(entry.ticker));
-    seeded.current = true;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const [ticker, setTicker] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [editingListName, setEditingListName] = useState(false);
+  const [listNameDraft, setListNameDraft] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!seeded.current) return;
-    savePersisted("watchlist.v2", entries);
-  }, [entries]);
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
-  const addEntry = (entry: ChartWatchlistEntry) => {
-    setEntries((prev) => {
-      const key = watchlistEntryKey(entry);
-      if (prev.some((e) => watchlistEntryKey(e) === key)) return prev;
-      addSymbol(entry.ticker);
-      return [...prev, entry];
-    });
+  const activeSource = normalizeWatchlistSource(activeSymbol?.source) ?? "binance";
+
+  const currentEntry = useMemo(() => {
+    const currentTicker = normalizeWatchlistTicker(activeSymbol?.ticker);
+    if (!currentTicker) return null;
+    return { source: activeSource, ticker: currentTicker };
+  }, [activeSymbol?.ticker, activeSource]);
+
+  const currentEntryInList = currentEntry
+    ? watchlistEntryExists(activeList, currentEntry)
+    : false;
+
+  const addEntryWithFeedback = (input: { source: string; ticker: string }) => {
+    const normalized = normalizeWatchlistEntry(input);
+    if (!normalized) {
+      setNotice(t("wl.invalidSymbol"));
+      return false;
+    }
+    if (watchlistEntryExists(activeList, normalized)) {
+      setNotice(t("wl.duplicate", { ticker: normalized.ticker, list: activeList.name }));
+      return false;
+    }
+    if (addEntry(normalized, activeList.id)) {
+      setNotice(t("wl.added", { ticker: normalized.ticker, list: activeList.name }));
+      return true;
+    }
+    setNotice(t("wl.invalidSymbol"));
+    return false;
   };
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const tk = ticker.trim().toUpperCase();
-    if (!tk) return;
-    addEntry({
-      source: String(activeSymbol?.source ?? "binance").toLowerCase(),
-      ticker: tk,
-    });
-    setTicker("");
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const raw = ticker.trim();
+    if (!raw) return;
+    const parsed = parseWatchlistEntry(raw);
+    const entry = parsed ?? { source: activeSource, ticker: raw };
+    if (addEntryWithFeedback(entry)) setTicker("");
   };
+
+  const startRenameList = () => {
+    setListNameDraft(activeList.name);
+    setEditingListName(true);
+  };
+
+  const commitRenameList = () => {
+    if (renameList(activeList.id, listNameDraft)) {
+      setNotice(t("wl.listRenamed"));
+    }
+    setEditingListName(false);
+  };
+
+  const exportWatchlists = () => {
+    downloadJsonFile(
+      watchlistExportFilename(),
+      serializeWatchlistsState(watchlistsState),
+    );
+    setNotice(t("wl.exported", { count: watchlistsState.lists.length }));
+  };
+
+  const importWatchlistFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    if (file.size > 1024 * 1024) {
+      setNotice(t("wl.importInvalid"));
+      return;
+    }
+
+    try {
+      const result = parseWatchlistImport(await file.text());
+      if (!result.ok || !result.state) {
+        setNotice(t("wl.importInvalid"));
+        return;
+      }
+      if (!window.confirm(t("wl.confirmImportReplace"))) return;
+      replaceState(result.state);
+      setNotice(
+        result.warnings.length > 0
+          ? t("wl.importedWithWarnings", {
+              count: result.state.lists.length,
+              warnings: result.warnings.length,
+            })
+          : t("wl.imported", { count: result.state.lists.length }),
+      );
+    } catch {
+      setNotice(t("wl.importInvalid"));
+    }
+  };
+
+  const summary = t("wl.summary", {
+    count: activeList.entries.length,
+    lists: watchlistsState.lists.length,
+  });
 
   return (
-    <aside className="flex h-full w-full flex-col bg-card">
-      <div className="flex h-9 shrink-0 items-center border-b border-border px-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {t("wl.title")}
+    <aside className="flex h-full w-full flex-col bg-card" aria-label={t("wl.title")}>
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {t("wl.title")}
+        </span>
+        <div className="flex items-center gap-0.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            disabled={!currentEntry || currentEntryInList}
+            aria-label={t("wl.addCurrent")}
+            title={
+              currentEntryInList ? t("wl.currentAlreadyListed") : t("wl.addCurrent")
+            }
+            onClick={() => currentEntry && addEntryWithFeedback(currentEntry)}
+          >
+            <ListPlus className="size-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t("wl.import")}
+            title={t("wl.import")}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload className="size-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t("wl.export")}
+            title={t("wl.export")}
+            onClick={exportWatchlists}
+          >
+            <Download className="size-3.5" />
+          </Button>
+        </div>
       </div>
 
-      <form onSubmit={submit} className="flex gap-1 border-b border-border p-2">
-        <Input
-          value={ticker}
-          onChange={(e) => setTicker(e.target.value)}
-          placeholder={t("wl.addPh")}
-          className="h-7 text-xs"
-        />
-        <Button type="submit" size="icon-sm" variant="secondary">
-          <Plus className="size-4" />
-        </Button>
-      </form>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(event) => void importWatchlistFile(event)}
+      />
+
+      <div className="shrink-0 space-y-1.5 border-b border-border p-2">
+        <div className="flex min-w-0 items-center gap-1">
+          {editingListName ? (
+            <form
+              className="flex min-w-0 flex-1 items-center gap-1"
+              onSubmit={(event) => {
+                event.preventDefault();
+                commitRenameList();
+              }}
+            >
+              <Input
+                autoFocus
+                value={listNameDraft}
+                onChange={(event) => setListNameDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setEditingListName(false);
+                  }
+                }}
+                maxLength={48}
+                aria-label={t("wl.listName")}
+                className="h-7 min-w-0 flex-1 px-1.5 text-xs"
+              />
+              <Button
+                type="submit"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("wl.saveListName")}
+                title={t("wl.saveListName")}
+              >
+                <Check className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("wl.cancelListRename")}
+                title={t("wl.cancelListRename")}
+                onClick={() => setEditingListName(false)}
+              >
+                <X className="size-3.5" />
+              </Button>
+            </form>
+          ) : (
+            <>
+              <label className="relative min-w-0 flex-1">
+                <span className="sr-only">{t("wl.activeList")}</span>
+                <select
+                  value={activeList.id}
+                  onChange={(event) => setActiveList(event.target.value)}
+                  className="h-7 w-full appearance-none rounded-md border border-input bg-transparent pl-2 pr-7 text-xs text-foreground outline-none transition-colors hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+                >
+                  {watchlistsState.lists.map((list) => (
+                    <option key={list.id} value={list.id}>
+                      {list.name} ({list.entries.length})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              </label>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("wl.newList")}
+                title={t("wl.newList")}
+                onClick={() => {
+                  if (createList(t("wl.newListName", { count: watchlistsState.lists.length + 1 }))) {
+                    setNotice(t("wl.listCreated"));
+                  }
+                }}
+              >
+                <CirclePlus className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("wl.renameList")}
+                title={t("wl.renameList")}
+                onClick={startRenameList}
+              >
+                <Pencil className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                disabled={watchlistsState.lists.length <= 1}
+                aria-label={t("wl.deleteList")}
+                title={t("wl.deleteList")}
+                onClick={() => {
+                  if (!window.confirm(t("wl.confirmDeleteList", { name: activeList.name }))) return;
+                  if (removeList(activeList.id)) setNotice(t("wl.listDeleted"));
+                }}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            </>
+          )}
+        </div>
+
+        <form onSubmit={submit} className="flex gap-1">
+          <Input
+            value={ticker}
+            onChange={(event) => setTicker(event.target.value)}
+            placeholder={t("wl.addPh")}
+            aria-label={t("wl.addPh")}
+            className="h-7 min-w-0 flex-1 text-xs"
+          />
+          <Button
+            type="submit"
+            size="icon-sm"
+            variant="secondary"
+            aria-label={t("wl.addSymbol")}
+            title={t("wl.addSymbol")}
+          >
+            <Plus className="size-4" />
+          </Button>
+        </form>
+      </div>
+
+      <span id="watchlist-keyboard-help" className="sr-only">
+        {t("wl.keyboardHelp")}
+      </span>
 
       <ScrollArea className="min-h-0 flex-1">
-        <ul className="py-1">
-          {entries.map((entry) => {
-            const item = items.find((i) => i.ticker === entry.ticker);
-            return (
-              <li key={watchlistEntryKey(entry)}>
-                <WatchRow
+        {activeList.entries.length === 0 ? (
+          <div className="flex h-full min-h-32 flex-col items-center justify-center gap-1 p-4 text-center" role="status">
+            <div className="text-xs font-medium text-foreground">{t("wl.empty")}</div>
+            <div className="text-xs text-muted-foreground">{t("wl.emptyHint")}</div>
+          </div>
+        ) : (
+          <ul>
+            {activeList.entries.map((entry, index) => {
+              const key = watchlistEntryKey(entry);
+              const item = quoteItems.find(
+                (quote) =>
+                  watchlistQuoteKey(quote.ticker, quote.source) ===
+                  watchlistQuoteKey(entry.ticker, entry.source),
+              );
+              return (
+                <WatchlistRow
+                  key={key}
                   t={t}
                   entry={entry}
                   item={item}
                   active={isSameChartSymbol(activeSymbol, entry)}
-                  onSelect={() =>
-                    selectSymbol({ ticker: entry.ticker, source: entry.source })
-                  }
+                  canMoveUp={index > 0}
+                  canMoveDown={index < activeList.entries.length - 1}
+                  onSelect={() => selectSymbol({ ticker: entry.ticker, source: entry.source })}
                   onRemove={() => {
-                    setEntries((prev) =>
-                      prev.filter((e) => watchlistEntryKey(e) !== watchlistEntryKey(entry)),
-                    );
-                    removeSymbol(entry.ticker);
+                    if (removeEntry(key, activeList.id)) {
+                      setNotice(t("wl.removed", { ticker: entry.ticker }));
+                    }
                   }}
+                  onMove={(offset) => moveEntry(key, offset, activeList.id)}
+                  onNoteChange={(note) => setEntryNote(key, note, activeList.id)}
+                  onFlagChange={(flag) => setEntryFlag(key, flag, activeList.id)}
                 />
-              </li>
-            );
-          })}
-        </ul>
+              );
+            })}
+          </ul>
+        )}
       </ScrollArea>
+
+      <div className="flex h-6 shrink-0 items-center justify-between gap-2 border-t border-border px-2 text-[10px] text-muted-foreground">
+        <span className="min-w-0 truncate" aria-live="polite">
+          {notice ?? summary}
+        </span>
+        <span className="hidden shrink-0 sm:inline">{t("wl.reorderHint")}</span>
+      </div>
     </aside>
   );
 }

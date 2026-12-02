@@ -1,4 +1,14 @@
-import { Children, cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from "react";
+import {
+  Children,
+  cloneElement,
+  isValidElement,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { useKlinechartsUISettings } from "@/core/headless";
 import {
   Dialog,
@@ -10,6 +20,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import { useChartCandleTypes } from "@/features/chart/hooks/use-chart-candle-types";
@@ -18,6 +29,10 @@ import {
   useInterfaceDensity,
 } from "@/features/chart/hooks/use-interface-density";
 import { CandleTypeIcon } from "@/features/chart/components/chart-candle-type-icons";
+import {
+  type AdvancedChartTypeConfigs,
+  type AdvancedChartTypeKey,
+} from "@/features/chart/lib/chart-types";
 import { LANGUAGE_OPTIONS } from "@/features/chart/components/ChartLanguageSwitcher";
 import { useLanguage } from "@/hooks/use-language";
 import type { SupportedLanguage } from "@/i18n";
@@ -76,9 +91,104 @@ function NativeSelect<T extends string>({
   );
 }
 
+function NumberConfigInput({
+  value,
+  integer = false,
+  onCommit,
+  "aria-labelledby": ariaLabelledBy,
+}: {
+  value: number;
+  integer?: boolean;
+  onCommit: (value: number) => void;
+  "aria-labelledby"?: string;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  const focusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!focusedRef.current) setDraft(String(value));
+  }, [value]);
+
+  const parse = (raw: string): number | null => {
+    if (raw.trim() === "") return null;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) return null;
+    if (integer && !Number.isSafeInteger(parsed)) return null;
+    return parsed;
+  };
+
+  const commit = (raw: string, fallbackToValue: boolean) => {
+    const parsed = parse(raw);
+    if (parsed === null) {
+      if (fallbackToValue) setDraft(String(value));
+      return;
+    }
+    if (parsed !== value) onCommit(parsed);
+  };
+
+  return (
+    <Input
+      type="text"
+      inputMode={integer ? "numeric" : "decimal"}
+      value={draft}
+      aria-labelledby={ariaLabelledBy}
+      aria-invalid={parse(draft) === null || undefined}
+      onFocus={() => {
+        focusedRef.current = true;
+      }}
+      onChange={(event) => {
+        setDraft(event.target.value);
+        commit(event.target.value, false);
+      }}
+      onBlur={(event) => {
+        focusedRef.current = false;
+        commit(event.target.value, true);
+        if (parse(event.target.value) !== null) setDraft(String(parse(event.target.value)));
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+      }}
+      className="h-8 w-24 px-2 text-right font-mono text-sm tabular-nums"
+    />
+  );
+}
+
+function updateBoxSize(
+  type: AdvancedChartTypeKey,
+  boxSize: number,
+  update: ChartTypeConfigUpdater,
+): void {
+  if (type === "renko") update("renko", { boxSize });
+  if (type === "point_figure") update("point_figure", { boxSize });
+}
+
+function updateReversalAmount(
+  type: AdvancedChartTypeKey,
+  reversalAmount: number,
+  update: ChartTypeConfigUpdater,
+): void {
+  if (type === "renko") update("renko", { reversalAmount });
+  if (type === "line_break") update("line_break", { reversalAmount });
+  if (type === "kagi") update("kagi", { reversalAmount });
+  if (type === "point_figure") update("point_figure", { reversalAmount });
+}
+
+type ChartTypeConfigUpdater = <K extends AdvancedChartTypeKey>(
+  type: K,
+  patch: Partial<AdvancedChartTypeConfigs[K]>,
+) => void;
+
 export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
   const s = useKlinechartsUISettings();
-  const { selectedType, candleTypes, setChartType } = useChartCandleTypes();
+  const {
+    selectedType,
+    candleTypes,
+    setChartType,
+    advancedType,
+    chartTypeConfigs,
+    updateChartTypeConfig,
+    resetChartTypeConfigs,
+  } = useChartCandleTypes();
   const { t } = useChartT();
   const { currentLanguage, changeLanguage } = useLanguage();
   const [density, setDensity] = useInterfaceDensity();
@@ -128,6 +238,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                   key={c.key}
                   type="button"
                   onClick={() => setChartType(c.key)}
+                  aria-pressed={active}
                   className={cn(
                     "flex flex-col items-center gap-1.5 rounded-md border px-2 py-2 text-center transition-colors",
                     active
@@ -141,6 +252,49 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
               );
             })}
           </div>
+          {advancedType && (
+            <div className="mb-3 rounded-md border border-dashed border-border/80 bg-muted/20 px-2 py-1.5">
+              <div className="flex items-start justify-between gap-2 pb-1">
+                <p className="max-w-72 text-[11px] leading-snug text-muted-foreground">
+                  {t("settings.nonTimeNote")}
+                </p>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={resetChartTypeConfigs}
+                  className="shrink-0"
+                >
+                  {t("settings.resetChartTypes")}
+                </Button>
+              </div>
+              {(advancedType === "renko" || advancedType === "point_figure") && (
+                <Row label={t("settings.boxSize")}>
+                  <NumberConfigInput
+                    value={chartTypeConfigs[advancedType].boxSize}
+                    onCommit={(boxSize) =>
+                      updateBoxSize(advancedType, boxSize, updateChartTypeConfig)
+                    }
+                  />
+                </Row>
+              )}
+              <Row
+                label={
+                  advancedType === "line_break"
+                    ? t("settings.reversalLines")
+                    : t("settings.reversalAmount")
+                }
+              >
+                <NumberConfigInput
+                  integer={advancedType !== "kagi"}
+                  value={chartTypeConfigs[advancedType].reversalAmount}
+                  onCommit={(reversalAmount) =>
+                    updateReversalAmount(advancedType, reversalAmount, updateChartTypeConfig)
+                  }
+                />
+              </Row>
+            </div>
+          )}
           <Row label={t("settings.upColor")}>
             <input
               type="color"
@@ -236,6 +390,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
             onClick={() => {
               s.resetToDefaults();
               setDensity("default");
+              resetChartTypeConfigs();
             }}
           >
             {t("settings.reset")}

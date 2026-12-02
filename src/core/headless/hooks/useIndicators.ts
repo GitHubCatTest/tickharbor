@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import type { YAxisOverride } from "klinecharts";
+import type { DeepPartial, IndicatorStyle, YAxisOverride } from "klinecharts";
 import { useKlinechartsUI, useKlinechartsUIDispatch } from "../provider/ChartTerminalContext";
 import {
   MAIN_INDICATORS,
@@ -28,6 +28,15 @@ export interface AddIndicatorOptions {
    * (shared) axis.
    */
   yAxis?: YAxisOverride;
+  /** Initial calculation parameters (validated against the registered schema when one exists). */
+  calcParams?: number[];
+  /** Initial per-instance style override. */
+  styles?: DeepPartial<IndicatorStyle> | null;
+}
+
+export interface IndicatorSettingsInput {
+  calcParams?: number[];
+  styles?: DeepPartial<IndicatorStyle> | null;
 }
 
 export interface UseIndicatorsReturn {
@@ -62,6 +71,15 @@ export interface UseIndicatorsReturn {
     paneId: string,
     params: number[],
   ) => void;
+  /**
+   * Apply validated params and/or a style override to one existing indicator.
+   * Returns false when the target is absent or the params are malformed.
+   */
+  updateIndicatorSettings: (
+    name: string,
+    paneId: string,
+    settings: IndicatorSettingsInput,
+  ) => boolean;
   getIndicatorParams: (
     name: string,
   ) => { label: string; defaultValue: number }[];
@@ -105,6 +123,25 @@ export interface UseIndicatorsReturn {
 
 const COLLAPSED_HEIGHT = 30;
 
+function validCalcParamsForIndicator(name: string, params: number[] | undefined): boolean {
+  if (params === undefined) return true;
+  if (!Array.isArray(params) || params.some((value) => typeof value !== "number" || !Number.isFinite(value))) {
+    return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(INDICATOR_PARAMS, name)) {
+    return params.length === INDICATOR_PARAMS[name].params.length;
+  }
+  return true;
+}
+
+function validIndicatorStyles(styles: DeepPartial<IndicatorStyle> | null | undefined): boolean {
+  return (
+    styles === undefined ||
+    styles === null ||
+    (typeof styles === "object" && !Array.isArray(styles))
+  );
+}
+
 export function useIndicators(): UseIndicatorsReturn {
   const { state, dispatch } = useKlinechartsUI();
   const { undoRedoListenerRef } = useKlinechartsUIDispatch();
@@ -143,6 +180,7 @@ export function useIndicators(): UseIndicatorsReturn {
   const addMainIndicator = useCallback(
     (name: string, options?: AddIndicatorOptions) => {
       if (state.mainIndicators.includes(name)) return;
+      if (!validCalcParamsForIndicator(name, options?.calcParams) || !validIndicatorStyles(options?.styles)) return;
       const yAxis = options?.yAxis;
       // klinecharts v10: createIndicator(value, isStack). paneId/yAxisId are now
       // properties of the IndicatorCreate value (the old options object was
@@ -153,6 +191,8 @@ export function useIndicators(): UseIndicatorsReturn {
           id: `main_${name}`,
           paneId: "candle_pane",
           ...(yAxis?.id ? { yAxisId: yAxis.id } : {}),
+          ...(options?.calcParams ? { calcParams: [...options.calcParams] } : {}),
+          ...(options?.styles ? { styles: options.styles } : {}),
         },
         true,
       );
@@ -172,6 +212,8 @@ export function useIndicators(): UseIndicatorsReturn {
           isMain: true,
           paneId: "candle_pane",
           yAxisId: yAxis?.id,
+          ...(options?.calcParams ? { calcParams: [...options.calcParams] } : {}),
+          ...(options?.styles ? { styles: options.styles } : {}),
         },
       });
     },
@@ -230,12 +272,19 @@ export function useIndicators(): UseIndicatorsReturn {
   const addSubIndicator = useCallback(
     (name: string, options?: AddIndicatorOptions) => {
       if (name in state.subIndicators) return;
+      if (!validCalcParamsForIndicator(name, options?.calcParams) || !validIndicatorStyles(options?.styles)) return;
       const id = `sub_${name}`;
       const yAxis = options?.yAxis;
       // Sub indicators get their own pane. createIndicator returns the
       // indicator id in v10; the pane id is read back via getIndicators.
       state.chart?.createIndicator(
-        { name, id, ...(yAxis?.id ? { yAxisId: yAxis.id } : {}) },
+        {
+          name,
+          id,
+          ...(yAxis?.id ? { yAxisId: yAxis.id } : {}),
+          ...(options?.calcParams ? { calcParams: [...options.calcParams] } : {}),
+          ...(options?.styles ? { styles: options.styles } : {}),
+        },
         false,
       );
       const paneId = state.chart?.getIndicators({ id })?.[0]?.paneId ?? "";
@@ -249,7 +298,15 @@ export function useIndicators(): UseIndicatorsReturn {
       }
       undoRedoListenerRef.current?.({
         type: "indicator_toggled",
-        data: { name, wasActive: false, isMain: false, paneId, yAxisId: yAxis?.id },
+        data: {
+          name,
+          wasActive: false,
+          isMain: false,
+          paneId,
+          yAxisId: yAxis?.id,
+          ...(options?.calcParams ? { calcParams: [...options.calcParams] } : {}),
+          ...(options?.styles ? { styles: options.styles } : {}),
+        },
       });
     },
     [state.chart, state.subIndicators, state.indicatorAxes, dispatch, undoRedoListenerRef],
@@ -342,16 +399,35 @@ export function useIndicators(): UseIndicatorsReturn {
     [state.indicatorVisibility],
   );
 
-  const updateIndicatorParams = useCallback(
+  const updateIndicatorSettings = useCallback(
     // Target the canonical indicator id derived from the pane. Overriding by
     // name alone matches EVERY indicator with that name across all panes —
     // with both main_MA and sub_MA active, editing either one's params
     // changed both.
-    (name: string, paneId: string, params: number[]) => {
+    (name: string, paneId: string, settings: IndicatorSettingsInput) => {
+      if (!state.chart) return false;
+      if (!validCalcParamsForIndicator(name, settings.calcParams) || !validIndicatorStyles(settings.styles)) {
+        return false;
+      }
+      if (settings.calcParams === undefined && settings.styles === undefined) return false;
       const id = paneId === "candle_pane" ? `main_${name}` : `sub_${name}`;
-      state.chart?.overrideIndicator({ id, name, calcParams: params });
+      if (!state.chart.getIndicators({ id })?.length) return false;
+      state.chart.overrideIndicator({
+        id,
+        name,
+        ...(settings.calcParams ? { calcParams: [...settings.calcParams] } : {}),
+        ...(settings.styles !== undefined ? { styles: settings.styles } : {}),
+      });
+      return true;
     },
     [state.chart],
+  );
+
+  const updateIndicatorParams = useCallback(
+    (name: string, paneId: string, params: number[]) => {
+      updateIndicatorSettings(name, paneId, { calcParams: params });
+    },
+    [updateIndicatorSettings],
   );
 
   const getIndicatorParams = useCallback((name: string) => {
@@ -711,6 +787,7 @@ export function useIndicators(): UseIndicatorsReturn {
     setIndicatorVisible,
     isIndicatorVisible,
     updateIndicatorParams,
+    updateIndicatorSettings,
     getIndicatorParams,
     isMainIndicatorActive,
     isSubIndicatorActive,

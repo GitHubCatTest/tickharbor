@@ -59,6 +59,7 @@ interface BinanceTickerRaw {
   symbol?: string;
   lastPrice?: string;
   priceChangePercent?: string;
+  volume?: string;
   quoteVolume?: string;
   highPrice?: string;
   lowPrice?: string;
@@ -82,7 +83,8 @@ async function fetchBinance(signal?: AbortSignal): Promise<ScreenerTicker[]> {
         exchange: "Binance",
         price: num(raw.lastPrice),
         changePercent: num(raw.priceChangePercent),
-        volume: num(raw.quoteVolume),
+        volume: num(raw.volume),
+        quoteVolume: num(raw.quoteVolume),
         high: num(raw.highPrice),
         low: num(raw.lowPrice),
         updatedAt: now,
@@ -95,6 +97,7 @@ interface BybitTickerRaw {
   symbol?: string;
   lastPrice?: string;
   price24hPcnt?: string;
+  volume24h?: string;
   turnover24h?: string;
   highPrice24h?: string;
   lowPrice24h?: string;
@@ -118,7 +121,8 @@ async function fetchBybit(signal?: AbortSignal): Promise<ScreenerTicker[]> {
         exchange: "Bybit",
         price: num(raw.lastPrice),
         changePercent: num(raw.price24hPcnt) * 100,
-        volume: num(raw.turnover24h),
+        volume: num(raw.volume24h),
+        quoteVolume: num(raw.turnover24h),
         high: num(raw.highPrice24h),
         low: num(raw.lowPrice24h),
         updatedAt: now,
@@ -134,6 +138,7 @@ interface OkxTickerRaw {
   high24h?: string;
   low24h?: string;
   volCcy24h?: string;
+  vol24h?: string;
 }
 
 async function fetchOkx(signal?: AbortSignal): Promise<ScreenerTicker[]> {
@@ -156,7 +161,8 @@ async function fetchOkx(signal?: AbortSignal): Promise<ScreenerTicker[]> {
         exchange: "OKX",
         price,
         changePercent: open > 0 ? (price / open - 1) * 100 : 0,
-        volume: num(raw.volCcy24h),
+        volume: num(raw.vol24h),
+        quoteVolume: num(raw.volCcy24h),
         high: num(raw.high24h),
         low: num(raw.low24h),
         updatedAt: now,
@@ -169,6 +175,7 @@ interface BitgetTickerRaw {
   symbol?: string;
   lastPr?: string;
   change24h?: string;
+  baseVolume?: string;
   quoteVolume?: string;
   usdtVolume?: string;
   high24h?: string;
@@ -193,7 +200,8 @@ async function fetchBitget(signal?: AbortSignal): Promise<ScreenerTicker[]> {
         exchange: "Bitget",
         price: num(raw.lastPr),
         changePercent: num(raw.change24h) * 100,
-        volume: num(raw.quoteVolume ?? raw.usdtVolume),
+        volume: num(raw.baseVolume),
+        quoteVolume: num(raw.quoteVolume ?? raw.usdtVolume),
         high: num(raw.high24h),
         low: num(raw.low24h),
         updatedAt: now,
@@ -221,7 +229,7 @@ export function createSyntheticScreenerRows(now = Date.now()): ScreenerTicker[] 
     const changePercent = seed.drift + cycle + noise * 2.2;
     const price = seed.base * (1 + changePercent / 100);
     const spread = Math.max(0.35, Math.abs(changePercent) * 0.32);
-    const volume = 8_000_000 + seededNoise(seed.seed + 3, step) * 95_000_000;
+    const volume = 80_000 + seededNoise(seed.seed + 3, step) * 950_000;
     return makeRow({
       ticker: seed.ticker,
       name: seed.name,
@@ -230,6 +238,7 @@ export function createSyntheticScreenerRows(now = Date.now()): ScreenerTicker[] 
       price,
       changePercent,
       volume,
+      quoteVolume: volume * price,
       high: price * (1 + spread / 100),
       low: price * (1 - spread / 100),
       updatedAt: now,

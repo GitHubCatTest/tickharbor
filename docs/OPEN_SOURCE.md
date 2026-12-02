@@ -122,7 +122,7 @@ The roadmap is directional rather than a commitment or release schedule.
 
 - Optional examples for integrating controlled backends or execution systems, with explicit security and market-data boundaries.
 - Broader exchange-source coverage where public terms and technical access permit it.
-- Additional chart types, indicators, collaboration-friendly persistence, and layout capabilities.
+- Collaboration-friendly persistence, docking ergonomics, and optional backend integrations with explicit security boundaries.
 - Performance profiling and reduced bundle size for embeddable use cases.
 
 Roadmap items should be discussed in public issues before large implementation work begins.

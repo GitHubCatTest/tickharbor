@@ -5,10 +5,27 @@ import type {
   PaperTradingOrder,
   PaperTradingPersistenceAdapter,
   PaperTradingState,
+  PaperTradingStateV1,
+  PersistedPaperTradingState,
 } from "./types";
 import { isFiniteNumber, isPositiveFinite } from "./validation";
 
+/**
+ * The storage key intentionally remains at its original v1 name so existing
+ * users keep their accounts. Payloads are versioned independently and v1
+ * payloads are migrated in memory to the current state version on load.
+ */
 export const DEFAULT_PAPER_TRADING_STORAGE_KEY = "tickharbor:paper-trading:v1";
+
+const ORDER_TYPES = new Set([
+  "market",
+  "limit",
+  "stop-market",
+  "stop-limit",
+  "take-profit-market",
+  "take-profit-limit",
+  "trailing-stop-market",
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -18,13 +35,30 @@ function validTime(value: unknown): value is number {
   return isFiniteNumber(value) && value >= 0;
 }
 
+function optionalPositive(value: unknown): boolean {
+  return value == null || isPositiveFinite(value);
+}
+
+function optionalTime(value: unknown): boolean {
+  return value == null || validTime(value);
+}
+
+function optionalBoolean(value: unknown): boolean {
+  return value == null || typeof value === "boolean";
+}
+
+function optionalString(value: unknown): boolean {
+  return value == null || typeof value === "string";
+}
+
 function isOrder(value: unknown): value is PaperTradingOrder {
   if (!isRecord(value)) return false;
   return (
     typeof value.id === "string" &&
     typeof value.symbol === "string" &&
     (value.side === "buy" || value.side === "sell") &&
-    (value.type === "market" || value.type === "limit") &&
+    typeof value.type === "string" &&
+    ORDER_TYPES.has(value.type) &&
     (value.status === "open" ||
       value.status === "filled" ||
       value.status === "cancelled" ||
@@ -34,8 +68,21 @@ function isOrder(value: unknown): value is PaperTradingOrder {
     isFiniteNumber(value.filledQuantity) &&
     validTime(value.createdAt) &&
     validTime(value.updatedAt) &&
-    (value.limitPrice == null || isPositiveFinite(value.limitPrice)) &&
-    (value.averageFillPrice == null || isPositiveFinite(value.averageFillPrice))
+    optionalPositive(value.limitPrice) &&
+    optionalPositive(value.triggerPrice) &&
+    optionalPositive(value.trailingAmount) &&
+    optionalPositive(value.trailingPercent) &&
+    optionalPositive(value.trailingReferencePrice) &&
+    optionalPositive(value.trailingStopPrice) &&
+    optionalPositive(value.averageFillPrice) &&
+    optionalTime(value.triggeredAt) &&
+    optionalTime(value.workingAt) &&
+    optionalTime(value.filledAt) &&
+    optionalBoolean(value.reduceOnly) &&
+    optionalBoolean(value.postOnly) &&
+    optionalString(value.ocoGroupId) &&
+    optionalString(value.parentOrderId) &&
+    optionalString(value.rejectionReason)
   );
 }
 
@@ -104,11 +151,15 @@ function isMarketPrices(value: unknown): value is Record<string, number> {
   return Object.values(value).every((price) => isPositiveFinite(price));
 }
 
-/** Structural guard used before trusting state from local persistence. */
-export function isPaperTradingState(value: unknown): value is PaperTradingState {
+function isTimestampMap(value: unknown): value is Record<string, number> {
+  if (!isRecord(value)) return false;
+  return Object.values(value).every((timestamp) => validTime(timestamp));
+}
+
+function hasStateShape(value: unknown, version: 1 | 2): boolean {
   if (!isRecord(value)) return false;
   return (
-    value.version === 1 &&
+    value.version === version &&
     isPositiveFinite(value.initialCashBalance) &&
     isFiniteNumber(value.cashBalance) &&
     isFiniteNumber(value.realizedPnl) &&
@@ -122,9 +173,19 @@ export function isPaperTradingState(value: unknown): value is PaperTradingState 
     Array.isArray(value.trades) &&
     value.trades.every(isTrade) &&
     isMarketPrices(value.marketPrices) &&
+    (version === 1 ? value.latestCandleTimestamps == null : isTimestampMap(value.latestCandleTimestamps)) &&
     validTime(value.createdAt) &&
     validTime(value.updatedAt)
   );
+}
+
+/** Structural guard used before trusting current-version state from persistence. */
+export function isPaperTradingState(value: unknown): value is PaperTradingState {
+  return hasStateShape(value, 2);
+}
+
+function isLegacyPaperTradingState(value: unknown): value is PaperTradingStateV1 {
+  return hasStateShape(value, 1);
 }
 
 export function clonePaperTradingState(state: PaperTradingState): PaperTradingState {
@@ -135,6 +196,24 @@ export function clonePaperTradingState(state: PaperTradingState): PaperTradingSt
     positionHistory: state.positionHistory.map((entry) => ({ ...entry })),
     trades: state.trades.map((trade) => ({ ...trade })),
     marketPrices: { ...state.marketPrices },
+    latestCandleTimestamps: { ...state.latestCandleTimestamps },
+  };
+}
+
+/**
+ * Migrate supported persisted shapes to the current version. Version 1 contained
+ * only market/limit orders and no advanced-order metadata; those fields are
+ * optional in version 2, so migration is a lossless version stamp plus defensive
+ * copy. Unsupported or corrupt payloads return null rather than being trusted.
+ */
+export function migratePaperTradingState(value: unknown): PaperTradingState | null {
+  if (isPaperTradingState(value)) return clonePaperTradingState(value);
+  if (!isLegacyPaperTradingState(value)) return null;
+  const legacyClone = clonePaperTradingState(value as unknown as PaperTradingState);
+  return {
+    ...legacyClone,
+    version: 2,
+    latestCandleTimestamps: {},
   };
 }
 
@@ -153,7 +232,7 @@ export function createLocalStoragePaperTradingAdapter(
         const raw = localStorage.getItem(key);
         if (!raw) return null;
         const parsed: unknown = JSON.parse(raw);
-        return isPaperTradingState(parsed) ? clonePaperTradingState(parsed) : null;
+        return migratePaperTradingState(parsed);
       } catch {
         return null;
       }
@@ -179,9 +258,9 @@ export function createLocalStoragePaperTradingAdapter(
 
 /** Deterministic in-memory adapter for tests, SSR, and embedded consumers. */
 export function createMemoryPaperTradingAdapter(
-  initialState: PaperTradingState | null = null,
+  initialState: PersistedPaperTradingState | null = null,
 ): PaperTradingPersistenceAdapter {
-  let stored = initialState ? clonePaperTradingState(initialState) : null;
+  let stored = initialState ? migratePaperTradingState(initialState) : null;
   return {
     load() {
       return stored ? clonePaperTradingState(stored) : null;

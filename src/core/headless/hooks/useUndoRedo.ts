@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import type { Chart, OverlayMode } from "klinecharts";
 import { useKlinechartsUI, useKlinechartsUIDispatch } from "../provider/ChartTerminalContext";
 import {
   getOverlaysScoped,
+  overrideOverlayScoped,
   removeOverlayScoped,
 } from "../utils/overlays";
 import type {
@@ -30,6 +32,54 @@ export interface UseUndoRedoReturn {
 }
 
 const DRAWING_GROUP_ID = "drawing_tools";
+
+interface OverlayStyleSnapshot {
+  styles?: unknown;
+  mode?: OverlayMode;
+}
+
+interface OverlayStylePatchEntry {
+  id: string;
+  before: OverlayStyleSnapshot;
+  after: OverlayStyleSnapshot;
+}
+
+function cloneStyleValue<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((item) => cloneStyleValue(item)) as T;
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, child]) => [key, cloneStyleValue(child)]),
+    ) as T;
+  }
+  return value;
+}
+
+/**
+ * Restore a style snapshot by replacing the overlay's style object, then use a
+ * scoped override as the chart-store update signal. klinecharts merges style
+ * patches and cannot clear old keys through the public API, so replacement is
+ * necessary for exact undo semantics; an empty object is the semantic equivalent
+ * of the initial null style override.
+ */
+export function applyOverlayStyleSnapshotForUndo(
+  chart: Chart,
+  id: string,
+  snapshot: OverlayStyleSnapshot,
+): boolean {
+  const target = getOverlaysScoped<{ id: string; groupId?: string; styles?: unknown; mode?: OverlayMode }>(
+    chart,
+    { id, groupId: DRAWING_GROUP_ID },
+  )[0];
+  if (!target) return false;
+  target.styles = cloneStyleValue(snapshot.styles ?? {});
+  return overrideOverlayScoped(chart, {
+    id,
+    groupId: DRAWING_GROUP_ID,
+    mode: snapshot.mode ?? target.mode ?? "normal",
+  });
+}
 
 /**
  * Headless hook for undo/redo of drawing overlays and indicator toggles.
@@ -121,6 +171,17 @@ export function useUndoRedo(): UseUndoRedoReturn {
           store.appendRedo({
             type: "overlays_removed",
             data: { overlays: restored },
+          });
+          break;
+        }
+        case "overlays_style_patched": {
+          const { overlays } = action.data as { overlays: OverlayStylePatchEntry[] };
+          for (const entry of overlays) {
+            applyOverlayStyleSnapshotForUndo(state.chart!, entry.id, entry.before);
+          }
+          store.appendRedo({
+            type: "overlays_style_patched",
+            data: { overlays },
           });
           break;
         }
@@ -304,6 +365,17 @@ export function useUndoRedo(): UseUndoRedoReturn {
           store.appendUndo({
             type: "overlays_removed",
             data: { overlays: snapshotOverlays },
+          });
+          break;
+        }
+        case "overlays_style_patched": {
+          const { overlays } = action.data as { overlays: OverlayStylePatchEntry[] };
+          for (const entry of overlays) {
+            applyOverlayStyleSnapshotForUndo(state.chart!, entry.id, entry.after);
+          }
+          store.appendUndo({
+            type: "overlays_style_patched",
+            data: { overlays },
           });
           break;
         }

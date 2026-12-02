@@ -20,3 +20,18 @@ export type {
   EquityCurvePoint,
   OhlcvCandle,
 } from "./types";
+export {
+  BACKTEST_SWEEP_METRICS,
+  compareBacktestSweepResults,
+  createParameterSweepCombinations,
+  runBacktestParameterSweep,
+} from "./optimize";
+export type {
+  BacktestParameterCombination,
+  BacktestSweepMetric,
+  BacktestSweepParameter,
+  BacktestSweepProgress,
+  BacktestSweepRun,
+  BacktestSweepSummary,
+  RunBacktestParameterSweepOptions,
+} from "./optimize";

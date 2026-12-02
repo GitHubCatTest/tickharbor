@@ -1,3 +1,4 @@
+import { deriveScreenerValues, screenerMetricValue } from "./screener-derived";
 import type {
   ScreenerExportColumnKey,
   ScreenerSort,
@@ -16,14 +17,27 @@ export const SCREENER_COLUMNS: ReadonlyArray<{
   { key: "symbol", labelKey: "screener.col.symbol", align: "left", width: 28 },
   { key: "price", labelKey: "screener.col.price", align: "right", width: 14 },
   { key: "change", labelKey: "screener.col.change", align: "right", width: 13 },
+  { key: "changeAbs", labelKey: "screener.col.changeAbs", align: "right", width: 13 },
   { key: "volume", labelKey: "screener.col.volume", align: "right", width: 15 },
+  { key: "volumeValue", labelKey: "screener.col.volumeValue", align: "right", width: 15 },
   { key: "high", labelKey: "screener.col.high", align: "right", width: 15 },
   { key: "low", labelKey: "screener.col.low", align: "right", width: 15 },
+  { key: "rangePercent", labelKey: "screener.col.rangePercent", align: "right", width: 13 },
+  { key: "distanceFromHigh", labelKey: "screener.col.distanceFromHigh", align: "right", width: 13 },
+  { key: "distanceFromLow", labelKey: "screener.col.distanceFromLow", align: "right", width: 13 },
+  { key: "volatilityProxy", labelKey: "screener.col.volatilityProxy", align: "right", width: 13 },
+  { key: "source", labelKey: "screener.col.source", align: "left", width: 12 },
+  { key: "exchange", labelKey: "screener.col.exchange", align: "left", width: 14 },
 ];
 
-export const DEFAULT_VISIBLE_SCREENER_COLUMNS: ScreenerSortKey[] = SCREENER_COLUMNS.map(
-  (column) => column.key,
-);
+export const DEFAULT_VISIBLE_SCREENER_COLUMNS: ScreenerSortKey[] = [
+  "symbol",
+  "price",
+  "change",
+  "volumeValue",
+  "high",
+  "low",
+];
 
 export function normalizeVisibleScreenerColumns(value: unknown): ScreenerSortKey[] {
   const requested = new Set(
@@ -77,9 +91,15 @@ export const SCREENER_EXPORT_COLUMNS: ReadonlyArray<{
   { key: "exchange", labelKey: "screener.col.exchange" },
   { key: "price", labelKey: "screener.col.price" },
   { key: "change", labelKey: "screener.col.change" },
+  { key: "changeAbs", labelKey: "screener.col.changeAbs" },
   { key: "volume", labelKey: "screener.col.volume" },
+  { key: "volumeValue", labelKey: "screener.col.volumeValue" },
   { key: "high", labelKey: "screener.col.high" },
   { key: "low", labelKey: "screener.col.low" },
+  { key: "rangePercent", labelKey: "screener.col.rangePercent" },
+  { key: "distanceFromHigh", labelKey: "screener.col.distanceFromHigh" },
+  { key: "distanceFromLow", labelKey: "screener.col.distanceFromLow" },
+  { key: "volatilityProxy", labelKey: "screener.col.volatilityProxy" },
   { key: "updatedAt", labelKey: "screener.col.updatedAt" },
 ];
 
@@ -133,12 +153,24 @@ function csvValue(row: ScreenerTicker, key: ScreenerExportColumnKey): string {
       return formatCsvNumber(row.price);
     case "change":
       return formatCsvNumber(row.changePercent);
+    case "changeAbs":
+      return formatCsvNumber(deriveScreenerValues(row).changeAbs ?? Number.NaN);
     case "volume":
       return formatCsvNumber(row.volume);
+    case "volumeValue":
+      return formatCsvNumber(deriveScreenerValues(row).volumeValue ?? Number.NaN);
     case "high":
       return formatCsvNumber(row.high);
     case "low":
       return formatCsvNumber(row.low);
+    case "rangePercent":
+      return formatCsvNumber(deriveScreenerValues(row).rangePercent ?? Number.NaN);
+    case "distanceFromHigh":
+      return formatCsvNumber(deriveScreenerValues(row).distanceFromHigh ?? Number.NaN);
+    case "distanceFromLow":
+      return formatCsvNumber(deriveScreenerValues(row).distanceFromLow ?? Number.NaN);
+    case "volatilityProxy":
+      return formatCsvNumber(deriveScreenerValues(row).volatilityProxy ?? Number.NaN);
     case "updatedAt": {
       if (!Number.isFinite(row.updatedAt)) return "";
       const date = new Date(row.updatedAt);
@@ -203,19 +235,14 @@ export function pruneScreenerRowSelection(
   return rows.filter((row) => selected.has(row.id)).map((row) => row.id);
 }
 
-function numericValue(row: ScreenerTicker, key: Exclude<ScreenerSortKey, "symbol">) {
-  switch (key) {
-    case "price":
-      return row.price;
-    case "change":
-      return row.changePercent;
-    case "volume":
-      return row.volume;
-    case "high":
-      return row.high;
-    case "low":
-      return row.low;
-  }
+type NumericScreenerSortKey = Exclude<ScreenerSortKey, "symbol" | "source" | "exchange">;
+
+function numericValue(row: ScreenerTicker, key: NumericScreenerSortKey): number {
+  return screenerMetricValue(row, key) ?? Number.NaN;
+}
+
+function compareTextValues(a: string, b: string): number {
+  return collator.compare(a, b);
 }
 
 export function sortScreenerRows(
@@ -224,11 +251,27 @@ export function sortScreenerRows(
 ): ScreenerTicker[] {
   const direction = sort.direction === "asc" ? 1 : -1;
   return [...rows].sort((a, b) => {
-    const result =
-      sort.key === "symbol"
-        ? collator.compare(a.ticker, b.ticker) ||
-          collator.compare(a.source, b.source)
-        : numericValue(a, sort.key) - numericValue(b, sort.key);
+    let result: number;
+    if (sort.key === "symbol") {
+      result =
+        compareTextValues(a.ticker, b.ticker) ||
+        compareTextValues(a.source, b.source);
+    } else if (sort.key === "source" || sort.key === "exchange") {
+      result =
+        compareTextValues(a[sort.key], b[sort.key]) ||
+        compareTextValues(a.ticker, b.ticker);
+    } else {
+      const aValue = numericValue(a, sort.key);
+      const bValue = numericValue(b, sort.key);
+      const aMissing = !Number.isFinite(aValue);
+      const bMissing = !Number.isFinite(bValue);
+      if (aMissing || bMissing) {
+        if (aMissing && bMissing) return 0;
+        // Missing derived values stay at the bottom in both directions.
+        return aMissing ? 1 : -1;
+      }
+      result = aValue - bValue;
+    }
     return result * direction;
   });
 }
@@ -258,7 +301,9 @@ export function topRowsByVolume(
   rows: readonly ScreenerTicker[],
   count: number,
 ): ScreenerTicker[] {
-  return [...rows].sort((a, b) => b.volume - a.volume).slice(0, count);
+  const turnover = (row: ScreenerTicker) =>
+    deriveScreenerValues(row).volumeValue ?? row.volume;
+  return [...rows].sort((a, b) => turnover(b) - turnover(a)).slice(0, count);
 }
 
 export interface TreemapRect {

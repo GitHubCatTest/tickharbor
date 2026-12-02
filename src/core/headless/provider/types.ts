@@ -240,6 +240,7 @@ export interface SharedState<T> {
 export type UndoRedoActionType =
   | "overlay_added"
   | "overlays_removed"
+  | "overlays_style_patched"
   | "indicator_toggled";
 
 export interface UndoRedoAction {
@@ -367,11 +368,13 @@ export interface KlinechartsUIDispatchValue {
   watchlistStore: SharedState<unknown>;
   /**
    * Subscribe this provider to realtime quotes for `ticker` (no-op when
-   * already subscribed) and add its row to `watchlistStore`.
+   * already subscribed) and add its row to `watchlistStore`. When `source`
+   * is supplied, the subscription identity is source-aware so identical
+   * tickers on different venues do not share quotes.
    */
-  subscribeWatchlist: (ticker: string) => void;
-  /** Drop the subscription for `ticker` and remove its row. */
-  unsubscribeWatchlist: (ticker: string) => void;
+  subscribeWatchlist: (ticker: string, source?: string) => void;
+  /** Drop the subscription for `ticker`/`source` and remove its row. */
+  unsubscribeWatchlist: (ticker: string, source?: string) => void;
   /**
    * Listener set registered via `useAlerts.onAlertTriggered`; invoked by the
    * provider-owned crossing poller when an alert fires. A Set so multiple

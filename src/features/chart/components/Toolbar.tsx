@@ -346,7 +346,13 @@ function FullToolbar({ workspaceLayout, onWorkspaceLayoutChange }: Omit<ToolbarP
       <DropdownMenu>
         <Tooltip content={t("toolbar.chartType")}>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className={menuBtnClass}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={t("toolbar.chartType")}
+              className={menuBtnClass}
+            >
               <CandleTypeIcon type={selectedType} className="size-4 shrink-0" />
               <ChevronDown className="hidden size-3 shrink-0 text-muted-foreground lg:inline" />
             </Button>
@@ -354,21 +360,18 @@ function FullToolbar({ workspaceLayout, onWorkspaceLayoutChange }: Omit<ToolbarP
         </Tooltip>
         <DropdownMenuContent align="start" className="min-w-52">
           <DropdownMenuLabel>{t("toolbar.chartType")}</DropdownMenuLabel>
-          {candleTypes.map((c) => (
-            <DropdownMenuItem
-              key={c.key}
-              onClick={() => setChartType(c.key)}
-              className="gap-2"
-            >
-              {selectedType === c.key ? (
-                <Check className="size-3.5 shrink-0" />
-              ) : (
-                <span className="size-3.5 shrink-0" />
-              )}
-              <CandleTypeIcon type={c.key} />
-              <span className="whitespace-nowrap">{t(`candle.${c.key}`)}</span>
-            </DropdownMenuItem>
-          ))}
+          <DropdownMenuRadioGroup value={selectedType} onValueChange={setChartType}>
+            {candleTypes.map((c) => (
+              <DropdownMenuRadioItem
+                key={c.key}
+                value={c.key}
+                className="gap-2"
+              >
+                <CandleTypeIcon type={c.key} />
+                <span className="whitespace-nowrap">{t(`candle.${c.key}`)}</span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
 

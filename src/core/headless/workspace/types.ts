@@ -17,6 +17,8 @@ export interface WorkspaceState {
   cells: ChartCell[];
   /** Currently focused cell (drives keyboard shortcuts etc.). */
   activeCellId: string | null;
+  /** Cell currently expanded over the workspace grid, if any. */
+  maximizedCellId?: string | null;
 }
 
 export type WorkspaceAction =
@@ -25,7 +27,9 @@ export type WorkspaceAction =
   | { type: "REMOVE_CELL"; id: string }
   | { type: "SET_CELL_SYMBOL"; id: string; symbol: PartialSymbolInfo }
   | { type: "SET_CELL_PERIOD"; id: string; period: TerminalPeriod }
-  | { type: "SET_ACTIVE_CELL"; id: string | null };
+  | { type: "SET_ACTIVE_CELL"; id: string | null }
+  | { type: "SET_MAXIMIZED_CELL"; id: string | null }
+  | { type: "TOGGLE_MAXIMIZED_CELL"; id: string };
 
 /** Channels that can be mirrored between charts in the workspace. */
 export type SyncChannel = "crosshair" | "scroll" | "zoom" | "symbol" | "period";

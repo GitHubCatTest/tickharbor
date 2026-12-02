@@ -23,6 +23,21 @@ export const MAIN_INDICATORS: string[] = [
   "VWAP",
   "PivotPoints",
   "MA_Ribbon",
+  "WMA",
+  "VWMA",
+  "DEMA",
+  "TEMA",
+  "KAMA",
+  "ALMA",
+  "ZLEMA",
+  "McGinley",
+  "Donchian",
+  "Keltner",
+  "LinearRegression",
+  "LinearRegressionChannel",
+  "ATRTrailingStop",
+  "ATRBands",
+  "Envelope",
 ];
 
 export const SUB_INDICATORS: string[] = [
@@ -56,6 +71,30 @@ export const SUB_INDICATORS: string[] = [
   "RSI_TV",
   "CCI_TV",
   "Stochastic",
+  "ATR",
+  "ADX_DMI",
+  "Aroon",
+  "CMF",
+  "ChaikinOscillator",
+  "ADL",
+  "MFI",
+  "UltimateOscillator",
+  "StdDev",
+  "Variance",
+  "VolumeOscillator",
+  "PriceOscillator",
+  "BalanceOfPower",
+  "ElderForceIndex",
+  "FisherTransform",
+  "StochasticRSI",
+  "TrueStrengthIndex",
+  "ChandeMomentumOscillator",
+  "ConnorsRSI",
+  "BollingerPercentB",
+  "BollingerBandWidth",
+  "HistoricalVolatility",
+  "VortexIndicator",
+  "MassIndex",
 ];
 
 export const INDICATOR_PARAMS: Record<string, IndicatorDefinition> = {
@@ -327,6 +366,269 @@ export const INDICATOR_PARAMS: Record<string, IndicatorDefinition> = {
       { label: "period", defaultValue: 14 },
       { label: "smooth_k", defaultValue: 3 },
       { label: "smooth_d", defaultValue: 3 },
+    ],
+  },
+  WMA: {
+    name: "WMA",
+    localeKey: "wma",
+    params: [{ label: "period", defaultValue: 20 }],
+  },
+  VWMA: {
+    name: "VWMA",
+    localeKey: "vwma",
+    params: [{ label: "period", defaultValue: 20 }],
+  },
+  DEMA: {
+    name: "DEMA",
+    localeKey: "dema",
+    params: [{ label: "period", defaultValue: 20 }],
+  },
+  TEMA: {
+    name: "TEMA",
+    localeKey: "tema",
+    params: [{ label: "period", defaultValue: 20 }],
+  },
+  KAMA: {
+    name: "KAMA",
+    localeKey: "kama",
+    params: [
+      { label: "er_period", defaultValue: 10 },
+      { label: "fast", defaultValue: 2 },
+      { label: "slow", defaultValue: 30 },
+    ],
+  },
+  ALMA: {
+    name: "ALMA",
+    localeKey: "alma",
+    params: [
+      { label: "period", defaultValue: 9 },
+      { label: "sigma", defaultValue: 6 },
+      { label: "offset", defaultValue: 0.85 },
+    ],
+  },
+  ZLEMA: {
+    name: "ZLEMA",
+    localeKey: "zlema",
+    params: [{ label: "period", defaultValue: 20 }],
+  },
+  McGinley: {
+    name: "McGinley",
+    localeKey: "mcginley",
+    params: [{ label: "period", defaultValue: 14 }],
+  },
+  Donchian: {
+    name: "Donchian",
+    localeKey: "donchian",
+    params: [{ label: "period", defaultValue: 20 }],
+  },
+  Keltner: {
+    name: "Keltner",
+    localeKey: "keltner",
+    params: [
+      { label: "ema_period", defaultValue: 20 },
+      { label: "atr_period", defaultValue: 10 },
+      { label: "multiplier", defaultValue: 2 },
+    ],
+  },
+  LinearRegression: {
+    name: "LinearRegression",
+    localeKey: "linear_regression",
+    params: [{ label: "period", defaultValue: 20 }],
+  },
+  LinearRegressionChannel: {
+    name: "LinearRegressionChannel",
+    localeKey: "linear_regression_channel",
+    params: [
+      { label: "period", defaultValue: 20 },
+      { label: "multiplier", defaultValue: 2 },
+    ],
+  },
+  ATRTrailingStop: {
+    name: "ATRTrailingStop",
+    localeKey: "atr_trailing_stop",
+    params: [
+      { label: "period", defaultValue: 14 },
+      { label: "multiplier", defaultValue: 3 },
+    ],
+  },
+  ATRBands: {
+    name: "ATRBands",
+    localeKey: "atr_bands",
+    params: [
+      { label: "period", defaultValue: 14 },
+      { label: "multiplier", defaultValue: 2 },
+    ],
+  },
+  ATR: {
+    name: "ATR",
+    localeKey: "atr",
+    params: [{ label: "period", defaultValue: 14 }],
+  },
+  ADX_DMI: {
+    name: "ADX_DMI",
+    localeKey: "adx_dmi",
+    params: [
+      { label: "dmi_period", defaultValue: 14 },
+      { label: "adx_period", defaultValue: 14 },
+    ],
+  },
+  Aroon: {
+    name: "Aroon",
+    localeKey: "aroon",
+    params: [{ label: "period", defaultValue: 14 }],
+  },
+  CMF: {
+    name: "CMF",
+    localeKey: "cmf",
+    params: [{ label: "period", defaultValue: 20 }],
+  },
+  ChaikinOscillator: {
+    name: "ChaikinOscillator",
+    localeKey: "chaikin_oscillator",
+    params: [
+      { label: "fast", defaultValue: 3 },
+      { label: "slow", defaultValue: 10 },
+    ],
+  },
+  ADL: {
+    name: "ADL",
+    localeKey: "adl",
+    params: [],
+  },
+  MFI: {
+    name: "MFI",
+    localeKey: "mfi",
+    params: [{ label: "period", defaultValue: 14 }],
+  },
+  UltimateOscillator: {
+    name: "UltimateOscillator",
+    localeKey: "ultimate_oscillator",
+    params: [
+      { label: "fast", defaultValue: 7 },
+      { label: "middle_period", defaultValue: 14 },
+      { label: "slow", defaultValue: 28 },
+    ],
+  },
+  StdDev: {
+    name: "StdDev",
+    localeKey: "stddev",
+    params: [{ label: "period", defaultValue: 20 }],
+  },
+  Variance: {
+    name: "Variance",
+    localeKey: "variance",
+    params: [{ label: "period", defaultValue: 20 }],
+  },
+  VolumeOscillator: {
+    name: "VolumeOscillator",
+    localeKey: "volume_oscillator",
+    params: [
+      { label: "fast", defaultValue: 12 },
+      { label: "slow", defaultValue: 26 },
+      { label: "signal", defaultValue: 9 },
+    ],
+  },
+  PriceOscillator: {
+    name: "PriceOscillator",
+    localeKey: "price_oscillator",
+    params: [
+      { label: "fast", defaultValue: 12 },
+      { label: "slow", defaultValue: 26 },
+      { label: "signal", defaultValue: 9 },
+    ],
+  },
+  BalanceOfPower: {
+    name: "BalanceOfPower",
+    localeKey: "balance_of_power",
+    params: [{ label: "smooth_period", defaultValue: 14 }],
+  },
+  ElderForceIndex: {
+    name: "ElderForceIndex",
+    localeKey: "elder_force_index",
+    params: [{ label: "period", defaultValue: 13 }],
+  },
+  FisherTransform: {
+    name: "FisherTransform",
+    localeKey: "fisher_transform",
+    params: [{ label: "period", defaultValue: 10 }],
+  },
+  StochasticRSI: {
+    name: "StochasticRSI",
+    localeKey: "stochastic_rsi",
+    params: [
+      { label: "rsi_period", defaultValue: 14 },
+      { label: "stochastic_period", defaultValue: 14 },
+      { label: "smooth_k", defaultValue: 3 },
+      { label: "smooth_d", defaultValue: 3 },
+    ],
+  },
+  TrueStrengthIndex: {
+    name: "TrueStrengthIndex",
+    localeKey: "true_strength_index",
+    params: [
+      { label: "long_period", defaultValue: 25 },
+      { label: "short_period", defaultValue: 13 },
+      { label: "signal", defaultValue: 7 },
+    ],
+  },
+  ChandeMomentumOscillator: {
+    name: "ChandeMomentumOscillator",
+    localeKey: "chande_momentum_oscillator",
+    params: [{ label: "period", defaultValue: 14 }],
+  },
+  ConnorsRSI: {
+    name: "ConnorsRSI",
+    localeKey: "connors_rsi",
+    params: [
+      { label: "rsi_period", defaultValue: 3 },
+      { label: "streak_period", defaultValue: 2 },
+      { label: "rank_period", defaultValue: 100 },
+    ],
+  },
+  BollingerPercentB: {
+    name: "BollingerPercentB",
+    localeKey: "bollinger_percent_b",
+    params: [
+      { label: "period", defaultValue: 20 },
+      { label: "multiplier", defaultValue: 2 },
+    ],
+  },
+  BollingerBandWidth: {
+    name: "BollingerBandWidth",
+    localeKey: "bollinger_band_width",
+    params: [
+      { label: "period", defaultValue: 20 },
+      { label: "multiplier", defaultValue: 2 },
+    ],
+  },
+  HistoricalVolatility: {
+    name: "HistoricalVolatility",
+    localeKey: "historical_volatility",
+    params: [
+      { label: "period", defaultValue: 20 },
+      { label: "annualization_periods", defaultValue: 365 },
+    ],
+  },
+  VortexIndicator: {
+    name: "VortexIndicator",
+    localeKey: "vortex_indicator",
+    params: [{ label: "period", defaultValue: 14 }],
+  },
+  MassIndex: {
+    name: "MassIndex",
+    localeKey: "mass_index",
+    params: [
+      { label: "ema_period", defaultValue: 9 },
+      { label: "sum_period", defaultValue: 25 },
+    ],
+  },
+  Envelope: {
+    name: "Envelope",
+    localeKey: "envelope",
+    params: [
+      { label: "period", defaultValue: 20 },
+      { label: "percent", defaultValue: 10 },
+      { label: "ma_type", defaultValue: 0 },
     ],
   },
 };

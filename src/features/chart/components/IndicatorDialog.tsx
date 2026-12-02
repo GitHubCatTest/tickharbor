@@ -26,11 +26,19 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { SimpleTooltip as Tooltip } from "@/features/chart/components/ui/simple-tooltip";
 import { IndicatorParamsPopover } from "@/features/chart/components/indicator-params-popover";
 import { getIndicatorDescription } from "@/features/chart/utils/indicator-description";
 import { CUSTOM_MAIN_INDICATORS } from "@/features/chart/utils/custom-indicators";
 import { cn } from "@/lib/utils";
+import { usePresetSnapshot } from "@/features/presets/store";
 
 interface IndicatorDialogProps {
   open: boolean;
@@ -49,24 +57,32 @@ function CatalogItem({
   name,
   isActive,
   onToggle,
+  presetOptions,
+  selectedPresetId,
+  onPresetChange,
 }: {
   name: string;
   isActive: boolean;
   onToggle: () => void;
+  presetOptions: { id: string; name: string }[];
+  selectedPresetId: string;
+  onPresetChange: (id: string) => void;
 }) {
   const { t } = useChartT();
   const description = getIndicatorDescription(t, name);
   return (
-    <button
-      type="button"
-      onClick={onToggle}
-      title={description}
+    <div
       className={cn(
-        "flex w-full items-center gap-3 rounded-lg border border-transparent px-3 py-2.5 text-start transition-colors hover:bg-accent",
+        "flex w-full items-center gap-2 rounded-lg border border-transparent px-3 py-2.5 transition-colors hover:bg-accent",
         isActive && "border-primary/25 bg-primary/10 hover:bg-primary/15",
       )}
     >
-      <div className="min-w-0 flex-1">
+      <button
+        type="button"
+        onClick={onToggle}
+        title={description}
+        className="min-w-0 flex-1 text-start"
+      >
         <div className="flex items-center gap-2">
           <span className={cn("text-sm font-medium", isActive && "text-primary")}>{name}</span>
           {isActive && (
@@ -78,9 +94,27 @@ function CatalogItem({
         <p className="mt-0.5 min-h-[2.5rem] line-clamp-2 text-xs leading-snug text-muted-foreground">
           {description}
         </p>
-      </div>
+      </button>
+      {!isActive && presetOptions.length > 0 && (
+        <Select value={selectedPresetId} onValueChange={onPresetChange}>
+          <SelectTrigger
+            size="sm"
+            className="h-7 w-28 shrink-0 text-[11px]"
+            aria-label={t("presets.creationPresetAria", { name })}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <SelectValue placeholder={t("presets.defaultPreset")} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="default">{t("presets.defaultPreset")}</SelectItem>
+            {presetOptions.map((preset) => (
+              <SelectItem key={preset.id} value={preset.id}>{preset.name}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
       {isActive && <Check className="size-4 shrink-0 text-primary" />}
-    </button>
+    </div>
   );
 }
 
@@ -100,8 +134,29 @@ function SectionHeading({ children, count }: { children: React.ReactNode; count?
 export function IndicatorDialog({ open, onOpenChange }: IndicatorDialogProps) {
   const { t } = useChartT();
   const ind = useIndicators();
+  const presetLibrary = usePresetSnapshot();
+  const [creationPresets, setCreationPresets] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
   const q = query.trim().toUpperCase();
+
+  const toggleCatalogIndicator = (name: string, isMain: boolean) => {
+    const isActive = isMain
+      ? ind.activeMainIndicators.includes(name)
+      : Object.prototype.hasOwnProperty.call(ind.activeSubIndicators, name);
+    if (isActive) {
+      if (isMain) ind.removeMainIndicator(name);
+      else ind.removeSubIndicator(name);
+      return;
+    }
+    const preset = presetLibrary.indicator.find(
+      (entry) => entry.indicator === name && entry.id === creationPresets[name],
+    );
+    const options = preset
+      ? { calcParams: [...preset.calcParams], ...(preset.styles ? { styles: preset.styles } : {}) }
+      : undefined;
+    if (isMain) ind.addMainIndicator(name, options);
+    else ind.addSubIndicator(name, options);
+  };
 
   const toggleVisible = (name: string, isMain: boolean) => {
     ind.setIndicatorVisible(name, isMain, !ind.isIndicatorVisible(name, isMain));
@@ -167,8 +222,8 @@ export function IndicatorDialog({ open, onOpenChange }: IndicatorDialogProps) {
 
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2">
               {[
-                { title: t("ind.onChart"), list: filteredMain, toggle: ind.toggleMainIndicator },
-                { title: t("ind.inPanes"), list: filteredSub, toggle: ind.toggleSubIndicator },
+                { title: t("ind.onChart"), list: filteredMain, isMain: true },
+                { title: t("ind.inPanes"), list: filteredSub, isMain: false },
               ].map((col) => (
                 <section key={col.title} className="flex min-h-0 min-w-0 flex-col">
                   <SectionHeading count={col.list.length}>{col.title}</SectionHeading>
@@ -184,7 +239,14 @@ export function IndicatorDialog({ open, onOpenChange }: IndicatorDialogProps) {
                             key={i.name}
                             name={i.name}
                             isActive={i.isActive}
-                            onToggle={() => col.toggle(i.name)}
+                            onToggle={() => toggleCatalogIndicator(i.name, col.isMain)}
+                            presetOptions={presetLibrary.indicator
+                              .filter((preset) => preset.indicator === i.name)
+                              .map((preset) => ({ id: preset.id, name: preset.name }))}
+                            selectedPresetId={creationPresets[i.name] ?? "default"}
+                            onPresetChange={(id) =>
+                              setCreationPresets((previous) => ({ ...previous, [i.name]: id }))
+                            }
                           />
                         ))
                       )}
