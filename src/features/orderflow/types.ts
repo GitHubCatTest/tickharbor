@@ -25,9 +25,6 @@ export interface OrderBookImbalance {
   volumeRatio: number | null;
   totalImbalance: number;
   topImbalance: number;
-  pressure: number;
-  weightedBidPrice: number | null;
-  weightedAskPrice: number | null;
   microprice: number | null;
   micropriceDeltaBps: number | null;
 }

@@ -99,4 +99,21 @@ describe("DatafeedRegistry", () => {
     }
   });
 
+
+
+  it("serializes concurrent first-page indexing for the same query", async () => {
+    const source = makeSource("a", Array.from({ length: 25 }, (_, i) => `A${i}`));
+    const listSpy = vi.spyOn(source, "listFilteredSymbols");
+    const reg = new DatafeedRegistry([source]);
+
+    const [first, second] = await Promise.all([
+      reg.searchSymbolsPage("", 0, 20),
+      reg.searchSymbolsPage("", 0, 20),
+    ]);
+
+    expect(first.items.map((s) => s.ticker)).toEqual(second.items.map((s) => s.ticker));
+    expect(first.items).toHaveLength(20);
+    expect(listSpy).toHaveBeenCalledTimes(1);
+  });
+
 });

@@ -74,6 +74,7 @@ interface HyperliquidSpotPair {
   name: string;
   tokens: [number, number];
   index: number;
+  isCanonical?: boolean;
 }
 
 interface HyperliquidSpotMeta {
@@ -106,10 +107,6 @@ export function mapHyperliquidCandle(candle: HyperliquidCandle): KLineData {
   };
 }
 
-function coinForSymbol(symbol: SymbolInfo | PartialSymbolInfo): string {
-  return typeof symbol.coin === "string" ? symbol.coin : symbol.ticker;
-}
-
 function subscriptionKey(coin: string, interval: string): string {
   return `${coin}|${interval}`;
 }
@@ -125,6 +122,8 @@ export class HyperliquidDataSource implements DataSource {
   private readonly historyCache = new InFlightCache();
   private socket: ManagedSocket | null = null;
   private readonly topics = new Map<string, Set<(data: KLineData) => void>>();
+  /** Display ticker -> exchange subscription coin, populated by the cached universe. */
+  private readonly coinsByTicker = new Map<string, string>();
 
   private loadUniverse(signal?: AbortSignal): Promise<PartialSymbolInfo[]> {
     return this.universeCache.load(async (fetchSignal) => {
@@ -160,7 +159,7 @@ export class HyperliquidDataSource implements DataSource {
           const quote = tokens.get(pair.tokens[1]);
           const baseName = base?.name ?? `Token ${pair.tokens[0]}`;
           const quoteName = quote?.name ?? `Token ${pair.tokens[1]}`;
-          const canonical = pair.name.includes("/");
+          const canonical = pair.isCanonical === true || pair.name.includes("/");
           spots.push({
             ticker: canonical ? pair.name : `${baseName}/${quoteName}`,
             name: `${baseName} / ${quoteName} Spot`,
@@ -174,8 +173,42 @@ export class HyperliquidDataSource implements DataSource {
         }
       }
 
-      return [...perps, ...spots].sort((a, b) => a.ticker.localeCompare(b.ticker));
+      const universe = [...perps, ...spots].sort((a, b) => a.ticker.localeCompare(b.ticker));
+      for (const item of universe) {
+        if (typeof item.coin === "string") this.coinsByTicker.set(item.ticker, item.coin);
+      }
+      return universe;
     }, signal);
+  }
+
+  /** Synchronous coin lookup for symbols already seen in the cached universe. */
+  private knownCoinForSymbol(symbol: SymbolInfo | PartialSymbolInfo): string {
+    if (typeof symbol.coin === "string") return symbol.coin;
+    return this.coinsByTicker.get(symbol.ticker) ?? symbol.ticker;
+  }
+
+  /**
+   * Resolve display tickers such as HFUN/USDC to Hyperliquid's subscription
+   * coin (`@{pair-index}`). URLs and watchlists persist only source:ticker, so
+   * the custom `coin` field can be absent even though the chart contract sends
+   * history before websocket subscriptions.
+   */
+  private async resolveCoin(symbol: SymbolInfo | PartialSymbolInfo): Promise<string> {
+    if (typeof symbol.coin === "string") return symbol.coin;
+    const cached = this.coinsByTicker.get(symbol.ticker);
+    if (cached) return cached;
+    // Perp coins are bare names and need no metadata lookup. Slash-form spot
+    // tickers (except canonical PURR/USDC) must be resolved through spotMeta.
+    if (!symbol.ticker.includes("/")) return symbol.ticker;
+    try {
+      const universe = await this.loadUniverse();
+      const match = universe.find((item) => item.ticker === symbol.ticker);
+      if (match && typeof match.coin === "string") return match.coin;
+    } catch {
+      // The candle request itself will surface any remaining network failure;
+      // falling through keeps resolver errors from masking that primary error.
+    }
+    return symbol.ticker;
   }
 
   async listFilteredSymbols(
@@ -201,7 +234,7 @@ export class HyperliquidDataSource implements DataSource {
     to: number,
   ): Promise<KLineData[]> {
     const interval = hyperliquidPeriodToInterval(period);
-    const coin = coinForSymbol(symbol);
+    const coin = await this.resolveCoin(symbol);
     return this.historyCache.load(
       `${coin}|${interval}|${from}|${to}`,
       async () => {
@@ -269,7 +302,7 @@ export class HyperliquidDataSource implements DataSource {
     period: TerminalPeriod,
     callback: (data: KLineData) => void,
   ): void {
-    const coin = coinForSymbol(symbol);
+    const coin = this.knownCoinForSymbol(symbol);
     const interval = hyperliquidPeriodToInterval(period);
     const key = subscriptionKey(coin, interval);
     const existing = this.topics.get(key);
@@ -288,7 +321,7 @@ export class HyperliquidDataSource implements DataSource {
   }
 
   unsubscribe(symbol: SymbolInfo, period: TerminalPeriod): void {
-    const coin = coinForSymbol(symbol);
+    const coin = this.knownCoinForSymbol(symbol);
     const interval = hyperliquidPeriodToInterval(period);
     const key = subscriptionKey(coin, interval);
     if (!this.topics.delete(key)) return;
@@ -306,11 +339,10 @@ export class HyperliquidDataSource implements DataSource {
     }
   }
 
-  subscribeDepth(
-    symbol: SymbolInfo,
+  private createDepthSocket(
+    coin: string,
     callback: (depth: DepthSnapshot) => void,
-  ): () => void {
-    const coin = coinForSymbol(symbol);
+  ): ManagedSocket {
     const socket = new ManagedSocket(WS, {
       ping: () => ({ method: "ping" }),
       pingIntervalMs: 25_000,
@@ -339,7 +371,24 @@ export class HyperliquidDataSource implements DataSource {
         callback({ bids, asks });
       },
     });
-    socket.open();
-    return () => socket.close();
+    return socket;
   }
+
+  subscribeDepth(
+    symbol: SymbolInfo,
+    callback: (depth: DepthSnapshot) => void,
+  ): () => void {
+    let closed = false;
+    let socket: ManagedSocket | null = null;
+    void this.resolveCoin(symbol).then((coin) => {
+      if (closed) return;
+      socket = this.createDepthSocket(coin, callback);
+      socket.open();
+    });
+    return () => {
+      closed = true;
+      socket?.close();
+    };
+  }
+
 }

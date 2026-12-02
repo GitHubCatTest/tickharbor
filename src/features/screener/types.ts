@@ -42,6 +42,13 @@ export type ScreenerSortKey =
   | "high"
   | "low";
 
+export type ScreenerExportColumnKey =
+  | ScreenerSortKey
+  | "name"
+  | "source"
+  | "exchange"
+  | "updatedAt";
+
 export type SortDirection = "asc" | "desc";
 
 export interface ScreenerSort {

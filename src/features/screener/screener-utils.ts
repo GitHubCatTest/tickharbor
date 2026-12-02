@@ -1,10 +1,206 @@
 import type {
+  ScreenerExportColumnKey,
   ScreenerSort,
   ScreenerSortKey,
   ScreenerTicker,
 } from "./types";
 
 const collator = new Intl.Collator("en", { sensitivity: "base" });
+
+export const SCREENER_COLUMNS: ReadonlyArray<{
+  key: ScreenerSortKey;
+  labelKey: string;
+  align: "left" | "right";
+  width: number;
+}> = [
+  { key: "symbol", labelKey: "screener.col.symbol", align: "left", width: 28 },
+  { key: "price", labelKey: "screener.col.price", align: "right", width: 14 },
+  { key: "change", labelKey: "screener.col.change", align: "right", width: 13 },
+  { key: "volume", labelKey: "screener.col.volume", align: "right", width: 15 },
+  { key: "high", labelKey: "screener.col.high", align: "right", width: 15 },
+  { key: "low", labelKey: "screener.col.low", align: "right", width: 15 },
+];
+
+export const DEFAULT_VISIBLE_SCREENER_COLUMNS: ScreenerSortKey[] = SCREENER_COLUMNS.map(
+  (column) => column.key,
+);
+
+export function normalizeVisibleScreenerColumns(value: unknown): ScreenerSortKey[] {
+  const requested = new Set(
+    Array.isArray(value)
+      ? value.filter(
+          (key): key is ScreenerSortKey =>
+            typeof key === "string" &&
+            SCREENER_COLUMNS.some((column) => column.key === key),
+        )
+      : DEFAULT_VISIBLE_SCREENER_COLUMNS,
+  );
+  if (requested.size === 0) return [...DEFAULT_VISIBLE_SCREENER_COLUMNS];
+  requested.add("symbol");
+  return SCREENER_COLUMNS.filter((column) => requested.has(column.key)).map(
+    (column) => column.key,
+  );
+}
+
+export function toggleScreenerColumn(
+  visibleColumns: readonly ScreenerSortKey[],
+  key: ScreenerSortKey,
+): ScreenerSortKey[] {
+  if (key === "symbol") return normalizeVisibleScreenerColumns(visibleColumns);
+  const next = visibleColumns.includes(key)
+    ? visibleColumns.filter((column) => column !== key)
+    : [...visibleColumns, key];
+  return normalizeVisibleScreenerColumns(next);
+}
+
+export const SCREENER_REFRESH_OPTIONS_MS = [0, 5_000, 15_000, 30_000, 60_000] as const;
+
+export function normalizeScreenerRefreshMs(value: unknown): number {
+  const numeric =
+    typeof value === "number"
+      ? value
+      : typeof value === "string"
+        ? Number(value)
+        : Number.NaN;
+  return (SCREENER_REFRESH_OPTIONS_MS as readonly number[]).includes(numeric)
+    ? numeric
+    : 15_000;
+}
+
+export const SCREENER_EXPORT_COLUMNS: ReadonlyArray<{
+  key: ScreenerExportColumnKey;
+  labelKey: string;
+}> = [
+  { key: "symbol", labelKey: "screener.col.symbol" },
+  { key: "name", labelKey: "screener.col.name" },
+  { key: "source", labelKey: "screener.col.source" },
+  { key: "exchange", labelKey: "screener.col.exchange" },
+  { key: "price", labelKey: "screener.col.price" },
+  { key: "change", labelKey: "screener.col.change" },
+  { key: "volume", labelKey: "screener.col.volume" },
+  { key: "high", labelKey: "screener.col.high" },
+  { key: "low", labelKey: "screener.col.low" },
+  { key: "updatedAt", labelKey: "screener.col.updatedAt" },
+];
+
+function trimDecimalZeros(value: string): string {
+  if (!value.includes(".")) return value;
+  return value.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+}
+
+export function formatCsvNumber(value: number): string {
+  if (!Number.isFinite(value)) return "";
+  if (Object.is(value, -0)) return "0";
+  const raw = String(value);
+  if (!raw.includes("e")) return trimDecimalZeros(raw);
+
+  const [coefficient, exponentText] = raw.split("e");
+  const exponent = Number(exponentText);
+  const negative = coefficient.startsWith("-");
+  const unsigned = negative ? coefficient.slice(1) : coefficient;
+  const fractionDigits = unsigned.split(".")[1]?.length ?? 0;
+  const digits = unsigned.replace(".", "");
+  const point = digits.length + exponent - fractionDigits;
+  let expanded: string;
+  if (point <= 0) {
+    expanded = `0.${"0".repeat(-point)}${digits}`;
+  } else if (point >= digits.length) {
+    expanded = `${digits}${"0".repeat(point - digits.length)}`;
+  } else {
+    expanded = `${digits.slice(0, point)}.${digits.slice(point)}`;
+  }
+  return `${negative ? "-" : ""}${trimDecimalZeros(expanded)}`;
+}
+
+export function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value) || /^\s/.test(value) || /\s$/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+function csvValue(row: ScreenerTicker, key: ScreenerExportColumnKey): string {
+  switch (key) {
+    case "symbol":
+      return row.ticker;
+    case "name":
+      return row.name;
+    case "source":
+      return row.source;
+    case "exchange":
+      return row.exchange;
+    case "price":
+      return formatCsvNumber(row.price);
+    case "change":
+      return formatCsvNumber(row.changePercent);
+    case "volume":
+      return formatCsvNumber(row.volume);
+    case "high":
+      return formatCsvNumber(row.high);
+    case "low":
+      return formatCsvNumber(row.low);
+    case "updatedAt":
+      return Number.isFinite(row.updatedAt)
+        ? new Date(row.updatedAt).toISOString()
+        : "";
+  }
+}
+
+export interface ScreenerCsvColumn {
+  key: ScreenerExportColumnKey;
+  label: string;
+}
+
+export function buildScreenerCsv(
+  rows: readonly ScreenerTicker[],
+  columns: readonly ScreenerCsvColumn[],
+): string {
+  if (columns.length === 0) return "";
+  const lines = [columns.map((column) => escapeCsvCell(column.label)).join(",")];
+  for (const row of rows) {
+    lines.push(
+      columns.map((column) => escapeCsvCell(csvValue(row, column.key))).join(","),
+    );
+  }
+  return lines.join("\r\n");
+}
+
+export function screenerCsvFilename(date = new Date()): string {
+  const iso = date.toISOString();
+  return `tickharbor-screener-${iso.slice(0, 10)}-${iso
+    .slice(11, 19)
+    .replaceAll(":", "")}.csv`;
+}
+
+export function toggleScreenerRowSelection(
+  selectedIds: readonly string[],
+  rowId: string,
+): string[] {
+  return selectedIds.includes(rowId)
+    ? selectedIds.filter((id) => id !== rowId)
+    : [...selectedIds, rowId];
+}
+
+export function rangeScreenerRowSelection(
+  rows: readonly ScreenerTicker[],
+  anchorId: string,
+  targetId: string,
+): string[] {
+  const anchorIndex = rows.findIndex((row) => row.id === anchorId);
+  const targetIndex = rows.findIndex((row) => row.id === targetId);
+  if (anchorIndex < 0 || targetIndex < 0) return [];
+  const start = Math.min(anchorIndex, targetIndex);
+  const end = Math.max(anchorIndex, targetIndex);
+  return rows.slice(start, end + 1).map((row) => row.id);
+}
+
+export function pruneScreenerRowSelection(
+  selectedIds: readonly string[],
+  rows: readonly ScreenerTicker[],
+): string[] {
+  const selected = new Set(selectedIds);
+  return rows.filter((row) => selected.has(row.id)).map((row) => row.id);
+}
 
 function numericValue(row: ScreenerTicker, key: Exclude<ScreenerSortKey, "symbol">) {
   switch (key) {

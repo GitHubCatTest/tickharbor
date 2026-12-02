@@ -57,6 +57,9 @@ export class DatafeedRegistry implements Datafeed {
     { createdAt: number; sources: PartialSymbolInfo[][] }
   >();
 
+  /** Per-key mutexes preventing concurrent first-page loads from duplicating source lists. */
+  private searchIndexLocks = new Map<string, Promise<unknown>>();
+
   constructor(sources: DataSource[]) {
     if (sources.length === 0) {
       throw new Error("DatafeedRegistry requires at least one source");
@@ -80,6 +83,22 @@ export class DatafeedRegistry implements Datafeed {
 
   getSearchScope(): string | null {
     return this.scope;
+  }
+
+  private async withSearchIndexLock<T>(
+    key: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const prior = this.searchIndexLocks.get(key) ?? Promise.resolve();
+    const run = prior.catch(() => {}).then(fn);
+    this.searchIndexLocks.set(key, run);
+    try {
+      return await run;
+    } finally {
+      if (this.searchIndexLocks.get(key) === run) {
+        this.searchIndexLocks.delete(key);
+      }
+    }
   }
 
   private scopedSources(): DataSource[] {
@@ -129,6 +148,7 @@ export class DatafeedRegistry implements Datafeed {
     signal?: AbortSignal,
   ): Promise<SymbolSearchPage> {
     const key = this.indexKey(search);
+    return this.withSearchIndexLock(key, async () => {
     let entry = this.searchIndexes.get(key);
     // Match the source universe cache lifetime. Without aging, a browse index
     // captured once would hide newly listed/delisted symbols forever.
@@ -172,6 +192,7 @@ export class DatafeedRegistry implements Datafeed {
       hasMore,
       complete,
     };
+    });
   }
 
   getHistoryKLineData(

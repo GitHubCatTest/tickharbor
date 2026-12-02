@@ -1,7 +1,7 @@
 import type { TapeModel, TradePrint } from "./types";
 
 export const MAX_TAPE_ROWS = 60;
-export const MAX_TAPE_IDS = 500;
+export const MAX_TAPE_IDS = 2048;
 
 export function emptyTapeModel(): TapeModel {
   return {

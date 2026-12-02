@@ -47,13 +47,6 @@ function volume(levels: readonly DepthLevel[]): number {
   return levels.reduce((sum, [, size]) => sum + size, 0);
 }
 
-function weightedPrice(levels: readonly DepthLevel[]): number | null {
-  const totalSize = volume(levels);
-  if (totalSize <= 0) return null;
-  const notional = levels.reduce((sum, [price, size]) => sum + price * size, 0);
-  return notional / totalSize;
-}
-
 function signedImbalance(bidVolume: number, askVolume: number): number {
   const total = bidVolume + askVolume;
   return total > 0 ? (bidVolume - askVolume) / total : 0;
@@ -101,9 +94,6 @@ export function computeImbalance(
     volumeRatio: askVolume > 0 ? bidVolume / askVolume : null,
     totalImbalance,
     topImbalance,
-    pressure: totalImbalance * 0.5 + topImbalance * 0.5,
-    weightedBidPrice: weightedPrice(bids),
-    weightedAskPrice: weightedPrice(asks),
     microprice,
     micropriceDeltaBps,
   };

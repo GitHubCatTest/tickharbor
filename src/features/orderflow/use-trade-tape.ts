@@ -43,6 +43,7 @@ export function useTradeTape(
     }
 
     let cancelled = false;
+    let currentMode: TradeTapeState["status"]["mode"] = null;
     const pending: TradePrint[] = [];
     setState({ key, tape: idleState() });
 
@@ -63,13 +64,15 @@ export function useTradeTape(
         if (!cancelled) pending.push(...trades);
       },
       onStatus: (status) => {
-        if (!cancelled) {
-          setState((previous) =>
-            previous.key === key
-              ? { key, tape: { ...previous.tape, status } }
-              : previous,
-          );
-        }
+        if (cancelled) return;
+        const modeChanged = currentMode !== status.mode;
+        currentMode = status.mode;
+        if (modeChanged) pending.length = 0;
+        setState((previous) => {
+          if (previous.key !== key) return previous;
+          const base = modeChanged ? emptyTapeModel() : previous.tape;
+          return { key, tape: { ...base, status } };
+        });
       },
     });
 
