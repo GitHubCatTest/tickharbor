@@ -188,7 +188,7 @@ Overlay templates live in `src/core/headless/overlays`; custom indicators live i
 
 ### Compose a custom terminal
 
-Use `KlinechartsUIProvider`, headless hooks, and the React KLineChart bridge directly when the full `TradingTerminal` shell is not appropriate. `WorkspaceProvider` and `useChartSync` provide primitives for multi-chart cells and crosshair/scroll/zoom/symbol/period mirroring.
+Use `KlinechartsUIProvider`, headless hooks, and the React KLineChart bridge directly when the full `TradingTerminal` shell is not appropriate. `WorkspaceProvider` and `useChartSync` provide primitives for multi-chart cells and crosshair/scroll/zoom/symbol/period mirroring. The standalone shell persists validated per-cell symbol/timeframe snapshots locally and mirrors the focused cell back into the single-chart state when switching layouts.
 
 ## Security and trust boundaries
 

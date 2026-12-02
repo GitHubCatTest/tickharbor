@@ -113,7 +113,7 @@ The roadmap is directional rather than a commitment or release schedule.
 ### Medium term
 
 - Clarify source-embedding and packaging guidance for downstream React applications.
-- Improve multi-chart workspace composition and documentation.
+- Continue improving multi-chart workspace composition, docking ergonomics, and documentation.
 - Add more transparent data-quality and connection-status indicators.
 - Improve offline/demo behavior without confusing synthetic data for real venue data.
 - Document adapter conformance expectations and test fixtures.

@@ -35,7 +35,7 @@ The project is independent community software. It is not affiliated with, endors
 | Backtesting | Implemented in beta | Bottom-dock example strategies run against loaded chart candles with next-open execution, fees/slippage, equity curve, drawdown, metrics, and trade list. |
 | Object tree | Implemented | Right-dock drawing inventory with grouping, focus, visibility, lock, rename, delete, keyboard navigation, and undo-aware batch clearing. |
 | Alerts, annotations, layouts, and settings | Implemented | Headless state hooks and browser persistence are included; layouts can be exported/imported through validated portable JSON, and interface density is configurable. |
-| Multi-chart workspace | Implemented | The standalone app supports 1×1, 2×1, and 2×2 chart layouts with cell focus navigation and optional crosshair/range/zoom synchronization. |
+| Multi-chart workspace | Implemented | The standalone app supports 1×1, 2×1, and 2×2 chart layouts with persisted per-cell symbols/timeframes, cell focus navigation, and optional crosshair/range/zoom/symbol/interval synchronization. |
 | Localization | Implemented | English, Vietnamese, and Simplified Chinese translation resources are included. |
 | Live trading or broker execution | Not included | Buy/sell controls create visual order lines and a local journal-draft dialog only. TickHarbor does not transmit orders to a broker or exchange. |
 | Accounts, authentication, and backend sync | Not included in the standalone app | The application is client-side and uses public market-data endpoints. |
