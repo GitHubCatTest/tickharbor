@@ -104,7 +104,7 @@ The synthetic source generates random-walk data locally. It is useful for offlin
 - `hooks/` — chart behaviors such as drawing tools, indicators, alerts, annotations, order lines, replay, screenshots, crosshair, timezone, and layouts;
 - `overlays/` and `indicators/` — templates registered with KLineChart;
 - `storage/` — synchronous storage-adapter contracts for persistence;
-- `workspace/` — optional multi-chart cells and synchronization primitives.
+- `workspace/` — multi-chart cell state and synchronization primitives used by the standalone workspace shell.
 
 This layer intentionally does not own the visual shell. Consumers can use the provider and hooks to compose a different terminal layout while reusing chart behavior.
 
@@ -124,9 +124,21 @@ This layer intentionally does not own the visual shell. Consumers can use the pr
 
 `src/features/screener` is deliberately separate from the chart datafeed. It periodically polls public 24-hour ticker endpoints for broad market snapshots, isolates venue failures, and uses clearly marked generated rows only when every live venue is unavailable. `ScreenerPanel` exposes a symbol-selection callback seam for embedders; inside TickHarbor its default path routes a selected row through the terminal provider's symbol-selection flow.
 
+### 5. Workstation extensions
+
+Additional feature folders compose around the same chart/provider boundary rather than owning the canvas engine:
+
+- `features/orderflow/` normalizes depth and trade prints into ladder, depth-curve, imbalance, and tape views;
+- `features/liquidations/` ingests public or explicitly synthetic liquidation snapshots and aggregates tape/table/heatmap views;
+- `features/trading/` contains the local persistent paper-trading account engine, validation/accounting logic, and workstation tables;
+- `features/terminal-panels/` provides the reusable bottom workstation dock that hosts order-flow, liquidation, and paper-trading panels;
+- `features/workspace/` provides the multi-chart shell, layout switching, and chart synchronization bridge used by the standalone app.
+
+These modules are intentionally local-first. They do not introduce a backend account system, exchange credentials, order routing, or a market-data redistribution service.
+
 The standalone app in `src/App.tsx` mounts this terminal shell directly.
 
-### 5. UI primitives and styling
+### 6. UI primitives and styling
 
 `src/components/ui` contains reusable accessible primitives built on Radix-style APIs. Terminal-specific visual tokens and canvas-adjacent layout rules live in `src/features/chart/chart.css`; global application styles live in `src/styles/index.css`.
 
