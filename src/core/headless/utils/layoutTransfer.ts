@@ -58,6 +58,7 @@ const SENSITIVE_KEY_PARTS = [
   "encryptionkey",
   "clientsecret",
   "authorization",
+  "authentication",
   "credential",
   "credentials",
   "cookie",
@@ -126,9 +127,7 @@ function normalizedKey(key: string): string {
 function isSensitiveKey(key: string): boolean {
   const normalized = normalizedKey(key);
   if (SENSITIVE_EXACT_KEYS.has(normalized)) return true;
-  return SENSITIVE_KEY_PARTS.some(
-    (part) => normalized === part || normalized.endsWith(part),
-  );
+  return SENSITIVE_KEY_PARTS.some((part) => normalized.includes(part));
 }
 
 function isUnsafeKey(key: string): boolean {

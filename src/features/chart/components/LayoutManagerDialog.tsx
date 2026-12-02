@@ -60,9 +60,7 @@ export function LayoutManagerDialog({ open, onOpenChange }: LayoutManagerDialogP
     if (result.ok) {
       setTransferError("");
       setTransferStatus(
-        result.warnings.length > 0
-          ? result.warnings.join(" ")
-          : tt("lm.exported", "Layout exported."),
+        [tt("lm.exported", "Layout exported."), ...result.warnings].join(" "),
       );
     } else {
       setTransferStatus("");

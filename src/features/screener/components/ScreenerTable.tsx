@@ -324,7 +324,7 @@ export function ScreenerTable({
                   exchange: row.exchange,
                 })}
                 className={cn(
-                  "h-7 cursor-pointer transition-colors outline-none hover:bg-accent/70 focus-visible:bg-accent focus-visible:shadow-[inset_2px_0_0_var(--ring)]",
+                  "h-7 cursor-pointer select-none transition-colors outline-none hover:bg-accent/70 focus-visible:bg-accent focus-visible:shadow-[inset_2px_0_0_var(--ring)]",
                   active && selected
                     ? "bg-primary/20 hover:bg-primary/25"
                     : active

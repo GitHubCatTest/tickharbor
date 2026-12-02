@@ -91,11 +91,12 @@ describe("layout transfer serialization", () => {
     entry.state.drawings[0].extendData = {
       apiKey: "redacted-a",
       secretKey: "redacted-b",
-      nested: { password: "redacted-c" },
+      passwordHash: "redacted-c",
+      nested: { password: "redacted-d" },
       safeNote: "kept",
     };
     entry.state.indicators[0].styles = {
-      token: "redacted-d",
+      token: "redacted-e",
       color: "#ffffff",
     };
 
@@ -107,6 +108,7 @@ describe("layout transfer serialization", () => {
     expect(result.json).not.toContain("redacted-b");
     expect(result.json).not.toContain("redacted-c");
     expect(result.json).not.toContain("redacted-d");
+    expect(result.json).not.toContain("redacted-e");
 
     const imported = parseLayoutImport(result.json);
     expect(imported.ok).toBe(true);
@@ -136,13 +138,19 @@ describe("layout transfer serialization", () => {
 describe("parseLayoutImport", () => {
   it("accepts a valid layout with many freehand points", () => {
     const payload = validPayload();
+    const strokePoints = Array.from({ length: 1_500 }, (_, index) => ({
+      dataIndex: index,
+      timestamp: 1_700_000_000_000 + index * 1000,
+      value: 100 + index,
+    }));
     payload.layout.state.drawings[0] = {
       name: "brush",
-      points: Array.from({ length: 1_500 }, (_, index) => ({
-        dataIndex: index,
-        timestamp: 1_700_000_000_000 + index * 1000,
-        value: 100 + index,
-      })),
+      points: strokePoints,
+      extendData: {
+        points: strokePoints.map(({ timestamp, value }) => ({ timestamp, value })),
+        pixels: [],
+        isDirty: false,
+      },
     };
 
     const result = importPayload(payload);

@@ -139,10 +139,11 @@ function csvValue(row: ScreenerTicker, key: ScreenerExportColumnKey): string {
       return formatCsvNumber(row.high);
     case "low":
       return formatCsvNumber(row.low);
-    case "updatedAt":
-      return Number.isFinite(row.updatedAt)
-        ? new Date(row.updatedAt).toISOString()
-        : "";
+    case "updatedAt": {
+      if (!Number.isFinite(row.updatedAt)) return "";
+      const date = new Date(row.updatedAt);
+      return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+    }
   }
 }
 
