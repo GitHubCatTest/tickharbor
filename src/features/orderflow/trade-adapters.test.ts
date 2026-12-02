@@ -64,6 +64,10 @@ describe("trade adapter routing", () => {
   it("uses Binance as the backwards-compatible default for untagged symbols", () => {
     expect(hasLiveTradeAdapter({ ticker: "BTCUSDT" })).toBe(true);
     expect(hasLiveTradeAdapter({ ticker: "BTCUSDT", source: "bybit" })).toBe(true);
+    expect(hasLiveTradeAdapter({ ticker: "BTC-USDT", source: "okx" })).toBe(true);
+    expect(hasLiveTradeAdapter({ ticker: "BTCUSDT", source: "bitget" })).toBe(true);
+    expect(hasLiveTradeAdapter({ ticker: "BTC/USD", source: "kraken" })).toBe(true);
+    expect(hasLiveTradeAdapter({ ticker: "BTC", source: "hyperliquid" })).toBe(true);
     expect(hasLiveTradeAdapter({ ticker: "BTCUSDT", source: "unknown" })).toBe(false);
   });
 

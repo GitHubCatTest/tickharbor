@@ -36,7 +36,7 @@ const POPULAR: PartialSymbolInfo[] = [
 function chooseMinuteInterval(totalMinutes: number): string {
   // Spot kline intervals documented at
   // https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/market
-  const minutes = [1, 3, 5, 15, 30, 60, 120, 240, 360, 720];
+  const minutes = [1, 3, 5, 15, 30, 60, 120, 240, 360, 480, 720];
   const exact = minutes.includes(totalMinutes)
     ? totalMinutes
     : [...minutes].reverse().find((m) => m < totalMinutes) ?? 1;

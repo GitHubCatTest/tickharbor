@@ -3,6 +3,8 @@ import {
   parseBinanceAggTrade,
   parseBitgetTrade,
   parseBybitPublicTrade,
+  parseHyperliquidTrade,
+  parseKrakenTrade,
   parseOkxTrade,
 } from "./trade-parsers";
 
@@ -20,6 +22,7 @@ type TradeParser = (raw: unknown, ticker: string) => TradePrint[];
 interface SocketConfig {
   url: string | ((symbol: OrderflowSymbol) => string);
   parse: TradeParser;
+  parseSymbol?: (symbol: OrderflowSymbol) => string;
   subscribe?: (symbol: OrderflowSymbol) => unknown;
   unsubscribe?: (symbol: OrderflowSymbol) => unknown;
   ping?: unknown;
@@ -39,7 +42,14 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 function isVenueError(raw: unknown): boolean {
   const message = asRecord(raw);
   if (!message) return false;
-  if (message.event === "error" || message.op === "error" || message.success === false) return true;
+  if (
+    message.event === "error" ||
+    message.op === "error" ||
+    message.channel === "error" ||
+    message.success === false
+  ) {
+    return true;
+  }
   const code = message.code;
   if (typeof code === "number") return code !== 0;
   return typeof code === "string" && code !== "" && code !== "0";
@@ -97,7 +107,7 @@ function openJsonSocket(
         notifyFailure();
         return;
       }
-      const trades = config.parse(raw, symbol.ticker);
+      const trades = config.parse(raw, config.parseSymbol?.(symbol) ?? symbol.ticker);
       if (trades.length > 0) handlers.onTrades(trades);
     } catch {
     }
@@ -179,6 +189,38 @@ const LIVE_TRADE_ADAPTERS: Record<string, LiveTradeAdapter> = {
         ping: "ping",
         pingIntervalMs: 30_000,
         parse: parseBitgetTrade,
+      },
+      symbol,
+      handlers,
+    );
+  },
+  kraken: (symbol, handlers) => {
+    const params = { channel: "trade", symbol: [symbol.ticker], snapshot: false };
+    return openJsonSocket(
+      {
+        url: "wss://ws.kraken.com/v2",
+        subscribe: () => ({ method: "subscribe", params }),
+        unsubscribe: () => ({ method: "unsubscribe", params }),
+        ping: { method: "ping" },
+        pingIntervalMs: 50_000,
+        parse: parseKrakenTrade,
+      },
+      symbol,
+      handlers,
+    );
+  },
+  hyperliquid: (symbol, handlers) => {
+    const coin = typeof symbol.coin === "string" ? symbol.coin : symbol.ticker;
+    const subscription = { type: "trades", coin };
+    return openJsonSocket(
+      {
+        url: "wss://api.hyperliquid.xyz/ws",
+        subscribe: () => ({ method: "subscribe", subscription }),
+        unsubscribe: () => ({ method: "unsubscribe", subscription }),
+        ping: { method: "ping" },
+        pingIntervalMs: 25_000,
+        parse: parseHyperliquidTrade,
+        parseSymbol: () => coin,
       },
       symbol,
       handlers,

@@ -17,6 +17,7 @@ describe("exchange period mappings", () => {
   it("maps supported Binance periods exactly", () => {
     expect(binancePeriodToInterval(p(15, "minute"))).toBe("15m");
     expect(binancePeriodToInterval(p(2, "hour"))).toBe("2h");
+    expect(binancePeriodToInterval(p(8, "hour"))).toBe("8h");
     expect(binancePeriodToInterval(p(1, "day"))).toBe("1d");
     expect(binancePeriodToInterval(p(1, "week"))).toBe("1w");
     expect(binancePeriodToInterval(p(1, "month"))).toBe("1M");

@@ -31,6 +31,7 @@ The project is independent community software. It is not affiliated with, endors
 | Watchlist, symbol info, and order book | Implemented | Right-side market panels use the active symbol's data source where supported. |
 | Order-flow analysis | Implemented | Order-book ladder, depth chart, microprice/imbalance metrics, and a live or clearly-labelled simulated trade tape. |
 | Liquidation monitor | Implemented in beta | Expandable workstation panel for Binance USDⓈ-M public liquidation-order snapshots, aggregation windows, heatmap, tape, and explicit synthetic demo mode. |
+| Paper trading | Implemented in beta | Local persistent paper account with market/limit orders, validation, fees/slippage, positions, orders, trades, and account summary in the bottom workstation dock. |
 | Alerts, annotations, layouts, and settings | Implemented | Headless state hooks and browser persistence are included; embedders can provide their own storage adapter. |
 | Multi-chart workspace | Implemented | The standalone app supports 1×1, 2×1, and 2×2 chart layouts with cell focus navigation and optional crosshair/range/zoom synchronization. |
 | Localization | Implemented | English, Vietnamese, and Simplified Chinese translation resources are included. |

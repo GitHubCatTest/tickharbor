@@ -150,6 +150,8 @@ export function PaperOrderTicket({
             value={symbolInput}
             onChange={(event) => setSymbolInput(event.target.value.toUpperCase())}
             autoComplete="off"
+            readOnly={symbol != null}
+            title={symbol != null ? "Paper orders use the active chart symbol so the mark price is unambiguous." : undefined}
             className="h-8 font-mono text-xs uppercase"
             aria-invalid={validation.some((issue) => issue.code === "invalid-symbol")}
           />

@@ -119,6 +119,59 @@ export function parseOkxTrade(raw: unknown, ticker: string): TradePrint[] {
   });
 }
 
+
+export function parseKrakenTrade(raw: unknown, ticker: string): TradePrint[] {
+  const message = asRecord(raw);
+  if (!message || message.channel !== "trade" || !Array.isArray(message.data)) {
+    return [];
+  }
+
+  return message.data.flatMap((item, index) => {
+    const trade = asRecord(item);
+    if (!trade || !sameTicker(trade.symbol, ticker)) return [];
+    const timestampValue = trade.timestamp;
+    const timestamp =
+      typeof timestampValue === "string"
+        ? Date.parse(timestampValue)
+        : finiteNumber(timestampValue);
+    const print = printOf(
+      trade.trade_id,
+      trade.price,
+      trade.qty,
+      normalizeSide(trade.side),
+      timestamp,
+      `kraken-${timestamp ?? "0"}-${index}`,
+    );
+    return print ? [print] : [];
+  });
+}
+
+export function parseHyperliquidTrade(raw: unknown, coin: string): TradePrint[] {
+  const message = asRecord(raw);
+  if (!message || message.channel !== "trades" || !Array.isArray(message.data)) {
+    return [];
+  }
+
+  return message.data.flatMap((item, index) => {
+    const trade = asRecord(item);
+    if (!trade || !sameText(trade.coin, coin)) return [];
+    const timestamp = finiteNumber(trade.time);
+    const tid = trade.tid == null ? null : String(trade.tid);
+    const fallbackId = tid == null
+      ? `hyperliquid-${timestamp ?? "0"}-${index}`
+      : `hyperliquid-${timestamp ?? "0"}-${coin}-${tid}`;
+    const print = printOf(
+      fallbackId,
+      trade.px,
+      trade.sz,
+      trade.side === "B" ? "buy" : trade.side === "A" ? "sell" : null,
+      timestamp,
+      fallbackId,
+    );
+    return print ? [print] : [];
+  });
+}
+
 export function parseBitgetTrade(raw: unknown, ticker: string): TradePrint[] {
   const message = asRecord(raw);
   const arg = asRecord(message?.arg);
