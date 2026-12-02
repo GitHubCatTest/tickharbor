@@ -51,7 +51,39 @@
     "watchlist": "Watchlist",
     "info": "Symbol info",
     "orderbook": "Order book",
-    "closePanels": "Close panels"
+    "closePanels": "Close panels",
+    "screener": "Screener"
+  },
+  "screener": {
+    "title": "Screener",
+    "searchPh": "Search markets…",
+    "source": "Source",
+    "allSources": "All sources",
+    "synthetic": "Simulated",
+    "view": "View",
+    "table": "Table",
+    "heatmap": "Heatmap",
+    "refresh": "Refresh market data",
+    "loading": "Loading markets…",
+    "error": "Market data unavailable",
+    "retry": "Retry",
+    "empty": "No markets match your filters",
+    "emptyHint": "Try a different symbol or source.",
+    "fallback": "Live market data unavailable — showing simulated rows.",
+    "partial": "{{sources}} unavailable",
+    "updated": "Updated {{time}}",
+    "rows": "{{count}} markets",
+    "sortBy": "Sort by {{column}}",
+    "select": "Open {{ticker}} on {{exchange}}",
+    "heatmapTile": "Open {{ticker}} on {{exchange}}. 24 hour change {{change}}, volume {{volume}}.",
+    "col": {
+      "symbol": "Symbol",
+      "price": "Price",
+      "change": "24h %",
+      "volume": "Volume",
+      "high": "High",
+      "low": "Low"
+    }
   },
   "menu": {
     "addAlert": "Add alert",
@@ -214,9 +246,15 @@
         "params_1": "Fast period",
         "params_2": "Slow period"
       },
-      "BRAR": { "params_1": "Period" },
-      "CCI": { "params_1": "Period" },
-      "OBV": { "params_1": "MA period" },
+      "BRAR": {
+        "params_1": "Period"
+      },
+      "CCI": {
+        "params_1": "Period"
+      },
+      "OBV": {
+        "params_1": "MA period"
+      },
       "CR": {
         "params_1": "Period",
         "params_2": "MA 1",
@@ -278,7 +316,7 @@
       "BOLL": "Bollinger Bands — price volatility bands",
       "SAR": "Parabolic SAR — identifies trend reversals",
       "BBI": "Bull and Bear Index — bull/bear sentiment index",
-      "BOLL_TV": "Bollinger Bands (TV) — TradingView-style Bollinger Bands",
+      "BOLL_TV": "Bollinger Bands (TV) — terminal-style Bollinger Bands",
       "Ichimoku": "Ichimoku Cloud — Japanese trend identification system",
       "SuperTrend": "SuperTrend — trend direction and entry/exit signals",
       "HMA": "Hull MA — smooth, fast-reacting moving average",
@@ -306,9 +344,9 @@
       "ROC": "Rate of Change — percentage rate of price change",
       "PVT": "Price Volume Trend — price trend combined with volume",
       "AO": "Awesome Oscillator — average price range oscillator",
-      "MACD_TV": "MACD (TV) — TradingView-style MACD",
-      "RSI_TV": "RSI (TV) — TradingView-style RSI",
-      "CCI_TV": "CCI (TV) — TradingView-style CCI",
+      "MACD_TV": "MACD (TV) — terminal-style MACD",
+      "RSI_TV": "RSI (TV) — terminal-style RSI",
+      "CCI_TV": "CCI (TV) — terminal-style CCI",
       "Stochastic": "Stochastic — overbought/oversold oscillator",
       "WMA": "Weighted MA — weighted moving average",
       "ATR": "Average True Range — measures true volatility",

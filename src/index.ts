@@ -73,7 +73,7 @@ export { useChartTradeOverlays, type TradeOverlayItem } from "./features/chart/h
 export { useLanguage } from "./hooks/use-language"
 
 // Icons
-export * from "./features/chart/components/tradingview-icons"
+export * from "./features/chart/components/chart-tool-icons"
 
 // Inlined Headless Core & React Klinechart Engine
 export * from "./core/headless"

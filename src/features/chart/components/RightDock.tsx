@@ -1,5 +1,5 @@
 import { Fragment, useRef, useState } from "react";
-import { List, BookOpen, Info, type LucideIcon } from "lucide-react";
+import { List, BookOpen, Info, ScanSearch, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SimpleTooltip as Tooltip } from "@/features/chart/components/ui/simple-tooltip";
 import { ResizeHandle } from "@/components/ui/resize-handle";
@@ -10,6 +10,7 @@ import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import { WatchlistPanel } from "./WatchlistPanel";
 import { OrderBookPanel } from "./OrderBookPanel";
 import { SymbolInfoPanel } from "./SymbolInfoPanel";
+import { ScreenerPanel } from "@/features/screener";
 
 const MIN_WIDTH = 220;
 const MAX_WIDTH = 600;
@@ -22,10 +23,18 @@ interface SectionDef {
   id: string;
   label: string;
   icon: LucideIcon;
+  defaultHeight?: number;
   render: () => React.ReactNode;
 }
 
 const SECTIONS: SectionDef[] = [
+  {
+    id: "screener",
+    label: "dock.screener",
+    icon: ScanSearch,
+    defaultHeight: 320,
+    render: () => <ScreenerPanel />,
+  },
   {
     id: "watchlist",
     label: "dock.watchlist",
@@ -47,20 +56,25 @@ const SECTIONS: SectionDef[] = [
 ];
 
 const DEFAULT_DOCK_OPEN: Record<string, boolean> = {
+  screener: true,
   watchlist: true,
   info: true,
   orderbook: true,
 };
 
 const PHONE_DOCK_OPEN: Record<string, boolean> = {
+  screener: false,
   watchlist: false,
   info: false,
   orderbook: false,
 };
 
+const defaultSectionHeight = (id: string) =>
+  SECTIONS.find((s) => s.id === id)?.defaultHeight ?? 260;
+
 /**
- * Right-hand dock: a far-right activity bar toggles sections (watchlist /
- * symbol info / order book) that stack vertically in one panel. The panel
+ * Right-hand dock: a far-right activity bar toggles sections (screener /
+ * watchlist / symbol info / order book) that stack vertically in one panel. The panel
  * width and the split between consecutive sections are drag-resizable and
  * persisted.
  */
@@ -72,7 +86,7 @@ export function RightDock() {
     DEFAULT_DOCK_OPEN,
   );
   const [phoneOpen, setPhoneOpen] = useState(PHONE_DOCK_OPEN);
-  const open = isPhone ? phoneOpen : desktopOpen;
+  const open = isPhone ? phoneOpen : { ...DEFAULT_DOCK_OPEN, ...desktopOpen };
   const setOpen = isPhone ? setPhoneOpen : setDesktopOpen;
   const [width, setWidth] = usePersistentState("dock.width", 300);
   const [heights, setHeights] = usePersistentState<Record<string, number>>(
@@ -85,7 +99,7 @@ export function RightDock() {
   const panelOpen = openList.length > 0;
 
   const setHeight = (id: string, fn: (h: number) => number) =>
-    setHeights((hs) => ({ ...hs, [id]: fn(hs[id] ?? 260) }));
+    setHeights((hs) => ({ ...hs, [id]: fn(hs[id] ?? defaultSectionHeight(id)) }));
 
   return (
     <div className="relative flex h-full shrink-0">
@@ -122,7 +136,9 @@ export function RightDock() {
                 <Fragment key={s.id}>
                   <div
                     style={
-                      isLast ? undefined : { height: heights[s.id] ?? 260 }
+                      isLast
+                        ? undefined
+                        : { height: heights[s.id] ?? defaultSectionHeight(s.id) }
                     }
                     className={cn(
                       "min-h-0 overflow-hidden",

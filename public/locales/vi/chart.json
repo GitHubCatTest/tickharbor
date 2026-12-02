@@ -51,7 +51,39 @@
     "watchlist": "Danh sách theo dõi",
     "info": "Thông tin mã",
     "orderbook": "Sổ lệnh",
-    "closePanels": "Đóng bảng"
+    "closePanels": "Đóng bảng",
+    "screener": "Bộ lọc"
+  },
+  "screener": {
+    "title": "Bộ lọc thị trường",
+    "searchPh": "Tìm thị trường…",
+    "source": "Nguồn",
+    "allSources": "Tất cả nguồn",
+    "synthetic": "Mô phỏng",
+    "view": "Chế độ xem",
+    "table": "Bảng",
+    "heatmap": "Bản đồ nhiệt",
+    "refresh": "Làm mới dữ liệu thị trường",
+    "loading": "Đang tải thị trường…",
+    "error": "Không có dữ liệu thị trường",
+    "retry": "Thử lại",
+    "empty": "Không có thị trường phù hợp",
+    "emptyHint": "Thử mã hoặc nguồn khác.",
+    "fallback": "Không có dữ liệu trực tiếp — đang hiển thị dữ liệu mô phỏng.",
+    "partial": "{{sources}} không khả dụng",
+    "updated": "Cập nhật {{time}}",
+    "rows": "{{count}} thị trường",
+    "sortBy": "Sắp xếp theo {{column}}",
+    "select": "Mở {{ticker}} trên {{exchange}}",
+    "heatmapTile": "Mở {{ticker}} trên {{exchange}}. Biến động 24 giờ {{change}}, khối lượng {{volume}}.",
+    "col": {
+      "symbol": "Mã",
+      "price": "Giá",
+      "change": "24h %",
+      "volume": "Khối lượng",
+      "high": "Cao",
+      "low": "Thấp"
+    }
   },
   "menu": {
     "addAlert": "Thêm cảnh báo",
@@ -214,9 +246,15 @@
         "params_1": "Chu kỳ nhanh",
         "params_2": "Chu kỳ chậm"
       },
-      "BRAR": { "params_1": "Chu kỳ" },
-      "CCI": { "params_1": "Chu kỳ" },
-      "OBV": { "params_1": "Chu kỳ MA" },
+      "BRAR": {
+        "params_1": "Chu kỳ"
+      },
+      "CCI": {
+        "params_1": "Chu kỳ"
+      },
+      "OBV": {
+        "params_1": "Chu kỳ MA"
+      },
       "CR": {
         "params_1": "Chu kỳ",
         "params_2": "MA 1",
@@ -278,7 +316,7 @@
       "BOLL": "Bollinger Bands — dải biến động giá",
       "SAR": "Parabolic SAR — xác định xu hướng đảo chiều",
       "BBI": "Bull and Bear Index — chỉ số bầy đầu và bầy gấu",
-      "BOLL_TV": "Bollinger Bands (TV) — dải Bollinger kiểu TradingView",
+      "BOLL_TV": "Bollinger Bands (TV) — dải Bollinger kiểu terminal",
       "Ichimoku": "Ichimoku Cloud — hệ thống xác định xu hướng Nhật Bản",
       "SuperTrend": "SuperTrend — xác định xu hướng và tín hiệu vào/ra",
       "HMA": "Hull MA — trung bình động Hull, mượt và phản ứng nhanh",
@@ -306,9 +344,9 @@
       "ROC": "Rate of Change — tốc độ thay đổi giá theo %",
       "PVT": "Price Volume Trend — xu hướng giá kết hợp khối lượng",
       "AO": "Awesome Oscillator — dao động khoảng cách giá trung bình",
-      "MACD_TV": "MACD (TV) — MACD kiểu TradingView",
-      "RSI_TV": "RSI (TV) — RSI kiểu TradingView",
-      "CCI_TV": "CCI (TV) — CCI kiểu TradingView",
+      "MACD_TV": "MACD (TV) — MACD kiểu terminal",
+      "RSI_TV": "RSI (TV) — RSI kiểu terminal",
+      "CCI_TV": "CCI (TV) — CCI kiểu terminal",
       "Stochastic": "Stochastic — dao động ngẫu nhiên, vùng quá mua/bán",
       "WMA": "Weighted MA — trung bình động có trọng số",
       "ATR": "Average True Range — đo độ biến động thực",

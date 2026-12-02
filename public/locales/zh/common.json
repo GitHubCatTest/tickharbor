@@ -13,7 +13,7 @@
   "back": "返回",
   "actions": "操作",
   "footer": {
-    "developed_by": "© {{year}} NovuTech 公司。保留所有权利。"
+    "developed_by": "© {{year}} TickHarbor 贡献者。"
   },
   "cannot_be_undone": "此操作无法撤消。",
   "deleting": "正在删除...",
@@ -75,7 +75,7 @@
     "logout": "退出"
   },
   "sidebar": {
-    "logo_alt": "JTrader 徽标",
+    "logo_alt": "TickHarbor 徽标",
     "main_navigation": "主导航",
     "session_status": "会话状态",
     "online": "在线的",
@@ -133,7 +133,7 @@
       "error": "目前无法初始化入职。"
     },
     "dialog": {
-      "badge": "从 JTrader 开始",
+      "badge": "从 TickHarbor 开始",
       "title": "选择您想如何开始",
       "description": "您可以输入预填充的演示数据，立即探索仪表板、交易和分析，或者从空工作区开始，从头开始构建您自己的交易日志。这两种选择都包括选择后的简短导游。",
       "actions": {
@@ -161,7 +161,7 @@
         "done": "完毕"
       },
       "intro": {
-        "title": "欢迎来到 JTrader",
+        "title": "欢迎来到 TickHarbor",
         "description": "这里有一个快速介绍，可以帮助您了解方向。 {{modeDescription}}",
         "mode_demo": "您正在输入演示数据，因此请随意单击每个区域并查看一切如何工作。",
         "mode_empty": "该工作区是空的，因此游览将集中在最重要的地方开始。"

@@ -15,6 +15,23 @@ import type { AlertLineExtendData } from "../extensions/overlays/alertLine";
 
 export type AlertCondition = "crossing_up" | "crossing_down" | "crossing";
 
+/** How often an alert may fire. `"once"` is the backwards-compatible default. */
+export type AlertFrequency = "once" | "repeating";
+
+/** Derived user-facing state of an alert. */
+export type AlertStatus = "active" | "triggered" | "disabled";
+
+/** One recorded firing of an alert. */
+export interface AlertTrigger {
+  /** Wall-clock time of the firing (ms epoch). */
+  timestamp: number;
+  /** Observed target value at the firing. */
+  value: number;
+}
+
+/** Maximum stored trigger events per alert; the count itself is unbounded. */
+export const MAX_ALERT_TRIGGER_HISTORY = 20;
+
 /**
  * What an alert watches. Defaults to a price level on the main symbol; an
  * `indicator` target watches a specific figure series value (e.g. RSI
@@ -55,11 +72,71 @@ export interface Alert {
    */
   createdAt?: number;
   /**
+   * Whether the alert is armed. Optional for backwards compatibility with
+   * alerts persisted before enable/disable existed; `undefined` means enabled.
+   */
+  enabled?: boolean;
+  /**
+   * One-shot or repeating behaviour. Optional for backwards compatibility;
+   * `undefined` means `"once"`.
+   */
+  frequency?: AlertFrequency;
+  /** Total number of times this alert has fired. */
+  triggerCount?: number;
+  /** Wall-clock time of the most recent firing (ms epoch). */
+  lastTriggeredAt?: number;
+  /** Observed target value at the most recent firing. */
+  lastTriggerValue?: number;
+  /** Most recent trigger events, capped at MAX_ALERT_TRIGGER_HISTORY. */
+  triggerHistory?: AlertTrigger[];
+  /**
    * Visual style for the alert line overlay (color, label text, line/mark
    * styling, bell marker). Persisted in the store so it survives undo/redo
    * and layout presets.
    */
   extendData?: AlertLineExtendData;
+}
+
+/** True unless the alert has explicitly been disabled. */
+export function isAlertEnabled(alert: Alert): boolean {
+  return alert.enabled !== false;
+}
+
+/** Frequency with backwards-compatible defaulting for persisted alerts. */
+export function getAlertFrequency(alert: Alert): AlertFrequency {
+  return alert.frequency === "repeating" ? "repeating" : "once";
+}
+
+/** Derive the display status without trusting stale denormalized fields. */
+export function getAlertStatus(alert: Alert): AlertStatus {
+  if (!isAlertEnabled(alert)) return "disabled";
+  if (alert.triggered && getAlertFrequency(alert) === "once") return "triggered";
+  return "active";
+}
+
+/**
+ * Return a copy of `alert` updated for one firing.
+ *
+ * One-shot alerts become `triggered`; repeating alerts remain armed. The full
+ * count is monotonic while the event list is bounded so persisted alerts do
+ * not grow without limit.
+ */
+export function applyAlertTrigger(
+  alert: Alert,
+  trigger: AlertTrigger,
+): Alert {
+  const triggerHistory = [
+    ...(Array.isArray(alert.triggerHistory) ? alert.triggerHistory : []),
+    trigger,
+  ].slice(-MAX_ALERT_TRIGGER_HISTORY);
+  return {
+    ...alert,
+    triggered: getAlertFrequency(alert) === "once",
+    triggerCount: (alert.triggerCount ?? 0) + 1,
+    lastTriggeredAt: trigger.timestamp,
+    lastTriggerValue: trigger.value,
+    triggerHistory,
+  };
 }
 
 // --- Measure ----------------------------------------------------------------

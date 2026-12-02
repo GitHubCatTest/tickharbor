@@ -13,7 +13,7 @@
   "back": "Quay lại",
   "actions": "Hành động",
   "footer": {
-    "developed_by": "Copyright {{year}} Company NovuTech. All rights reserved."
+    "developed_by": "Bản quyền {{year}} những người đóng góp TickHarbor."
   },
   "cannot_be_undone": "Hành động này không thể hoàn tác.",
   "deleting": "Đang xóa...",
@@ -77,7 +77,7 @@
     "logout": "Đăng xuất"
   },
   "sidebar": {
-    "logo_alt": "Logo JTrader",
+    "logo_alt": "Logo TickHarbor",
     "main_navigation": "Điều hướng chính",
     "session_status": "Trạng thái phiên",
     "online": "Trực tuyến",
@@ -136,7 +136,7 @@
       "error": "Không thể khởi tạo onboarding lúc này."
     },
     "dialog": {
-      "badge": "Bắt đầu cùng JTrader",
+      "badge": "Bắt đầu cùng TickHarbor",
       "title": "Chọn cách bắt đầu để không bị choáng khi vào app",
       "description": "Bạn có thể vào với bộ dữ liệu demo để xem dashboard, giao dịch và phân tích đã được điền sẵn, hoặc bắt đầu với workspace trống để tự xây dựng nhật ký giao dịch của riêng mình. Cả hai lựa chọn đều sẽ có tour hướng dẫn ngắn ngay sau đó.",
       "actions": {
@@ -164,7 +164,7 @@
         "done": "Hoàn tất"
       },
       "intro": {
-        "title": "Chào mừng đến với JTrader",
+        "title": "Chào mừng đến với TickHarbor",
         "description": "Đây là vòng giới thiệu ngắn đầu tiên. {{modeDescription}}",
         "mode_demo": "Bạn đang vào với bộ dữ liệu demo, nên có thể bấm vào từng khu vực để xem cách nó vận hành.",
         "mode_empty": "Workspace này đang trống, nên tour sẽ chỉ cho bạn những điểm bắt đầu quan trọng nhất."

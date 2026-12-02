@@ -44,7 +44,11 @@ import {
   generateLayoutId,
   type LayoutEntry,
 } from "./layouts";
-import type { Alert } from "./featureTypes";
+import {
+  applyAlertTrigger,
+  isAlertEnabled,
+  type Alert,
+} from "./featureTypes";
 import {
   applyWatchlistTick,
   blankWatchlistItem,
@@ -115,14 +119,32 @@ export function reducer(
       };
     case "CLEAR_ALERTS":
       return { ...state, alerts: [] };
+    case "UPDATE_ALERT": {
+      let found = false;
+      const alerts = state.alerts.map((a) => {
+        if (a.id !== action.id) return a;
+        found = true;
+        return { ...a, ...action.updates, id: a.id };
+      });
+      return found ? { ...state, alerts } : state;
+    }
     case "MARK_ALERT_TRIGGERED": {
       if (action.ids.length === 0) return state;
       const triggered = new Set(action.ids);
       return {
         ...state,
-        alerts: state.alerts.map((a) =>
-          triggered.has(a.id) ? { ...a, triggered: true } : a,
-        ),
+        alerts: state.alerts.map((a) => {
+          if (!triggered.has(a.id)) return a;
+          // Direct/external dispatches that do not carry firing details keep
+          // the original boolean-only semantics. The provider poller always
+          // supplies them so history, count, and one-shot/repeating state are
+          // updated atomically in the reducer (no clobber-prone follow-up write).
+          if (action.triggeredAt == null) return { ...a, triggered: true };
+          return applyAlertTrigger(a, {
+            timestamp: action.triggeredAt,
+            value: action.triggerValues?.[a.id] ?? a.price,
+          });
+        }),
       };
     }
     case "SET_MEASURE":

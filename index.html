@@ -3,13 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="TickHarbor is a free and open-source crypto charting terminal powered by public market-data feeds." />
+    <meta name="theme-color" content="#0b1220" />
+    <meta property="og:title" content="TickHarbor" />
+    <meta property="og:description" content="A free and open-source crypto charting terminal powered by public market-data feeds." />
+    <meta property="og:type" content="website" />
     <title>TickHarbor</title>
     <script>
       (function () {
         try {
           const t =
             localStorage.getItem("theme") ||
+            localStorage.getItem("tickharbor:chart:theme") ||
             localStorage.getItem("klinechart:chart:theme") ||
             localStorage.getItem("jtrader:chart:theme");
           const theme = t ? (t.startsWith('"') ? JSON.parse(t) : t) : "light";

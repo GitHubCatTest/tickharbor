@@ -3,7 +3,7 @@ import Backend from "i18next-http-backend"
 import LanguageDetector from "i18next-browser-languagedetector"
 import { initReactI18next } from "react-i18next"
 
-export const SUPPORTED_LANGUAGES = ["vi", "en", "zh"] as const
+export const SUPPORTED_LANGUAGES = ["en", "vi", "zh"] as const
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number]
 
 export const NAMESPACES = ["chart", "common"] as const
@@ -32,7 +32,7 @@ void i18n
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
-    fallbackLng: "vi",
+    fallbackLng: "en",
     supportedLngs: SUPPORTED_LANGUAGES,
     ns: NAMESPACES,
     defaultNS: "chart",

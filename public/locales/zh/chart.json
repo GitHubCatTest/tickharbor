@@ -51,7 +51,39 @@
     "watchlist": "自选列表",
     "info": "品种信息",
     "orderbook": "订单簿",
-    "closePanels": "关闭面板"
+    "closePanels": "关闭面板",
+    "screener": "筛选器"
+  },
+  "screener": {
+    "title": "市场筛选器",
+    "searchPh": "搜索市场…",
+    "source": "来源",
+    "allSources": "全部来源",
+    "synthetic": "模拟",
+    "view": "视图",
+    "table": "表格",
+    "heatmap": "热力图",
+    "refresh": "刷新市场数据",
+    "loading": "正在加载市场…",
+    "error": "市场数据不可用",
+    "retry": "重试",
+    "empty": "没有符合筛选条件的市场",
+    "emptyHint": "请尝试其他代码或来源。",
+    "fallback": "实时市场数据不可用——正在显示模拟数据。",
+    "partial": "{{sources}} 不可用",
+    "updated": "更新于 {{time}}",
+    "rows": "{{count}} 个市场",
+    "sortBy": "按{{column}}排序",
+    "select": "在 {{exchange}} 打开 {{ticker}}",
+    "heatmapTile": "在 {{exchange}} 打开 {{ticker}}。24 小时涨跌幅 {{change}}，成交量 {{volume}}。",
+    "col": {
+      "symbol": "代码",
+      "price": "价格",
+      "change": "24h %",
+      "volume": "成交量",
+      "high": "最高",
+      "low": "最低"
+    }
   },
   "menu": {
     "addAlert": "添加提醒",
@@ -214,9 +246,15 @@
         "params_1": "快周期",
         "params_2": "慢周期"
       },
-      "BRAR": { "params_1": "周期" },
-      "CCI": { "params_1": "周期" },
-      "OBV": { "params_1": "MA 周期" },
+      "BRAR": {
+        "params_1": "周期"
+      },
+      "CCI": {
+        "params_1": "周期"
+      },
+      "OBV": {
+        "params_1": "MA 周期"
+      },
       "CR": {
         "params_1": "周期",
         "params_2": "MA 1",
@@ -278,7 +316,7 @@
       "BOLL": "Bollinger Bands — 价格波动通道",
       "SAR": "Parabolic SAR — 识别趋势反转",
       "BBI": "Bull and Bear Index — 多空情绪指标",
-      "BOLL_TV": "Bollinger Bands (TV) — TradingView 风格布林带",
+      "BOLL_TV": "Bollinger Bands (TV) — 终端风格布林带",
       "Ichimoku": "Ichimoku Cloud — 日本趋势识别系统",
       "SuperTrend": "SuperTrend — 趋势方向与进出场信号",
       "HMA": "Hull MA — 平滑且反应迅速的移动平均线",
@@ -306,9 +344,9 @@
       "ROC": "Rate of Change — 价格变动百分比",
       "PVT": "Price Volume Trend — 结合成交量的价格趋势",
       "AO": "Awesome Oscillator — 平均价格区间振荡指标",
-      "MACD_TV": "MACD (TV) — TradingView 风格 MACD",
-      "RSI_TV": "RSI (TV) — TradingView 风格 RSI",
-      "CCI_TV": "CCI (TV) — TradingView 风格 CCI",
+      "MACD_TV": "MACD (TV) — 终端风格 MACD",
+      "RSI_TV": "RSI (TV) — 终端风格 RSI",
+      "CCI_TV": "CCI (TV) — 终端风格 CCI",
       "Stochastic": "Stochastic — 超买/超卖随机振荡指标",
       "WMA": "Weighted MA — 加权移动平均线",
       "ATR": "Average True Range — 衡量真实波动幅度",

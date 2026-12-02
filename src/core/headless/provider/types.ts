@@ -196,7 +196,18 @@ export type KlinechartsUIAction =
   | { type: "ADD_ALERT"; alert: Alert }
   | { type: "REMOVE_ALERT"; id: string }
   | { type: "CLEAR_ALERTS" }
-  | { type: "MARK_ALERT_TRIGGERED"; ids: string[] }
+  | { type: "UPDATE_ALERT"; id: string; updates: Partial<Omit<Alert, "id">> }
+  | {
+      type: "MARK_ALERT_TRIGGERED";
+      ids: string[];
+      /**
+       * Provider-supplied firing data used to maintain trigger history. Both
+       * fields are optional so existing direct dispatches of this public action
+       * keep their original "just mark triggered" semantics.
+       */
+      triggeredAt?: number;
+      triggerValues?: Record<string, number>;
+    }
   | { type: "SET_MEASURE"; measure: Partial<MeasureState> }
   | { type: "SET_REPLAY"; replay: Partial<ReplayState> }
   | { type: "SET_STYLES"; styles: DeepPartial<Styles> | undefined }

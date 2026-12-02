@@ -62,7 +62,7 @@ export function ScreenshotDialog({ open, onOpenChange }: ScreenshotDialogProps) 
           </Button>
           <Button
             size="sm"
-            onClick={() => download("jtrader-chart.jpeg")}
+            onClick={() => download("tickharbor-chart.jpeg")}
             disabled={!screenshotUrl}
             className="gap-1.5"
           >

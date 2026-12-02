@@ -1,12 +1,9 @@
 /**
- * TradeDash-matched typography + palette for /chart.
+ * TickHarbor terminal typography and palette for /chart.
  *
- * jtrader globally:
- * - scales :root font-size down to 14–15px on laptop (breaks Tailwind rem sizes)
- * - uses Poppins / Be Vietnam Pro + text-rendering: optimizeLegibility
- * - uses jtrader green theme tokens
- *
- * TradeDash uses fixed 16px, system UI fonts, and blue-gray terminal tokens.
+ * The terminal intentionally uses fixed 16px document sizing inside the chart
+ * shell, system UI fonts, and blue-gray market-terminal tokens so Tailwind rem
+ * spacing remains stable across host pages.
  */
 
 /* Tailwind rem units follow html — lock while chart is mounted */
@@ -31,7 +28,7 @@ html:has(.chart-app) {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 
-  /* TradeDash light tokens (chart theme toggle may switch html.dark) */
+  /* TickHarbor light tokens (chart theme toggle may switch html.dark) */
   color-scheme: light;
   --radius: 0.5rem;
   --background: oklch(1 0 0);
@@ -98,7 +95,7 @@ html:has(.chart-app) :where(
   font-family: inherit;
 }
 
-/* TradeDash compact control sizes (jtrader buttons are slightly taller) */
+/* TickHarbor compact control sizes */
 .chart-app :where([data-slot="button"][data-size="icon-sm"]) {
   width: 1.75rem;
   height: 1.75rem;

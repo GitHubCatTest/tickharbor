@@ -13,7 +13,7 @@
   "back": "Back",
   "actions": "Actions",
   "footer": {
-    "developed_by": "Copyright {{year}} Company NovuTech. All rights reserved."
+    "developed_by": "Copyright {{year}} TickHarbor contributors."
   },
   "cannot_be_undone": "This action cannot be undone.",
   "deleting": "Deleting...",
@@ -77,7 +77,7 @@
     "logout": "Log out"
   },
   "sidebar": {
-    "logo_alt": "JTrader logo",
+    "logo_alt": "TickHarbor logo",
     "main_navigation": "Main navigation",
     "session_status": "Session status",
     "online": "Online",
@@ -136,7 +136,7 @@
       "error": "Unable to initialize onboarding right now."
     },
     "dialog": {
-      "badge": "Start with JTrader",
+      "badge": "Start with TickHarbor",
       "title": "Choose how you want to begin",
       "description": "You can enter with prefilled demo data to explore the dashboard, trades, and analytics right away, or start with an empty workspace and build your own trading journal from scratch. Both options include a short guided tour right after selection.",
       "actions": {
@@ -164,7 +164,7 @@
         "done": "Done"
       },
       "intro": {
-        "title": "Welcome to JTrader",
+        "title": "Welcome to TickHarbor",
         "description": "Here is a quick introduction to get you oriented. {{modeDescription}}",
         "mode_demo": "You are entering with demo data, so feel free to click through each area and see how everything works.",
         "mode_empty": "This workspace is empty, so the tour will focus on the most important places to begin."

@@ -1,9 +1,9 @@
 import type { FC, SVGProps } from "react";
 
-export type TvIconProps = SVGProps<SVGSVGElement>;
+export type ChartToolIconProps = SVGProps<SVGSVGElement>;
 
-/** TradingView Cursor: Crosshair (+) */
-export const TvCrosshairIcon: FC<TvIconProps> = (props) => (
+/** Chart Cursor: Crosshair (+) */
+export const ChartCrosshairIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none" />
     <line x1="12" y1="3" x2="12" y2="8.5" strokeWidth="1.5" strokeLinecap="round" />
@@ -13,22 +13,22 @@ export const TvCrosshairIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Cursor: Dot */
-export const TvDotCursorIcon: FC<TvIconProps> = (props) => (
+/** Chart Cursor: Dot */
+export const ChartDotCursorIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
     <circle cx="12" cy="12" r="3.5" />
   </svg>
 );
 
-/** TradingView Cursor: Arrow */
-export const TvArrowCursorIcon: FC<TvIconProps> = (props) => (
+/** Chart Cursor: Arrow */
+export const ChartArrowCursorIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="currentColor" stroke="none" {...props}>
     <path d="M7 4.5l11.5 5.5-5.5 2-2 5.5z" />
   </svg>
 );
 
-/** TradingView Trend Line: Diagonal line with anchor nodes */
-export const TvTrendLineIcon: FC<TvIconProps> = (props) => (
+/** Chart Trend Line: Diagonal line with anchor nodes */
+export const ChartTrendLineIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <line x1="5.5" y1="18.5" x2="18.5" y2="5.5" strokeWidth="1.75" strokeLinecap="round" />
     <circle cx="5.5" cy="18.5" r="2.25" fill="currentColor" stroke="none" />
@@ -36,8 +36,8 @@ export const TvTrendLineIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Ray Line: Ray extending with arrow / endpoint */
-export const TvRayLineIcon: FC<TvIconProps> = (props) => (
+/** Chart Ray Line: Ray extending with arrow / endpoint */
+export const ChartRayLineIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <line x1="5" y1="19" x2="19" y2="5" strokeWidth="1.75" strokeLinecap="round" />
     <circle cx="5" cy="19" r="2.25" fill="currentColor" stroke="none" />
@@ -45,24 +45,24 @@ export const TvRayLineIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Horizontal Line */
-export const TvHorizontalLineIcon: FC<TvIconProps> = (props) => (
+/** Chart Horizontal Line */
+export const ChartHorizontalLineIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <line x1="3" y1="12" x2="21" y2="12" strokeWidth="1.75" strokeLinecap="round" />
     <circle cx="12" cy="12" r="2.25" fill="currentColor" stroke="none" />
   </svg>
 );
 
-/** TradingView Vertical Line */
-export const TvVerticalLineIcon: FC<TvIconProps> = (props) => (
+/** Chart Vertical Line */
+export const ChartVerticalLineIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <line x1="12" y1="3" x2="12" y2="21" strokeWidth="1.75" strokeLinecap="round" />
     <circle cx="12" cy="12" r="2.25" fill="currentColor" stroke="none" />
   </svg>
 );
 
-/** TradingView Parallel Channel */
-export const TvParallelChannelIcon: FC<TvIconProps> = (props) => (
+/** Chart Parallel Channel */
+export const ChartParallelChannelIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <line x1="4" y1="16" x2="18" y2="4" strokeWidth="1.75" strokeLinecap="round" />
     <line x1="6" y1="20" x2="20" y2="8" strokeWidth="1.75" strokeLinecap="round" />
@@ -72,8 +72,8 @@ export const TvParallelChannelIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Fibonacci Retracement */
-export const TvFibRetracementIcon: FC<TvIconProps> = (props) => (
+/** Chart Fibonacci Retracement */
+export const ChartFibRetracementIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <line x1="3" y1="4.5" x2="21" y2="4.5" strokeWidth="1.5" strokeLinecap="round" />
     <line x1="3" y1="9.5" x2="21" y2="9.5" strokeWidth="1.5" strokeLinecap="round" />
@@ -85,8 +85,8 @@ export const TvFibRetracementIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Gann Box */
-export const TvGannBoxIcon: FC<TvIconProps> = (props) => (
+/** Chart Gann Box */
+export const ChartGannBoxIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <rect x="4" y="4" width="16" height="16" rx="1.5" strokeWidth="1.5" />
     <line x1="4" y1="4" x2="20" y2="20" strokeWidth="1.2" strokeDasharray="2 2" />
@@ -96,8 +96,8 @@ export const TvGannBoxIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Geometric Shapes: Rectangle with corner handles */
-export const TvRectangleIcon: FC<TvIconProps> = (props) => (
+/** Chart Geometric Shapes: Rectangle with corner handles */
+export const ChartRectangleIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <rect x="4.5" y="6.5" width="15" height="11" rx="1.5" strokeWidth="1.75" />
     <circle cx="4.5" cy="6.5" r="2" fill="currentColor" stroke="none" />
@@ -107,8 +107,8 @@ export const TvRectangleIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Circle Shape */
-export const TvCircleIcon: FC<TvIconProps> = (props) => (
+/** Chart Circle Shape */
+export const ChartCircleIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <circle cx="12" cy="12" r="7.5" strokeWidth="1.75" />
     <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
@@ -117,8 +117,8 @@ export const TvCircleIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Triangle Shape */
-export const TvTriangleIcon: FC<TvIconProps> = (props) => (
+/** Chart Triangle Shape */
+export const ChartTriangleIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <polygon points="12,5 20,18.5 4,18.5" strokeWidth="1.75" strokeLinejoin="round" />
     <circle cx="12" cy="5" r="2" fill="currentColor" stroke="none" />
@@ -127,8 +127,8 @@ export const TvTriangleIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Brush / Drawing Pencil */
-export const TvBrushIcon: FC<TvIconProps> = (props) => (
+/** Chart Brush / Drawing Pencil */
+export const ChartBrushIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <path
       d="M17.5 4.5l2 2a1.5 1.5 0 0 1 0 2.1l-9.1 9.1a1 1 0 0 1-.4.25l-4.5 1.3 1.3-4.5a1 1 0 0 1 .25-.4l9.1-9.1a1.5 1.5 0 0 1 2.1 0z"
@@ -140,8 +140,8 @@ export const TvBrushIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Harmonic / Wave Pattern (XABCD) */
-export const TvWavesIcon: FC<TvIconProps> = (props) => (
+/** Chart Harmonic / Wave Pattern (XABCD) */
+export const ChartWavesIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <polyline
       points="4,18 8,7 12,15 16,6 20,18"
@@ -157,8 +157,8 @@ export const TvWavesIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Long Position Tool (Green TP top, Red SL bottom, Entry divider) */
-export const TvLongPositionIcon: FC<TvIconProps> = (props) => (
+/** Chart Long Position Tool (Green TP top, Red SL bottom, Entry divider) */
+export const ChartLongPositionIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     {/* Target area (profit - green) */}
     <rect x="4" y="5" width="16" height="6.5" rx="1.5" fill="#22c55e" fillOpacity="0.28" stroke="#22c55e" strokeWidth="1.5" />
@@ -169,8 +169,8 @@ export const TvLongPositionIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Short Position Tool (Red SL top, Green TP bottom, Entry divider) */
-export const TvShortPositionIcon: FC<TvIconProps> = (props) => (
+/** Chart Short Position Tool (Red SL top, Green TP bottom, Entry divider) */
+export const ChartShortPositionIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     {/* Stoploss area (loss - red) */}
     <rect x="4" y="5" width="16" height="6.5" rx="1.5" fill="#ef4444" fillOpacity="0.28" stroke="#ef4444" strokeWidth="1.5" />
@@ -181,8 +181,8 @@ export const TvShortPositionIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Volume Profile (FRVP / VPVR) with POC Red line */
-export const TvVolumeProfileIcon: FC<TvIconProps> = (props) => (
+/** Chart Volume Profile (FRVP / VPVR) with POC Red line */
+export const ChartVolumeProfileIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <rect x="4" y="5" width="8" height="2" fill="currentColor" stroke="none" opacity="0.6" />
     <rect x="4" y="8" width="13" height="2" fill="currentColor" stroke="none" opacity="0.6" />
@@ -193,8 +193,8 @@ export const TvVolumeProfileIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Measure / Ruler */
-export const TvMeasureIcon: FC<TvIconProps> = (props) => (
+/** Chart Measure / Ruler */
+export const ChartMeasureIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <path
       d="M5.5 19.5L19.5 5.5l2 2-14 14z"
@@ -208,8 +208,8 @@ export const TvMeasureIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Magnet Mode */
-export const TvMagnetIcon: FC<TvIconProps> = (props) => (
+/** Chart Magnet Mode */
+export const ChartMagnetIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <path
       d="M6 5v7a6 6 0 0 0 12 0V5h-3.5v7a2.5 2.5 0 0 1-5 0V5H6z"
@@ -222,8 +222,8 @@ export const TvMagnetIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Padlock (Locked) */
-export const TvLockIcon: FC<TvIconProps> = (props) => (
+/** Chart Padlock (Locked) */
+export const ChartLockIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <rect x="5.5" y="10.5" width="13" height="9.5" rx="2" strokeWidth="1.75" />
     <path d="M8.5 10.5V7a3.5 3.5 0 0 1 7 0v3.5" strokeWidth="1.75" strokeLinecap="round" />
@@ -231,8 +231,8 @@ export const TvLockIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Padlock (Unlocked) */
-export const TvUnlockIcon: FC<TvIconProps> = (props) => (
+/** Chart Padlock (Unlocked) */
+export const ChartUnlockIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <rect x="5.5" y="10.5" width="13" height="9.5" rx="2" strokeWidth="1.75" />
     <path d="M8.5 10.5V7a3.5 3.5 0 0 1 7 0" strokeWidth="1.75" strokeLinecap="round" />
@@ -240,8 +240,8 @@ export const TvUnlockIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Eye (Visible) */
-export const TvEyeIcon: FC<TvIconProps> = (props) => (
+/** Chart Eye (Visible) */
+export const ChartEyeIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <path
       d="M3 12s3.5-6.5 9-6.5S21 12 21 12s-3.5 6.5-9 6.5S3 12 3 12z"
@@ -253,8 +253,8 @@ export const TvEyeIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Eye (Hidden / EyeOff) */
-export const TvEyeOffIcon: FC<TvIconProps> = (props) => (
+/** Chart Eye (Hidden / EyeOff) */
+export const ChartEyeOffIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <path d="M3 3l18 18" strokeWidth="1.75" strokeLinecap="round" />
     <path
@@ -266,8 +266,8 @@ export const TvEyeOffIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** TradingView Trash / Remove All */
-export const TvTrashIcon: FC<TvIconProps> = (props) => (
+/** Chart Trash / Remove All */
+export const ChartTrashIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
     <path d="M4.5 7h15" strokeWidth="1.75" strokeLinecap="round" />
     <path d="M9 7V4.5a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5V7" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
@@ -277,8 +277,8 @@ export const TvTrashIcon: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** Signature TradingView bottom-right popover trigger micro triangle */
-export const TvFlyoutArrow: FC<TvIconProps> = (props) => (
+/** Signature Chart bottom-right popover trigger micro triangle */
+export const ChartFlyoutArrow: FC<ChartToolIconProps> = (props) => (
   <svg
     viewBox="0 0 5 5"
     fill="currentColor"
@@ -289,32 +289,32 @@ export const TvFlyoutArrow: FC<TvIconProps> = (props) => (
   </svg>
 );
 
-/** Helper to look up the exact TradingView icon for any drawing tool */
-export function getTvToolIcon(toolName: string): FC<TvIconProps> {
+/** Helper to look up the exact Chart icon for any drawing tool */
+export function getChartToolIcon(toolName: string): FC<ChartToolIconProps> {
   switch (toolName) {
     // Single line
     case "straightLine":
     case "segment":
-      return TvTrendLineIcon;
+      return ChartTrendLineIcon;
     case "rayLine":
     case "arrow":
-      return TvRayLineIcon;
+      return ChartRayLineIcon;
     case "horizontalStraightLine":
     case "horizontalRayLine":
     case "horizontalSegment":
     case "priceLine":
-      return TvHorizontalLineIcon;
+      return ChartHorizontalLineIcon;
     case "verticalStraightLine":
     case "verticalRayLine":
     case "verticalSegment":
-      return TvVerticalLineIcon;
+      return ChartVerticalLineIcon;
 
     // More line / channels
     case "parallelChannel":
     case "priceChannelLine":
     case "parallelStraightLine":
     case "ray":
-      return TvParallelChannelIcon;
+      return ChartParallelChannelIcon;
 
     // Fibonacci & Gann
     case "fibRetracement":
@@ -325,18 +325,18 @@ export function getTvToolIcon(toolName: string): FC<TvIconProps> {
     case "fibonacciCircle":
     case "fibonacciSpiral":
     case "gannFan":
-      return TvFibRetracementIcon;
+      return ChartFibRetracementIcon;
     case "gannBox":
-      return TvGannBoxIcon;
+      return ChartGannBoxIcon;
 
     // Shapes
     case "rect":
     case "parallelogram":
-      return TvRectangleIcon;
+      return ChartRectangleIcon;
     case "circle":
-      return TvCircleIcon;
+      return ChartCircleIcon;
     case "triangle":
-      return TvTriangleIcon;
+      return ChartTriangleIcon;
 
     // Waves
     case "xabcd":
@@ -346,35 +346,35 @@ export function getTvToolIcon(toolName: string): FC<TvIconProps> {
     case "eightWaves":
     case "anyWaves":
     case "elliottWave":
-      return TvWavesIcon;
+      return ChartWavesIcon;
 
     // Positions
     case "longPosition":
-      return TvLongPositionIcon;
+      return ChartLongPositionIcon;
     case "shortPosition":
-      return TvShortPositionIcon;
+      return ChartShortPositionIcon;
 
     // Annotations & Measure
     case "brush":
-      return TvBrushIcon;
+      return ChartBrushIcon;
     case "measure":
-      return TvMeasureIcon;
+      return ChartMeasureIcon;
     case "fixedRangeVolumeProfile":
-      return TvVolumeProfileIcon;
+      return ChartVolumeProfileIcon;
 
     default:
-      return TvTrendLineIcon;
+      return ChartTrendLineIcon;
   }
 }
 
-/** Map category keys to default TradingView icons */
-export const TV_CATEGORY_ICONS: Record<string, FC<TvIconProps>> = {
-  singleLine: TvTrendLineIcon,
-  moreLine: TvParallelChannelIcon,
-  polygon: TvRectangleIcon,
-  fibonacci: TvFibRetracementIcon,
-  wave: TvWavesIcon,
-  measure: TvMeasureIcon,
-  position: TvLongPositionIcon,
-  annotation: TvBrushIcon,
+/** Map category keys to default Chart icons */
+export const CHART_TOOL_CATEGORY_ICONS: Record<string, FC<ChartToolIconProps>> = {
+  singleLine: ChartTrendLineIcon,
+  moreLine: ChartParallelChannelIcon,
+  polygon: ChartRectangleIcon,
+  fibonacci: ChartFibRetracementIcon,
+  wave: ChartWavesIcon,
+  measure: ChartMeasureIcon,
+  position: ChartLongPositionIcon,
+  annotation: ChartBrushIcon,
 };

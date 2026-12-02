@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a reproducible problem in TickHarbor
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Include the expected behavior and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open...\n2. Select...\n3. Observe..."
+    validations:
+      required: true
+  - type: input
+    id: symbol
+    attributes:
+      label: Symbol/exchange (if relevant)
+      placeholder: BTCUSDT on Binance
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Browser, OS, TickHarbor commit/version, and whether this was local or hosted.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console errors or logs
+      render: text

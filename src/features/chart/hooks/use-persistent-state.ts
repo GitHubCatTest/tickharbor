@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react"
 
-const PREFIX = "klinechart:chart:"
-const LEGACY_PREFIX = "jtrader:chart:"
+const PREFIX = "tickharbor:chart:"
+const LEGACY_PREFIXES = ["klinechart:chart:", "jtrader:chart:"] as const
 
 export function loadPersisted<T>(key: string, fallback: T): T {
   try {
@@ -14,7 +14,7 @@ export function loadPersisted<T>(key: string, fallback: T): T {
     }
     const raw =
       localStorage.getItem(PREFIX + key) ??
-      localStorage.getItem(LEGACY_PREFIX + key)
+      LEGACY_PREFIXES.map((prefix) => localStorage.getItem(prefix + key)).find((value) => value != null)
     return raw == null ? fallback : (JSON.parse(raw) as T)
   } catch {
     return fallback
@@ -28,7 +28,6 @@ export function savePersisted<T>(key: string, value: T): void {
     }
     const serialized = JSON.stringify(value)
     localStorage.setItem(PREFIX + key, serialized)
-    localStorage.setItem(LEGACY_PREFIX + key, serialized)
   } catch {
     /* storage unavailable / quota */
   }

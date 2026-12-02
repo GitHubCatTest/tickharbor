@@ -1,0 +1,22 @@
+name: Feature request
+description: Propose an open trading-terminal capability
+title: "[Feature]: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What trading workflow does this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: Data or API requirements
+      description: Mention whether this needs licensed market data, a free public API, local-only computation, or optional user-provided credentials.

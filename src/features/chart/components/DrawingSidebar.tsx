@@ -14,18 +14,18 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { drawToolLabel } from "@/features/chart/utils/draw-tool-label";
 import {
-  TvCrosshairIcon,
-  TvMagnetIcon,
-  TvLockIcon,
-  TvUnlockIcon,
-  TvEyeIcon,
-  TvEyeOffIcon,
-  TvTrashIcon,
-  TvFlyoutArrow,
-  getTvToolIcon,
-  TV_CATEGORY_ICONS,
-  type TvIconProps,
-} from "./tradingview-icons";
+  ChartCrosshairIcon,
+  ChartMagnetIcon,
+  ChartLockIcon,
+  ChartUnlockIcon,
+  ChartEyeIcon,
+  ChartEyeOffIcon,
+  ChartTrashIcon,
+  ChartFlyoutArrow,
+  getChartToolIcon,
+  CHART_TOOL_CATEGORY_ICONS,
+  type ChartToolIconProps,
+} from "./chart-tool-icons";
 import type { FC } from "react";
 
 const CATEGORY_KEYS: Record<string, string> = {
@@ -53,7 +53,7 @@ function DrawingCategoryPopover({
   label: string;
   hasActive: boolean;
   activeToolName: string | null;
-  defaultIcon: FC<TvIconProps>;
+  defaultIcon: FC<ChartToolIconProps>;
   tools: { name: string; localeKey: string }[];
   activeTool: string | null;
   onSelectTool: (name: string) => void;
@@ -63,7 +63,7 @@ function DrawingCategoryPopover({
   const [open, setOpen] = useState(false);
 
   // If a tool in this category is currently active or was selected, show its specific icon
-  const CurrentIcon = activeToolName ? getTvToolIcon(activeToolName) : DefaultIcon;
+  const CurrentIcon = activeToolName ? getChartToolIcon(activeToolName) : DefaultIcon;
 
   return (
     <Popover
@@ -89,7 +89,7 @@ function DrawingCategoryPopover({
             )}
           >
             <CurrentIcon className="size-[19px]" />
-            <TvFlyoutArrow />
+            <ChartFlyoutArrow />
           </Button>
         </PopoverTrigger>
       </Tooltip>
@@ -105,7 +105,7 @@ function DrawingCategoryPopover({
         <ScrollArea className="max-h-[65vh]" viewportClassName="pe-1">
           <div className="flex flex-col gap-0.5">
             {tools.map((tool) => {
-              const ToolIcon = getTvToolIcon(tool.name);
+              const ToolIcon = getChartToolIcon(tool.name);
               const isSelected = activeTool === tool.name;
               return (
                 <button
@@ -177,7 +177,7 @@ export function DrawingSidebar() {
           )}
           onClick={clearActiveTool}
         >
-          <TvCrosshairIcon className="size-[19px]" />
+          <ChartCrosshairIcon className="size-[19px]" />
         </Button>
       </Tooltip>
 
@@ -187,7 +187,7 @@ export function DrawingSidebar() {
       {categories
         .filter((category) => category.key !== "position")
         .map((category) => {
-        const defaultIcon = TV_CATEGORY_ICONS[category.key] ?? TvCrosshairIcon;
+        const defaultIcon = CHART_TOOL_CATEGORY_ICONS[category.key] ?? ChartCrosshairIcon;
         const label = CATEGORY_KEYS[category.key]
           ? t(CATEGORY_KEYS[category.key])
           : category.key;
@@ -197,7 +197,7 @@ export function DrawingSidebar() {
 
         if (category.tools.length === 1) {
           const tool = category.tools[0];
-          const SingleIcon = getTvToolIcon(tool.name);
+          const SingleIcon = getChartToolIcon(tool.name);
           return (
             <Tooltip key={category.key} content={label} side="right">
               <Button
@@ -261,7 +261,7 @@ export function DrawingSidebar() {
             )
           }
         >
-          <TvMagnetIcon className="size-[19px]" />
+          <ChartMagnetIcon className="size-[19px]" />
         </Button>
       </Tooltip>
 
@@ -302,9 +302,9 @@ export function DrawingSidebar() {
           onClick={toggleLock}
         >
           {isLocked ? (
-            <TvLockIcon className="size-[19px]" />
+            <ChartLockIcon className="size-[19px]" />
           ) : (
-            <TvUnlockIcon className="size-[19px]" />
+            <ChartUnlockIcon className="size-[19px]" />
           )}
         </Button>
       </Tooltip>
@@ -326,9 +326,9 @@ export function DrawingSidebar() {
           onClick={toggleVisibility}
         >
           {isVisible ? (
-            <TvEyeIcon className="size-[19px]" />
+            <ChartEyeIcon className="size-[19px]" />
           ) : (
-            <TvEyeOffIcon className="size-[19px]" />
+            <ChartEyeOffIcon className="size-[19px]" />
           )}
         </Button>
       </Tooltip>
@@ -341,7 +341,7 @@ export function DrawingSidebar() {
           className="h-9 w-9 shrink-0 rounded-[6px] text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
           onClick={removeAllDrawings}
         >
-          <TvTrashIcon className="size-[19px]" />
+          <ChartTrashIcon className="size-[19px]" />
         </Button>
       </Tooltip>
     </aside>

@@ -1,0 +1,279 @@
+import type { ScreenerSnapshot, ScreenerSourceId, ScreenerTicker } from "./types";
+
+const FETCH_TIMEOUT_MS = 9_000;
+
+export const LIVE_SOURCE_META: ReadonlyArray<{
+  id: Exclude<ScreenerSourceId, "synthetic">;
+  label: string;
+}> = [
+  { id: "binance", label: "Binance" },
+  { id: "bybit", label: "Bybit" },
+  { id: "okx", label: "OKX" },
+  { id: "bitget", label: "Bitget" },
+];
+
+function num(value: unknown): number {
+  const n = typeof value === "number" ? value : Number.parseFloat(String(value));
+  return Number.isFinite(n) ? n : Number.NaN;
+}
+
+function validRow(row: ScreenerTicker): boolean {
+  return (
+    row.ticker.length > 0 &&
+    Number.isFinite(row.price) &&
+    row.price > 0 &&
+    Number.isFinite(row.changePercent) &&
+    Number.isFinite(row.volume) &&
+    row.volume >= 0 &&
+    Number.isFinite(row.high) &&
+    row.high > 0 &&
+    Number.isFinite(row.low) &&
+    row.low > 0
+  );
+}
+
+function makeRow(input: Omit<ScreenerTicker, "id">): ScreenerTicker {
+  return { ...input, id: `${input.source}:${input.ticker}` };
+}
+
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { accept: "application/json" },
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return (await response.json()) as T;
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
+interface BinanceTickerRaw {
+  symbol?: string;
+  lastPrice?: string;
+  priceChangePercent?: string;
+  quoteVolume?: string;
+  highPrice?: string;
+  lowPrice?: string;
+}
+
+async function fetchBinance(signal?: AbortSignal): Promise<ScreenerTicker[]> {
+  const data = await fetchJson<BinanceTickerRaw[]>(
+    "https://api.binance.com/api/v3/ticker/24hr",
+    signal,
+  );
+  const now = Date.now();
+  return data
+    .map((raw) =>
+      makeRow({
+        ticker: String(raw.symbol ?? "").toUpperCase(),
+        name: String(raw.symbol ?? "").toUpperCase(),
+        source: "binance",
+        exchange: "Binance",
+        price: num(raw.lastPrice),
+        changePercent: num(raw.priceChangePercent),
+        volume: num(raw.quoteVolume),
+        high: num(raw.highPrice),
+        low: num(raw.lowPrice),
+        updatedAt: now,
+      }),
+    )
+    .filter(validRow);
+}
+
+interface BybitTickerRaw {
+  symbol?: string;
+  lastPrice?: string;
+  price24hPcnt?: string;
+  turnover24h?: string;
+  highPrice24h?: string;
+  lowPrice24h?: string;
+}
+
+async function fetchBybit(signal?: AbortSignal): Promise<ScreenerTicker[]> {
+  const data = await fetchJson<{
+    retCode?: number;
+    result?: { list?: BybitTickerRaw[] };
+  }>("https://api.bybit.com/v5/market/tickers?category=spot", signal);
+  if (data.retCode !== undefined && data.retCode !== 0) {
+    throw new Error(`Bybit error ${data.retCode}`);
+  }
+  const now = Date.now();
+  return (data.result?.list ?? [])
+    .map((raw) =>
+      makeRow({
+        ticker: String(raw.symbol ?? "").toUpperCase(),
+        name: String(raw.symbol ?? "").toUpperCase(),
+        source: "bybit",
+        exchange: "Bybit",
+        price: num(raw.lastPrice),
+        changePercent: num(raw.price24hPcnt) * 100,
+        volume: num(raw.turnover24h),
+        high: num(raw.highPrice24h),
+        low: num(raw.lowPrice24h),
+        updatedAt: now,
+      }),
+    )
+    .filter(validRow);
+}
+
+interface OkxTickerRaw {
+  instId?: string;
+  last?: string;
+  open24h?: string;
+  high24h?: string;
+  low24h?: string;
+  volCcy24h?: string;
+}
+
+async function fetchOkx(signal?: AbortSignal): Promise<ScreenerTicker[]> {
+  const data = await fetchJson<{ code?: string; data?: OkxTickerRaw[] }>(
+    "https://www.okx.com/api/v5/market/tickers?instType=SPOT",
+    signal,
+  );
+  if (data.code !== undefined && data.code !== "0") {
+    throw new Error(`OKX error ${data.code}`);
+  }
+  const now = Date.now();
+  return (data.data ?? [])
+    .map((raw) => {
+      const price = num(raw.last);
+      const open = num(raw.open24h);
+      return makeRow({
+        ticker: String(raw.instId ?? "").toUpperCase(),
+        name: String(raw.instId ?? "").toUpperCase(),
+        source: "okx",
+        exchange: "OKX",
+        price,
+        changePercent: open > 0 ? (price / open - 1) * 100 : 0,
+        volume: num(raw.volCcy24h),
+        high: num(raw.high24h),
+        low: num(raw.low24h),
+        updatedAt: now,
+      });
+    })
+    .filter(validRow);
+}
+
+interface BitgetTickerRaw {
+  symbol?: string;
+  lastPr?: string;
+  change24h?: string;
+  quoteVolume?: string;
+  usdtVolume?: string;
+  high24h?: string;
+  low24h?: string;
+}
+
+async function fetchBitget(signal?: AbortSignal): Promise<ScreenerTicker[]> {
+  const data = await fetchJson<{ code?: string; data?: BitgetTickerRaw[] }>(
+    "https://api.bitget.com/api/v2/spot/market/tickers",
+    signal,
+  );
+  if (data.code !== undefined && data.code !== "00000") {
+    throw new Error(`Bitget error ${data.code}`);
+  }
+  const now = Date.now();
+  return (data.data ?? [])
+    .map((raw) =>
+      makeRow({
+        ticker: String(raw.symbol ?? "").toUpperCase(),
+        name: String(raw.symbol ?? "").toUpperCase(),
+        source: "bitget",
+        exchange: "Bitget",
+        price: num(raw.lastPr),
+        changePercent: num(raw.change24h) * 100,
+        volume: num(raw.quoteVolume ?? raw.usdtVolume),
+        high: num(raw.high24h),
+        low: num(raw.low24h),
+        updatedAt: now,
+      }),
+    )
+    .filter(validRow);
+}
+
+function seededNoise(seed: number, step: number): number {
+  const x = Math.sin(seed * 12.9898 + step * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+export function createSyntheticScreenerRows(now = Date.now()): ScreenerTicker[] {
+  const step = Math.floor(now / 15_000);
+  const seeds = [
+    { ticker: "SIM:TREND", name: "Simulated Uptrend", base: 100, drift: 4.5, seed: 11 },
+    { ticker: "SIM:RANGE", name: "Simulated Range", base: 250, drift: 0.4, seed: 29 },
+    { ticker: "SIM:VOLATILE", name: "Simulated Volatile", base: 500, drift: -2.5, seed: 47 },
+  ];
+
+  return seeds.map((seed) => {
+    const cycle = Math.sin(step / 18 + seed.seed) * 3;
+    const noise = (seededNoise(seed.seed, step) - 0.5) * 2;
+    const changePercent = seed.drift + cycle + noise * 2.2;
+    const price = seed.base * (1 + changePercent / 100);
+    const spread = Math.max(0.35, Math.abs(changePercent) * 0.32);
+    const volume = 8_000_000 + seededNoise(seed.seed + 3, step) * 95_000_000;
+    return makeRow({
+      ticker: seed.ticker,
+      name: seed.name,
+      source: "synthetic",
+      exchange: "Simulated",
+      price,
+      changePercent,
+      volume,
+      high: price * (1 + spread / 100),
+      low: price * (1 - spread / 100),
+      updatedAt: now,
+    });
+  });
+}
+
+const FETCHERS: Record<
+  Exclude<ScreenerSourceId, "synthetic">,
+  (signal?: AbortSignal) => Promise<ScreenerTicker[]>
+> = {
+  binance: fetchBinance,
+  bybit: fetchBybit,
+  okx: fetchOkx,
+  bitget: fetchBitget,
+};
+
+/**
+ * Fetches public 24h spot tickers from the same no-key venues used by the
+ * chart datafeed. Venues are isolated: one blocked/failed exchange never drops
+ * the rest, and if every live venue fails the caller receives clearly marked
+ * simulated rows so the screener remains demonstrable offline.
+ */
+export async function fetchScreenerSnapshot(
+  signal?: AbortSignal,
+): Promise<ScreenerSnapshot> {
+  const entries = await Promise.allSettled(
+    LIVE_SOURCE_META.map((source) => FETCHERS[source.id](signal)),
+  );
+  const errors: Partial<Record<ScreenerSourceId, string>> = {};
+  const rows: ScreenerTicker[] = [];
+
+  entries.forEach((entry, index) => {
+    const source = LIVE_SOURCE_META[index];
+    if (entry.status === "fulfilled") {
+      rows.push(...entry.value);
+    } else {
+      errors[source.id] =
+        entry.reason instanceof Error ? entry.reason.message : "Request failed";
+    }
+  });
+
+  const isFallback = rows.length === 0;
+  return {
+    rows: isFallback ? createSyntheticScreenerRows() : rows,
+    errors,
+    isFallback,
+    fetchedAt: Date.now(),
+  };
+}
