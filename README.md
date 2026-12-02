@@ -2,7 +2,7 @@
 
 > A free and open-source crypto charting terminal for the browser.
 
-TickHarbor combines a high-performance candlestick canvas, drawing tools, technical indicators, watchlists, order-book panels, and public crypto market-data feeds in a React/TypeScript application. It is built transparently from open-source components and is available under the Apache-2.0 license.
+TickHarbor combines a canvas-based candlestick chart, drawing tools, technical indicators, watchlists, order-book panels, and public crypto market-data feeds in a React/TypeScript application. It is built transparently from open-source components and is available under the Apache-2.0 license.
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -23,7 +23,7 @@ The project is independent community software. It is not affiliated with, endors
 | --- | --- | --- |
 | Candlestick charting | Implemented | Powered by the open-source [KLineChart](https://github.com/klinecharts/KLineChart) canvas engine. |
 | Public exchange market data | Implemented | Browser-native REST and WebSocket adapters for Binance, Bybit, OKX, and Bitget. No API key is required for public market data. |
-| Synthetic demo data | Implemented | Deterministic locally generated `SIM:` symbols for offline demonstration and development. Synthetic data is not exchange data. |
+| Synthetic demo data | Implemented | Locally generated `SIM:` symbols for offline demonstration and development. Synthetic data is not exchange data. |
 | Drawing tools | Implemented | Twenty-six registered drawing overlays, including lines, channels, geometric shapes, Fibonacci tools, waves, measure, brush, and long/short position tools. |
 | Technical indicators | Implemented | Built-in KLineChart indicators plus additional terminal indicators such as VWAP, SuperTrend, Ichimoku, pivot points, MA ribbon, and volume-profile variants. |
 | Volume profile | Implemented | Visible-range and fixed-range volume-profile calculations with point-of-control and value-area logic. |
@@ -32,7 +32,7 @@ The project is independent community software. It is not affiliated with, endors
 | Alerts, annotations, layouts, and settings | Implemented | Headless state hooks and browser persistence are included; embedders can provide their own storage adapter. |
 | Multi-chart synchronization primitives | Implemented as library primitives | `WorkspaceProvider` and `useChartSync` are exported for consumers composing multi-chart layouts; the standalone app currently presents one primary chart. |
 | Localization | Implemented | English, Vietnamese, and Simplified Chinese translation resources are included. |
-| Live trading or broker execution | Not included | Buy/sell controls create visual order lines and paper/journal drafts only. TickHarbor does not transmit orders to a broker or exchange. |
+| Live trading or broker execution | Not included | Buy/sell controls create visual order lines and a local journal-draft dialog only. TickHarbor does not transmit orders to a broker or exchange. |
 | Accounts, authentication, and backend sync | Not included in the standalone app | The application is client-side and uses public market-data endpoints. |
 
 ## Quickstart

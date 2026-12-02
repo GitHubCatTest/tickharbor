@@ -88,10 +88,6 @@ function worstAspect(row: readonly WeightedItem[], side: number): number {
   );
 }
 
-/**
- * Small dependency-free squarified treemap layout. Input weights are scaled to
- * the output rectangle; returned indexes refer to the original input order.
- */
 export function squarifiedTreemap(
   weights: readonly number[],
   width: number,
@@ -104,18 +100,14 @@ export function squarifiedTreemap(
     weight: Number.isFinite(weight) && weight > 0 ? weight : 0,
   }));
   const totalWeight = clean.reduce((acc, item) => acc + item.weight, 0);
-  if (totalWeight <= 0) {
-    return weights.map((_, index) => ({
-      index,
-      x: 0,
-      y: 0,
-      width,
-      height,
-    }));
-  }
+  const weighted =
+    totalWeight <= 0
+      ? clean.map((item) => ({ ...item, weight: 1 }))
+      : clean;
+  const effectiveTotal = weighted.reduce((acc, item) => acc + item.weight, 0);
 
-  const scale = (width * height) / totalWeight;
-  const remaining = clean
+  const scale = (width * height) / effectiveTotal;
+  const remaining = weighted
     .filter((item) => item.weight > 0)
     .map((item) => ({ ...item, weight: item.weight * scale }))
     .sort((a, b) => b.weight - a.weight);

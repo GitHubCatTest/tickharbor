@@ -94,7 +94,7 @@ A source is responsible for:
 
 `DatafeedRegistry` aggregates sources behind the datafeed interface consumed by the headless provider. It tags search results with the owning source id and routes history or subscription calls back to that source. Search can span all sources or be scoped to one source.
 
-The synthetic source generates deterministic random-walk data locally. It is useful for offline development and demonstrations, but it is not a real market feed and is not a guarantee of automatic failover if an exchange endpoint fails.
+The synthetic source generates random-walk data locally. It is useful for offline development and demonstrations, but it is not a real market feed and is not a guarantee of automatic failover if an exchange endpoint fails.
 
 ### 2. Headless terminal core
 
@@ -122,7 +122,7 @@ This layer intentionally does not own the visual shell. Consumers can use the pr
 - the right dock can compose the separate market-screener feature beside watchlist, symbol-info, and order-book panels;
 - `hooks/` and `utils/` connect browser concerns such as URL state, document title, local persistence, language, and theme.
 
-`src/features/screener` is deliberately separate from the chart datafeed. It periodically polls public 24-hour ticker endpoints for broad market snapshots, isolates venue failures, and uses clearly marked generated rows only when every live venue is unavailable. Rows selected in the screener can be mapped back into chart symbols by the terminal shell.
+`src/features/screener` is deliberately separate from the chart datafeed. It periodically polls public 24-hour ticker endpoints for broad market snapshots, isolates venue failures, and uses clearly marked generated rows only when every live venue is unavailable. `ScreenerPanel` exposes a symbol-selection callback seam, while the current dock composition uses the panel for market scanning without changing the active chart symbol.
 
 The standalone app in `src/App.tsx` mounts this terminal shell directly.
 

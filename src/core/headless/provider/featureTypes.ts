@@ -139,6 +139,18 @@ export function applyAlertTrigger(
   };
 }
 
+/** Visual data for an alert overlay, muting disabled alerts without mutating the saved style. */
+export function getAlertLineExtendData(
+  alert: Alert,
+): AlertLineExtendData | undefined {
+  if (isAlertEnabled(alert)) return alert.extendData;
+  return {
+    ...alert.extendData,
+    color: "#6b7280",
+    showBell: false,
+  };
+}
+
 // --- Measure ----------------------------------------------------------------
 
 export interface MeasurePoint {

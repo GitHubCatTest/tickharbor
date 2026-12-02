@@ -1,3 +1,5 @@
+import type { PartialSymbolInfo } from "@/core/headless";
+
 export type ScreenerSourceId =
   | "binance"
   | "bybit"
@@ -6,16 +8,13 @@ export type ScreenerSourceId =
   | "synthetic";
 
 export interface ScreenerTicker {
-  /** Stable row id: `<source>:<ticker>`. */
   id: string;
   ticker: string;
   name: string;
   source: ScreenerSourceId;
   exchange: string;
   price: number;
-  /** Signed 24h change in percent units (2.5 means +2.5%). */
   changePercent: number;
-  /** 24h quote turnover as reported by the venue. */
   volume: number;
   high: number;
   low: number;
@@ -25,12 +24,11 @@ export interface ScreenerTicker {
 export interface ScreenerSnapshot {
   rows: ScreenerTicker[];
   errors: Partial<Record<ScreenerSourceId, string>>;
-  /** True when every live venue failed and rows are generated locally. */
   isFallback: boolean;
   fetchedAt: number;
 }
 
-export interface ScreenerSymbolSelection {
+export interface ScreenerSymbolSelection extends PartialSymbolInfo {
   ticker: string;
   source: string;
   name?: string;

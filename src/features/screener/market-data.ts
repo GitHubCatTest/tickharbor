@@ -244,12 +244,6 @@ const FETCHERS: Record<
   bitget: fetchBitget,
 };
 
-/**
- * Fetches public 24h spot tickers from the same no-key venues used by the
- * chart datafeed. Venues are isolated: one blocked/failed exchange never drops
- * the rest, and if every live venue fails the caller receives clearly marked
- * simulated rows so the screener remains demonstrable offline.
- */
 export async function fetchScreenerSnapshot(
   signal?: AbortSignal,
 ): Promise<ScreenerSnapshot> {

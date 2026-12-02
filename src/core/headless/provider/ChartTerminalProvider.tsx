@@ -46,6 +46,7 @@ import {
 } from "./layouts";
 import {
   applyAlertTrigger,
+  getAlertLineExtendData,
   isAlertEnabled,
   type Alert,
 } from "./featureTypes";
@@ -707,7 +708,7 @@ export function KlinechartsUIProvider({
         id: alert.id,
         groupId: "price_alerts",
         points: [{ value: alert.price }],
-        extendData: alert.extendData,
+        extendData: getAlertLineExtendData(alert),
         lock: true,
       });
     }
@@ -769,6 +770,8 @@ export function KlinechartsUIProvider({
 
       const alerts = stateRef.current.alerts;
       const triggeredIds: string[] = [];
+      const triggerValues: Record<string, number> = {};
+      const triggeredAt = Date.now();
       for (const alert of alerts) {
         if (alert.triggered) continue;
 
@@ -792,6 +795,12 @@ export function KlinechartsUIProvider({
 
         const prevValue = prevValueByAlert.get(alert.id) ?? null;
         prevValueByAlert.set(alert.id, currentValue);
+
+        // Disabled alerts still refresh their baseline while they are off.
+        // That makes re-enable deterministic: the first enabled observation is
+        // compared with the latest disabled-period value instead of a stale
+        // baseline that could fire immediately for a crossing nobody observed.
+        if (!isAlertEnabled(alert)) continue;
 
         // A forming bar that OPENED before the alert was created carries
         // pre-arming price action: its wick may have touched the level before
@@ -843,7 +852,14 @@ export function KlinechartsUIProvider({
 
         if (shouldTrigger) {
           triggeredIds.push(alert.id);
-          const fired = { ...alert, triggered: true };
+          triggerValues[alert.id] = currentValue;
+          const recorded = applyAlertTrigger(alert, {
+            timestamp: triggeredAt,
+            value: currentValue,
+          });
+          // Listeners historically receive `triggered: true` for the firing
+          // even when a repeating alert immediately re-arms in the store.
+          const fired = { ...recorded, triggered: true };
           alertTriggeredListenersRef.current.forEach((cb) => cb(fired));
         }
       }
@@ -855,6 +871,8 @@ export function KlinechartsUIProvider({
         enhancedDispatch({
           type: "MARK_ALERT_TRIGGERED",
           ids: triggeredIds,
+          triggeredAt,
+          triggerValues,
         });
       }
     }, 1000);
