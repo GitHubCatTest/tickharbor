@@ -9,6 +9,7 @@ import {
 import type {
   PaperAccountSummary,
   PaperOrderInput,
+  PaperOrderModifyPatch,
   PaperPosition,
   PaperPositionEffect,
   PaperPositionHistoryEntry,
@@ -39,6 +40,10 @@ const DEFAULT_CONFIG: PaperTradingConfig = {
   slippageRate: 0,
   initialMarginRate: 1,
   allowShort: true,
+};
+
+type MutablePaperOrderPatch = {
+  -readonly [K in keyof PaperTradingOrder]?: PaperTradingOrder[K];
 };
 
 interface PaperTradingStateDraft {
@@ -377,6 +382,125 @@ export class PaperTradingEngine {
     const cancelled = draft.orders.find((order) => order.id === orderId);
     if (!cancelled) throw new Error(`Order ${orderId} was not found.`);
     return cancelled;
+  }
+
+  modifyOrder(
+    orderId: string,
+    patch: PaperOrderModifyPatch,
+    marketPrice?: number,
+    timestamp = this.now(),
+  ): PaperTradingOrder {
+    const existing = this.state.orders.find((order) => order.id === orderId);
+    if (!existing || existing.status !== "open") {
+      throw new Error(`Order ${orderId} is not open and cannot be modified.`);
+    }
+
+    const draft = stateToDraft(this.state);
+    const draftOrder = draft.orders.find((order) => order.id === orderId);
+    if (!draftOrder) throw new Error(`Order ${orderId} was not found.`);
+
+    const structuralIssues: PaperTradingValidationIssue[] = [];
+    const usesLimit =
+      draftOrder.type === "limit" ||
+      draftOrder.type === "stop-limit" ||
+      draftOrder.type === "take-profit-limit";
+    const usesTrigger =
+      draftOrder.type === "stop-market" ||
+      draftOrder.type === "stop-limit" ||
+      draftOrder.type === "take-profit-market" ||
+      draftOrder.type === "take-profit-limit";
+    const usesTrailing = draftOrder.type === "trailing-stop-market";
+
+    if (patch.limitPrice != null && !usesLimit) {
+      structuralIssues.push({
+        code: "invalid-order-flag",
+        message: "Only limit-priced order types can modify a limit price.",
+      });
+    }
+    if (patch.triggerPrice != null && !usesTrigger) {
+      structuralIssues.push({
+        code: "invalid-order-flag",
+        message: "Only stop and take-profit order types can modify a trigger price.",
+      });
+    }
+    if (patch.triggerPrice != null && draftOrder.triggeredAt != null) {
+      structuralIssues.push({
+        code: "invalid-order-flag",
+        message: "A triggered order cannot modify its original trigger price.",
+      });
+    }
+    if (
+      (patch.trailingAmount !== undefined || patch.trailingPercent !== undefined) &&
+      !usesTrailing
+    ) {
+      structuralIssues.push({
+        code: "invalid-order-flag",
+        message: "Only trailing stop orders can modify trailing offsets.",
+      });
+    }
+    if (
+      patch.quantity != null &&
+      patch.quantity !== draftOrder.quantity &&
+      (draftOrder.ocoGroupId != null ||
+        draft.orders.some((order) => order.parentOrderId === orderId))
+    ) {
+      structuralIssues.push({
+        code: "invalid-order-flag",
+        message: "Quantity cannot be modified while OCO or child orders depend on this order.",
+      });
+    }
+    if (structuralIssues.length > 0) throw new PaperTradingError(structuralIssues);
+
+    const input = this.orderToInput(draftOrder);
+    const nextInput = { ...input, quantity: patch.quantity ?? input.quantity } as PaperOrderInput;
+    if (usesLimit && patch.limitPrice != null) {
+      (nextInput as { limitPrice: number }).limitPrice = patch.limitPrice;
+    }
+    if (usesTrigger && patch.triggerPrice != null) {
+      (nextInput as { triggerPrice: number }).triggerPrice = patch.triggerPrice;
+    }
+    if (usesTrailing) {
+      const trailingAmount =
+        patch.trailingAmount === undefined
+          ? draftOrder.trailingAmount
+          : patch.trailingAmount ?? undefined;
+      const trailingPercent =
+        patch.trailingPercent === undefined
+          ? draftOrder.trailingPercent
+          : patch.trailingPercent ?? undefined;
+      (nextInput as { trailingAmount?: number }).trailingAmount = trailingAmount;
+      (nextInput as { trailingPercent?: number }).trailingPercent = trailingPercent;
+    }
+
+    const issues = this.validateOrderForState(draft, nextInput, marketPrice);
+    if (issues.length > 0) throw new PaperTradingError(issues);
+
+    const orderPatch: MutablePaperOrderPatch = {
+      quantity: nextInput.quantity,
+      updatedAt: timestamp,
+    };
+    if (usesLimit && patch.limitPrice != null) orderPatch.limitPrice = patch.limitPrice;
+    if (usesTrigger && patch.triggerPrice != null) orderPatch.triggerPrice = patch.triggerPrice;
+    if (usesTrailing && (patch.trailingAmount !== undefined || patch.trailingPercent !== undefined)) {
+      const trailingAmount = (nextInput as { trailingAmount?: number }).trailingAmount;
+      const trailingPercent = (nextInput as { trailingPercent?: number }).trailingPercent;
+      const reference = draftOrder.trailingReferencePrice ?? marketPrice;
+      orderPatch.trailingAmount = trailingAmount;
+      orderPatch.trailingPercent = trailingPercent;
+      orderPatch.trailingReferencePrice = isPositiveFinite(reference) ? reference : undefined;
+      orderPatch.trailingStopPrice = isPositiveFinite(reference)
+        ? calculateTrailingStopPrice(draftOrder.side, reference, trailingAmount, trailingPercent)
+        : undefined;
+    }
+
+    this.patchOrder(draft, orderId, orderPatch);
+    if (isPositiveFinite(marketPrice)) {
+      draft.marketPrices[draftOrder.symbol] = marketPrice;
+      this.processOrderAtPrice(draft, orderId, marketPrice, timestamp);
+    }
+    draft.updatedAt = timestamp;
+    this.commit(draft);
+    return this.state.orders.find((order) => order.id === orderId) ?? draftOrder;
   }
 
   closePosition(

@@ -3,6 +3,7 @@ import type {
   AlertChannel,
   AlertCondition,
   AlertFrequency,
+  AlertEvaluationGranularity,
   AlertTarget,
 } from "@/core/headless/provider/featureTypes";
 import {
@@ -11,7 +12,12 @@ import {
   MAX_ALERT_LOOKBACK_BARS,
 } from "@/core/headless/provider/featureTypes";
 
-export type AlertEditorTargetKind = "price" | "indicator" | "percent_move" | "volume";
+export type AlertEditorTargetKind =
+  | "price"
+  | "indicator"
+  | "drawing"
+  | "percent_move"
+  | "volume";
 
 export interface AlertDraft {
   targetKind: AlertEditorTargetKind;
@@ -21,9 +27,13 @@ export interface AlertDraft {
   channelUpper: string;
   indicatorId: string;
   figureKey: string;
+  drawingOverlayId: string;
   candleSource: "live" | "completed";
   lookbackBars: string;
   frequency: AlertFrequency;
+  evaluation: AlertEvaluationGranularity;
+  /** `datetime-local` input value; empty means open-ended. */
+  expiresAtLocal: string;
   enabled: boolean;
   message: string;
 }
@@ -35,6 +45,8 @@ export interface BuiltAlertSpec {
   channel?: AlertChannel;
   message?: string;
   frequency: AlertFrequency;
+  evaluation: AlertEvaluationGranularity;
+  expiresAt: number | null;
   enabled: boolean;
 }
 
@@ -50,9 +62,11 @@ export function createAlertDraft(
   const targetKind: AlertEditorTargetKind =
     target?.type === "indicator"
       ? "indicator"
-      : target?.type === "candle"
-        ? target.metric
-        : "price";
+      : target?.type === "drawing"
+        ? "drawing"
+        : target?.type === "candle"
+          ? target.metric
+          : "price";
   return {
     targetKind,
     threshold:
@@ -66,15 +80,39 @@ export function createAlertDraft(
     channelUpper: alert?.channel ? String(alert.channel.upper) : "",
     indicatorId: target?.type === "indicator" ? target.indicatorId : "",
     figureKey: target?.type === "indicator" ? target.figureKey : "",
+    drawingOverlayId: target?.type === "drawing" ? target.overlayId : "",
     candleSource: target?.type === "candle" ? target.source : "live",
     lookbackBars:
       target?.type === "candle" && target.metric === "percent_move"
         ? String(target.lookbackBars ?? 1)
         : "1",
     frequency: alert?.frequency ?? "once",
+    evaluation: alert?.evaluation ?? "intrabar",
+    expiresAtLocal: formatAlertExpirationInput(alert?.expiresAt),
     enabled: alert?.enabled !== false,
     message: alert?.message ?? "",
   };
+}
+
+/** Format an expiration timestamp for a `datetime-local` control in local time. */
+export function formatAlertExpirationInput(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return [
+    date.getFullYear(),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+  ].join("-") + `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** Parse a `datetime-local` value. Empty input is the deliberate open-ended state. */
+export function parseAlertExpirationInput(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = new Date(trimmed).getTime();
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
 }
 
 function finiteInput(value: string): number | null {
@@ -95,6 +133,10 @@ export function buildAlertSpec(draft: AlertDraft): BuildAlertSpecResult {
     const figureKey = draft.figureKey.trim();
     if (!indicatorId || !figureKey) errors.push("indicator_required");
     target = { type: "indicator", indicatorId, figureKey };
+  } else if (draft.targetKind === "drawing") {
+    const overlayId = draft.drawingOverlayId.trim();
+    if (!overlayId) errors.push("drawing_required");
+    target = { type: "drawing", overlayId };
   } else if (draft.targetKind === "percent_move") {
     const lookback = finiteInput(draft.lookbackBars);
     if (
@@ -132,6 +174,15 @@ export function buildAlertSpec(draft: AlertDraft): BuildAlertSpecResult {
     }
   }
 
+  const expiresAt = parseAlertExpirationInput(draft.expiresAtLocal);
+  if (typeof expiresAt === "number" && Number.isNaN(expiresAt)) {
+    errors.push("expiration_invalid");
+  }
+
+  // A drawing supplies its own dynamic level; the legacy finite price field is
+  // only a display/order fallback, so the editor does not force the user to
+  // type a redundant threshold for that target kind.
+  if (price === null && draft.targetKind === "drawing") price = 0;
   if (price === null) errors.push("price_finite");
   const spec: BuiltAlertSpec = {
     price: price ?? 0,
@@ -140,6 +191,8 @@ export function buildAlertSpec(draft: AlertDraft): BuildAlertSpecResult {
     ...(channel ? { channel } : {}),
     ...(draft.message.trim() ? { message: draft.message.trim() } : {}),
     frequency: draft.frequency,
+    evaluation: draft.evaluation,
+    expiresAt: Number.isNaN(expiresAt) ? null : expiresAt,
     enabled: draft.enabled,
   };
   errors.push(
@@ -149,6 +202,8 @@ export function buildAlertSpec(draft: AlertDraft): BuildAlertSpecResult {
       frequency: spec.frequency,
       target: spec.target,
       channel: spec.channel,
+      evaluation: spec.evaluation,
+      expiresAt: spec.expiresAt,
     }),
   );
   if (errors.length > 0) return { ok: false, errors: [...new Set(errors)] };

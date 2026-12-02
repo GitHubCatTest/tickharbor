@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { Check, X } from "lucide-react";
-import { useKlinechartsUI, useAlerts } from "@/core/headless";
+import { useKlinechartsUI, useAlerts, useDrawingTools } from "@/core/headless";
 import type { Alert, AlertCondition } from "@/core/headless/provider/featureTypes";
 import { isAlertChannelCondition } from "@/core/headless/provider/featureTypes";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
@@ -36,6 +36,16 @@ const labelClass = "grid gap-1 text-[11px] font-medium text-muted-foreground";
 const CROSSING_CONDITIONS: AlertCondition[] = ["crossing_up", "crossing_down", "crossing"];
 const CHANNEL_CONDITIONS: AlertCondition[] = ["entering_channel", "leaving_channel"];
 const EDGE_CONDITIONS: AlertCondition[] = ["greater_than", "less_than"];
+const ALERT_LINE_DRAWING_NAMES = new Set([
+  "horizontalStraightLine",
+  "horizontalRayLine",
+  "horizontalSegment",
+  "priceLine",
+  "straightLine",
+  "rayLine",
+  "segment",
+  "ray",
+]);
 
 function conditionLabelKey(condition: AlertCondition): string {
   switch (condition) {
@@ -61,6 +71,9 @@ function validationFallback(code: string): string {
     case "channel_target_invalid": return "Channels are available for price and indicator targets.";
     case "indicator_required": return "Choose an indicator and figure.";
     case "lookback_invalid": return "Lookback must be a whole number of bars.";
+    case "drawing_required": return "Choose a horizontal or trend line drawing.";
+    case "evaluation_invalid": return "Choose a valid evaluation timing.";
+    case "expiration_invalid": return "Choose a valid expiration date, or leave it open-ended.";
     case "volume_threshold_range": return "Volume threshold is outside the supported range.";
     case "percent_threshold_range": return "Percentage threshold is outside the supported range.";
     default: return "The alert definition is invalid.";
@@ -76,6 +89,7 @@ export function AlertEditor({
   const { t } = useChartT();
   const { state } = useKlinechartsUI();
   const { addAlert, updateAlert } = useAlerts();
+  const { overlays: drawingOverlays } = useDrawingTools();
   const [draft, setDraft] = useState<AlertDraft>(() => createAlertDraft(editingAlert, initialPrice));
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const idPrefix = useId();
@@ -116,9 +130,13 @@ export function AlertEditor({
   const figureOptions = selectedIndicator?.figures ?? [];
   const channelCondition = isAlertChannelCondition(draft.condition);
   const candleTarget = draft.targetKind === "percent_move" || draft.targetKind === "volume";
-  const conditionOptions = candleTarget
+  const lineTarget = draft.targetKind === "drawing";
+  const conditionOptions = candleTarget || lineTarget
     ? [...CROSSING_CONDITIONS, ...EDGE_CONDITIONS]
     : [...CROSSING_CONDITIONS, ...EDGE_CONDITIONS, ...CHANNEL_CONDITIONS];
+  const drawingOptions = drawingOverlays.filter((overlay) =>
+    ALERT_LINE_DRAWING_NAMES.has(overlay.name),
+  );
 
   const patchDraft = (patch: Partial<AlertDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
@@ -131,7 +149,7 @@ export function AlertEditor({
       ...current,
       targetKind,
       condition:
-        (targetKind === "percent_move" || targetKind === "volume") &&
+        (targetKind === "percent_move" || targetKind === "volume" || targetKind === "drawing") &&
         isAlertChannelCondition(current.condition)
           ? "crossing_up"
           : current.condition,
@@ -162,6 +180,8 @@ export function AlertEditor({
           price: spec.price,
           condition: spec.condition,
           frequency: spec.frequency,
+          evaluation: spec.evaluation,
+          expiresAt: spec.expiresAt,
           enabled: spec.enabled,
           message: spec.message,
           target: spec.target,
@@ -175,6 +195,8 @@ export function AlertEditor({
           spec.target,
           {
             frequency: spec.frequency,
+            evaluation: spec.evaluation,
+            expiresAt: spec.expiresAt,
             enabled: spec.enabled,
             channel: spec.channel,
           },
@@ -213,6 +235,7 @@ export function AlertEditor({
           >
             <option value="price" className="bg-popover">{tt("al.targetPrice", "Price")}</option>
             <option value="indicator" className="bg-popover">{tt("al.targetIndicator", "Indicator")}</option>
+            <option value="drawing" className="bg-popover">{tt("al.targetDrawing", "Drawing line")}</option>
             <option value="percent_move" className="bg-popover">{tt("al.targetPercentMove", "Candle move %")}</option>
             <option value="volume" className="bg-popover">{tt("al.targetVolume", "Candle volume")}</option>
           </select>
@@ -259,6 +282,28 @@ export function AlertEditor({
               />
             </label>
           </>
+        ) : lineTarget ? (
+          <label className={labelClass} htmlFor={`${idPrefix}-drawing`}>
+            {tt("al.drawingLine", "Drawing line")}
+            <select
+              id={`${idPrefix}-drawing`}
+              value={draft.drawingOverlayId}
+              onChange={(event) => patchDraft({ drawingOverlayId: event.target.value })}
+              className={selectClass}
+            >
+              <option value="" className="bg-popover">{tt("al.selectDrawing", "Select drawing")}</option>
+              {drawingOptions.map((overlay) => (
+                <option key={overlay.id} value={overlay.id} className="bg-popover">
+                  {overlay.name} · {overlay.id.slice(-6)}
+                </option>
+              ))}
+              {draft.drawingOverlayId && !drawingOptions.some((overlay) => overlay.id === draft.drawingOverlayId) && (
+                <option value={draft.drawingOverlayId} className="bg-popover">
+                  {tt("al.missingDrawing", "Missing drawing")} · {draft.drawingOverlayId.slice(-6)}
+                </option>
+              )}
+            </select>
+          </label>
         ) : (
           <label className={labelClass} htmlFor={`${idPrefix}-threshold`}>
             {thresholdLabel}
@@ -285,6 +330,34 @@ export function AlertEditor({
             <option value="once" className="bg-popover">{tt("al.once", "Once")}</option>
             <option value="repeating" className="bg-popover">{tt("al.repeating", "Repeating")}</option>
           </select>
+        </label>
+
+        <label className={labelClass} htmlFor={`${idPrefix}-evaluation`}>
+          {tt("al.evaluation", "Evaluate")}
+          <select
+            id={`${idPrefix}-evaluation`}
+            value={draft.evaluation}
+            onChange={(event) => patchDraft({ evaluation: event.target.value as AlertDraft["evaluation"] })}
+            className={selectClass}
+          >
+            <option value="intrabar" className="bg-popover">{tt("al.intrabar", "Intrabar")}</option>
+            <option value="bar_close" className="bg-popover">{tt("al.barClose", "Once per bar close")}</option>
+          </select>
+        </label>
+
+        <label className={labelClass} htmlFor={`${idPrefix}-expiration`}>
+          {tt("al.expiration", "Expiration")}
+          <Input
+            id={`${idPrefix}-expiration`}
+            type="datetime-local"
+            value={draft.expiresAtLocal}
+            onChange={(event) => patchDraft({ expiresAtLocal: event.target.value })}
+            className="h-8 text-xs"
+            aria-describedby={`${idPrefix}-expiration-help`}
+          />
+          <span id={`${idPrefix}-expiration-help`} className="text-[10px] font-normal">
+            {tt("al.expirationOpenEnded", "Empty means open-ended.")}
+          </span>
         </label>
       </div>
 
@@ -397,7 +470,11 @@ export function AlertEditor({
             onChange={(event) => patchDraft({ message: event.target.value })}
             className="h-8 text-xs"
             maxLength={500}
+            placeholder="{{ticker}} {{close}}"
           />
+          <span className="text-[10px] font-normal">
+            {tt("al.placeholdersHelp", "Placeholders: {{ticker}}, {{close}}, {{time}}, {{value}}, {{figure}}. Missing values are blank.")}
+          </span>
         </label>
         <label className="flex h-8 items-center gap-2 text-xs text-muted-foreground" htmlFor={`${idPrefix}-enabled`}>
           <Switch

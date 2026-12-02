@@ -1,0 +1,160 @@
+import { loadPersisted, savePersisted } from "@/features/chart/hooks/use-persistent-state";
+import { defaultSymbol, type PartialSymbolInfo } from "@/features/chart/datafeed";
+import { ensureChartSymbolSource } from "@/features/chart/utils/chart-symbol-url";
+import {
+  loadPersistedIndicators,
+  type PersistedChartIndicators,
+} from "@/features/chart/utils/chart-indicator-persistence";
+import {
+  CHART_TYPE_CONFIGS_STORAGE_KEY,
+  HEIKIN_ASHI_KEY,
+} from "@/features/chart/hooks/use-chart-candle-types";
+import {
+  DEFAULT_ADVANCED_CHART_TYPE_CONFIGS,
+  isAdvancedChartTypeKey,
+  normalizeAdvancedChartTypeConfigs,
+} from "@/features/chart/lib/chart-types";
+import { CANDLE_TYPES } from "@/core/headless/data/candle-types";
+import {
+  DEFAULT_WORKSPACE_SYNC_SETTINGS,
+  normalizeWorkspaceCellSnapshot,
+  normalizeWorkspaceLayoutId,
+  normalizeWorkspaceRatiosSnapshot,
+  normalizeWorkspaceSyncSettings,
+} from "@/features/workspace/workspace-layout";
+import {
+  buildShareUrl,
+  decodeShareStateFromUrl,
+  validateShareState,
+  type ShareState,
+} from "./share-state";
+
+const WORKSPACE_RATIOS_STORAGE_KEY = "workspace.grid-ratios";
+
+function normalizeChartType(value: unknown): string {
+  return typeof value === "string" &&
+    (CANDLE_TYPES.some((type) => type.key === value) ||
+      value === HEIKIN_ASHI_KEY ||
+      isAdvancedChartTypeKey(value))
+    ? value
+    : "candle_solid";
+}
+
+function normalizeIndicators(input: PersistedChartIndicators): PersistedChartIndicators {
+  return {
+    main: input.main.filter((entry) => typeof entry === "string" && entry.trim()).slice(0, 100),
+    sub: input.sub.filter((entry) => typeof entry === "string" && entry.trim()).slice(0, 100),
+    params: input.params,
+  };
+}
+
+/** Collect the durable browser-local state represented by a share link. */
+export function collectShareState(): ShareState | null {
+  const persistedSymbol = ensureChartSymbolSource(
+    loadPersisted<PartialSymbolInfo>("symbol", defaultSymbol),
+  );
+  const source = String(persistedSymbol.source ?? "").trim().toLowerCase();
+  const ticker = String(persistedSymbol.ticker ?? "").trim().toUpperCase();
+  const period = loadPersisted("period", "15m");
+  const indicators = normalizeIndicators(loadPersistedIndicators());
+  const candidate: ShareState = {
+    version: 1,
+    chart: {
+      symbol: { source, ticker },
+      period: typeof period === "string" ? period : "15m",
+      chartType: normalizeChartType(loadPersisted("candleType", "candle_solid")),
+      chartTypeConfigs: normalizeAdvancedChartTypeConfigs(
+        loadPersisted(CHART_TYPE_CONFIGS_STORAGE_KEY, DEFAULT_ADVANCED_CHART_TYPE_CONFIGS),
+      ),
+      indicators,
+    },
+    workspace: {
+      layout: normalizeWorkspaceLayoutId(loadPersisted("workspace.layout", "1x1")),
+      cells: normalizeWorkspaceCellSnapshot(loadPersisted("workspace.cells", [])),
+      sync: normalizeWorkspaceSyncSettings(
+        loadPersisted("workspace.sync", DEFAULT_WORKSPACE_SYNC_SETTINGS),
+      ),
+      ratios: normalizeWorkspaceRatiosSnapshot(loadPersisted(WORKSPACE_RATIOS_STORAGE_KEY, {})),
+    },
+  };
+  const validated = validateShareState(candidate);
+  return validated.ok ? validated.state : null;
+}
+
+export function createCurrentShareUrl(currentUrl: string | URL): string | null {
+  const state = collectShareState();
+  if (!state) return null;
+  try {
+    return buildShareUrl(currentUrl, state);
+  } catch {
+    return null;
+  }
+}
+
+/** Persist a fully validated shared state. No partial state is constructed before this point. */
+export function applyShareState(state: ShareState): void {
+  savePersisted("symbol", {
+    source: state.chart.symbol.source,
+    ticker: state.chart.symbol.ticker,
+  });
+  savePersisted("period", state.chart.period);
+  savePersisted("candleType", state.chart.chartType);
+  savePersisted(CHART_TYPE_CONFIGS_STORAGE_KEY, state.chart.chartTypeConfigs);
+  savePersisted("indicators", state.chart.indicators);
+
+  if (state.workspace) {
+    savePersisted("workspace.layout", state.workspace.layout);
+    savePersisted("workspace.cells", state.workspace.cells);
+    savePersisted("workspace.sync", state.workspace.sync);
+    savePersisted(WORKSPACE_RATIOS_STORAGE_KEY, state.workspace.ratios);
+  }
+}
+
+/**
+ * Consume `#s=` before React bootstraps. Returns validation errors for logging;
+ * malformed payloads are removed from the address bar without any storage write.
+ */
+export function consumeShareStateFromLocation(): string[] {
+  if (typeof window === "undefined") return [];
+  const hash = window.location.hash.startsWith("#")
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  if (!new URLSearchParams(hash).has("s")) return [];
+
+  const result = decodeShareStateFromUrl(window.location.href);
+  if (result.ok) applyShareState(result.state);
+
+  const url = new URL(window.location.href);
+  const params = new URLSearchParams(hash);
+  params.delete("s");
+  const nextHash = params.toString();
+  url.hash = nextHash;
+  window.history.replaceState(null, "", url);
+  return result.ok ? [] : result.errors;
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fall through to the DOM fallback
+    }
+  }
+  if (typeof document === "undefined") return false;
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+  }
+}

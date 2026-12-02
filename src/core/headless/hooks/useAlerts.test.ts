@@ -22,10 +22,18 @@ import {
   isDuplicateAlertTrigger,
   isValidAlertFrequency,
   isValidAlertTarget,
+  renderAlertMessage,
   validateAlertSpec,
   MAX_ALERT_TRIGGER_HISTORY,
   type Alert,
 } from "./useAlerts";
+import {
+  appendAlertNotification,
+  MAX_ALERT_NOTIFICATION_HISTORY,
+  createAlertNotificationEntry,
+  isValidAlertNotificationEntry,
+  type AlertNotificationEntry,
+} from "../provider/featureTypes";
 
 function alert(overrides: Partial<Alert> = {}): Alert {
   return {
@@ -235,5 +243,96 @@ describe("advanced public alert helpers", () => {
         condition: "less_than",
       })).body,
     ).toBe("completed candle volume is below 100");
+  });
+});
+
+describe("expiration status", () => {
+  it("derives expired status only for finite past expirations", () => {
+    expect(getAlertStatus(alert({ expiresAt: 500 }), 500)).toBe("expired");
+    expect(getAlertStatus(alert({ expiresAt: 501 }), 500)).toBe("active");
+    expect(getAlertStatus(alert({ expiresAt: null }), Number.MAX_SAFE_INTEGER)).toBe("active");
+  });
+});
+
+describe("renderAlertMessage", () => {
+  it("renders the supported vocabulary deterministically", () => {
+    expect(renderAlertMessage(
+      "{{ticker}} close={{close}} value={{value}} figure={{figure}} time={{time}}",
+      {
+        ticker: "BTCUSDT",
+        close: 1234.5,
+        value: 71.23456,
+        figure: 72.2,
+        time: 0,
+        precision: 2,
+      },
+    )).toBe("BTCUSDT close=1234.5 value=71.23 figure=72.2 time=1970-01-01T00:00:00.000Z");
+  });
+
+  it("uses empty strings for missing values and leaves unsupported placeholders literal", () => {
+    expect(renderAlertMessage(
+      "[{{ticker}}][{{close}}][{{time}}][{{figure}}] {{unknown}} {{constructor}}",
+      { value: 3, precision: 4 },
+    )).toBe("[][][][] {{unknown}} {{constructor}}");
+  });
+});
+
+describe("aggregated alert notifications", () => {
+  const entry = (id: string, timestamp: number): AlertNotificationEntry => ({
+    id,
+    kind: "trigger",
+    alertId: `alert-${id}`,
+    timestamp,
+    title: "Price alert",
+    message: `message ${id}`,
+  });
+
+  it("orders newest first, replaces duplicate ids, and caps persisted history", () => {
+    let entries: AlertNotificationEntry[] = [];
+    for (let index = 0; index < MAX_ALERT_NOTIFICATION_HISTORY + 10; index += 1) {
+      entries = appendAlertNotification(entries, entry(String(index), index));
+    }
+    expect(entries).toHaveLength(MAX_ALERT_NOTIFICATION_HISTORY);
+    expect(entries[0]?.timestamp).toBe(MAX_ALERT_NOTIFICATION_HISTORY + 9);
+    expect(entries.at(-1)?.timestamp).toBe(10);
+
+    const replacement = { ...entry("10", 10), message: "replacement" };
+    const replaced = appendAlertNotification(entries, replacement);
+    expect(replaced).toHaveLength(MAX_ALERT_NOTIFICATION_HISTORY);
+    expect(replaced.filter((item) => item.id === "10")).toHaveLength(1);
+    expect(replaced.find((item) => item.id === "10")?.message).toBe("replacement");
+  });
+
+  it("validates hydrated notification entries strictly", () => {
+    const trigger = { timestamp: 10, value: 101, barTimestamp: 5, direction: "up" as const };
+    const created = createAlertNotificationEntry(alert(), trigger);
+    expect(isValidAlertNotificationEntry(created)).toBe(true);
+    expect(isValidAlertNotificationEntry({ ...created, kind: "other" })).toBe(false);
+    expect(isValidAlertNotificationEntry({ ...created, timestamp: Number.NaN })).toBe(false);
+    expect(isValidAlertNotificationEntry({ ...created, alertId: undefined })).toBe(false);
+    expect(isValidAlertNotificationEntry({ ...created, extra: true })).toBe(false);
+  });
+});
+
+describe("bar-close duplicate suppression", () => {
+  it("suppresses any second trigger on the same bar regardless of direction", () => {
+    const fired = applyAlertTrigger(alert({ evaluation: "bar_close", frequency: "repeating" }), {
+      timestamp: 10,
+      value: 101,
+      barTimestamp: 1000,
+      direction: "up",
+    });
+    expect(isDuplicateAlertTrigger(fired, {
+      timestamp: 20,
+      value: 99,
+      barTimestamp: 1000,
+      direction: "down",
+    })).toBe(true);
+    expect(isDuplicateAlertTrigger(fired, {
+      timestamp: 20,
+      value: 99,
+      barTimestamp: 2000,
+      direction: "down",
+    })).toBe(false);
   });
 });

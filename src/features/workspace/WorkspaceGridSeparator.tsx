@@ -22,6 +22,8 @@ interface WorkspaceGridSeparatorProps {
     delta: number,
   ) => void;
   onKeyboardResize: (separatorIndex: number, delta: number) => void;
+  /** Reset this separator's track axis to evenly sized tracks. */
+  onReset?: () => void;
 }
 
 interface DragState {
@@ -42,6 +44,7 @@ export function WorkspaceGridSeparator({
   separatorSizePx,
   onDragResize,
   onKeyboardResize,
+  onReset,
 }: WorkspaceGridSeparatorProps) {
   const dragRef = useRef<DragState | null>(null);
   const pendingDeltaRef = useRef<number | null>(null);
@@ -157,6 +160,7 @@ export function WorkspaceGridSeparator({
       onPointerUp={handlePointerEnd}
       onPointerCancel={handlePointerEnd}
       onLostPointerCapture={(event) => finishDrag(event.pointerId)}
+      onDoubleClick={() => onReset?.()}
       onKeyDown={handleKeyDown}
       className={cn(
         "group z-20 flex touch-none items-center justify-center bg-transparent outline-none transition-colors select-none hover:bg-primary/10 focus-visible:bg-primary/15 active:bg-primary/15",

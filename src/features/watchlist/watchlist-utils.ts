@@ -1,5 +1,6 @@
 import {
   migrateWatchlistEntries,
+  parseWatchlistEntry,
   watchlistEntryKey,
   type ChartWatchlistEntry,
 } from "@/features/chart/utils/chart-symbol-url";
@@ -536,6 +537,193 @@ export function validateWatchlistImport(input: unknown): WatchlistImportValidati
   return state
     ? { ok: true, state, errors, warnings }
     : { ok: false, state: null, errors, warnings };
+}
+
+
+const KNOWN_WATCHLIST_SOURCES = new Set([
+  "binance",
+  "bybit",
+  "okx",
+  "bitget",
+  "kraken",
+  "hyperliquid",
+  "synthetic",
+]);
+const MAX_SYMBOL_LIST_ROWS = 1_000;
+
+function splitCsvRow(line: string): string[] | null {
+  const delimiter = line.includes("\t") ? "\t" : line.includes(";") ? ";" : ",";
+  const fields: string[] = [];
+  let current = "";
+  let quoted = false;
+  let quoteClosed = false;
+  const pushField = () => {
+    fields.push(current.trim());
+    current = "";
+    quoteClosed = false;
+  };
+
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quoted) {
+      if (char === '"') {
+        if (line[index + 1] === '"') {
+          current += '"';
+          index += 1;
+        } else {
+          quoted = false;
+          quoteClosed = true;
+        }
+      } else {
+        current += char;
+      }
+      continue;
+    }
+
+    if (quoteClosed) {
+      if (char === delimiter) {
+        pushField();
+      } else if (char !== " " && char !== "\t") {
+        return null;
+      }
+      continue;
+    }
+
+    if (char === delimiter) {
+      pushField();
+    } else if (char === '"') {
+      if (current.trim().length > 0) return null;
+      current = "";
+      quoted = true;
+    } else {
+      current += char;
+    }
+  }
+  if (quoted) return null;
+  pushField();
+  return fields;
+}
+
+function parseSymbolListRow(line: string): WatchlistEntry | null | undefined {
+  const collapsed = line.trim();
+  if (!collapsed || collapsed.startsWith("#")) return null;
+  const delimited = /[;,\t]/.test(collapsed);
+  const parsedFields = delimited ? splitCsvRow(collapsed) : collapsed.split(/\s+/).filter(Boolean);
+  if (parsedFields === null) return undefined;
+  const fields = parsedFields;
+  if (fields.length === 0) return null;
+  // Once a row uses a delimiter, the first two structural columns must be
+  // present. Otherwise trailing/leading commas would silently change meaning.
+  if (delimited && (fields.length < 2 || !fields[0] || !fields[1])) return undefined;
+  // Whitespace rows are only unambiguous when an explicit known source is one
+  // of the first two columns; otherwise arbitrary notes cannot be told apart
+  // from malformed multi-word input.
+  if (
+    !delimited &&
+    fields.length > 1 &&
+    !KNOWN_WATCHLIST_SOURCES.has(fields[0].toLowerCase()) &&
+    !KNOWN_WATCHLIST_SOURCES.has(fields[1].toLowerCase())
+  ) {
+    return undefined;
+  }
+
+  const header = fields.map((field) => field.toLowerCase());
+  if (
+    (header[0] === "source" && header[1] === "ticker") ||
+    (header[0] === "ticker" && header[1] === "source") ||
+    header[0] === "symbol"
+  ) {
+    return null;
+  }
+
+  let source = "binance";
+  let tickerField = fields[0];
+  let note = "";
+  let interpretedMultiColumn = false;
+  const noteSeparator = delimited ? ", " : " ";
+  if (fields.length === 1) {
+    const parsed = parseWatchlistEntry(fields[0]);
+    if (parsed) {
+      source = parsed.source;
+      tickerField = parsed.ticker;
+    }
+  } else {
+    const first = normalizeWatchlistSource(fields[0]);
+    const second = normalizeWatchlistSource(fields[1]);
+    const prefixed = parseWatchlistEntry(fields[0]);
+    if (first && KNOWN_WATCHLIST_SOURCES.has(first)) {
+      source = first;
+      tickerField = fields[1];
+      note = fields.slice(2).join(noteSeparator);
+      interpretedMultiColumn = true;
+    } else if (second && KNOWN_WATCHLIST_SOURCES.has(second)) {
+      source = second;
+      tickerField = fields[0];
+      note = fields.slice(2).join(noteSeparator);
+      interpretedMultiColumn = true;
+    } else if (prefixed) {
+      source = prefixed.source;
+      tickerField = prefixed.ticker;
+      note = fields.slice(1).join(noteSeparator);
+      interpretedMultiColumn = true;
+    }
+  }
+  if (fields.length > 1 && !interpretedMultiColumn) return undefined;
+
+  return normalizeWatchlistEntry({ source, ticker: tickerField, note }) ?? undefined;
+}
+
+/**
+ * Parse a plain-text or CSV symbol list. Accepted rows are `BINANCE:BTCUSDT`,
+ * bare `BTCUSDT` (Binance legacy default), `source,ticker[,note]`, or
+ * `ticker,source[,note]`; whitespace rows require an explicit source. Duplicate
+ * symbols are skipped with warnings and malformed rows are strict errors.
+ */
+export function parseWatchlistSymbolListText(text: string): WatchlistImportValidation {
+  const errors: string[] = [];
+  const warnings = ["format:symbol-list"];
+  if (typeof text !== "string" || text.trim().length === 0) {
+    return { ok: false, state: null, errors: ["symbolList:empty"], warnings: [] };
+  }
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length > MAX_SYMBOL_LIST_ROWS) {
+    return { ok: false, state: null, errors: ["symbolList:tooManyRows"], warnings: [] };
+  }
+
+  const entries: WatchlistEntry[] = [];
+  const keys = new Set<string>();
+  for (const [index, line] of lines.entries()) {
+    const parsed = parseSymbolListRow(line);
+    if (parsed == null) {
+      // Comments, blank rows, and headers are structurally empty rows, not errors.
+      if (parsed === null || line.startsWith("#") || /^(source|ticker|symbol)\b/i.test(line)) continue;
+      errors.push(`rows[${index}]:invalidSymbol`);
+      continue;
+    }
+    const key = watchlistEntryKey(parsed);
+    if (keys.has(key)) {
+      warnings.push(`rows[${index}]:duplicate`);
+      continue;
+    }
+    keys.add(key);
+    entries.push(parsed);
+  }
+  if (errors.length > 0) return { ok: false, state: null, errors, warnings };
+  if (entries.length === 0) return { ok: false, state: null, errors: ["symbolList:noSymbols"], warnings };
+  const list = { id: "list-imported", name: "Imported", entries };
+  return {
+    ok: true,
+    state: { version: 1, activeListId: list.id, lists: [list] },
+    errors,
+    warnings,
+  };
+}
+
+/** Parse JSON watchlist exports, falling back to plain text/CSV symbol lists. */
+export function parseWatchlistAnyImport(text: string): WatchlistImportValidation {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return parseWatchlistImport(text);
+  return parseWatchlistSymbolListText(text);
 }
 
 export function parseWatchlistImport(text: string): WatchlistImportValidation {

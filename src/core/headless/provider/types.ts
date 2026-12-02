@@ -10,6 +10,7 @@ import type {
 import type { TerminalPeriod } from "../data/periods";
 import type {
   Alert,
+  AlertNotificationEntry,
   MeasureState,
   ReplayState,
 } from "./featureTypes";
@@ -158,6 +159,11 @@ export interface KlinechartsUIState {
    */
   alerts: Alert[];
   /**
+   * Aggregated browser-local notification-center entries across all alerts.
+   * Persisted separately from alert definitions, newest-first and capped.
+   */
+  alertNotifications: AlertNotificationEntry[];
+  /**
    * Measure-tool state (`useMeasure`). Shared so the toolbar toggle and the
    * result readout panel stay in sync regardless of where each is mounted.
    */
@@ -197,6 +203,8 @@ export type KlinechartsUIAction =
   | { type: "REMOVE_ALERT"; id: string }
   | { type: "CLEAR_ALERTS" }
   | { type: "UPDATE_ALERT"; id: string; updates: Partial<Omit<Alert, "id">> }
+  | { type: "ADD_ALERT_NOTIFICATION"; entry: AlertNotificationEntry }
+  | { type: "CLEAR_ALERT_NOTIFICATIONS" }
   | {
       type: "MARK_ALERT_TRIGGERED";
       ids: string[];

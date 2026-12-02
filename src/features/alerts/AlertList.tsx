@@ -5,6 +5,7 @@ import {
   BellRing,
   ChevronDown,
   ChevronRight,
+  Clock,
   Pencil,
   RotateCcw,
   Trash2,
@@ -47,6 +48,7 @@ function conditionLabelKey(condition: AlertCondition): string {
 }
 
 function StatusIcon({ status }: { status: ReturnType<typeof getAlertStatus> }) {
+  if (status === "expired") return <Clock className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />;
   if (status === "disabled") return <BellOff className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />;
   if (status === "triggered") return <BellRing className="mt-0.5 size-3.5 shrink-0 text-primary" />;
   return <Bell className="mt-0.5 size-3.5 shrink-0 text-info" />;
@@ -60,6 +62,9 @@ export function AlertList({ alerts, onEdit, onToggle, onReset, onDelete }: Alert
   const targetLabel = (alert: Alert): string => {
     const target = alert.target;
     if (target?.type === "indicator") return `${target.indicatorId} · ${target.figureKey}`;
+    if (target?.type === "drawing") {
+      return `${tt("al.targetDrawing", "Drawing line")} · ${target.overlayId.slice(-6)}`;
+    }
     if (target?.type === "candle") {
       const source = target.source === "completed"
         ? tt("al.completedCandle", "Latest completed")
@@ -74,11 +79,13 @@ export function AlertList({ alerts, onEdit, onToggle, onReset, onDelete }: Alert
   };
 
   const statusLabel = (status: ReturnType<typeof getAlertStatus>) =>
-    status === "disabled"
-      ? tt("al.disabled", "Disabled")
-      : status === "triggered"
-        ? tt("al.triggered", "Triggered")
-        : tt("al.active", "Active");
+    status === "expired"
+      ? tt("al.expired", "Expired")
+      : status === "disabled"
+        ? tt("al.disabled", "Disabled")
+        : status === "triggered"
+          ? tt("al.triggered", "Triggered")
+          : tt("al.active", "Active");
 
   const toggleExpanded = (id: string) => {
     setExpanded((current) => {
@@ -124,12 +131,24 @@ export function AlertList({ alerts, onEdit, onToggle, onReset, onDelete }: Alert
                   <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
                     {repeat ? tt("al.repeating", "Repeating") : tt("al.once", "Once")}
                   </Badge>
+                  {alert.evaluation === "bar_close" && (
+                    <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                      {tt("al.barCloseShort", "Bar close")}
+                    </Badge>
+                  )}
+                  {alert.expiresAt != null && (
+                    <Badge variant={status === "expired" ? "muted" : "outline"} className="px-1.5 py-0 text-[10px]">
+                      {status === "expired" ? tt("al.expired", "Expired") : tt("al.expires", "Expires")} {formatAlertTriggerTime(alert.expiresAt)}
+                    </Badge>
+                  )}
                   <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
                     {targetKind === "price"
                       ? tt("al.targetPrice", "Price")
                       : targetKind === "indicator"
                         ? tt("al.targetIndicator", "Indicator")
-                        : targetKind === "volume"
+                        : targetKind === "drawing"
+                          ? tt("al.targetDrawing", "Drawing line")
+                          : targetKind === "volume"
                           ? tt("al.volumeShort", "Volume")
                           : tt("al.percentShort", "Move %")}
                   </Badge>

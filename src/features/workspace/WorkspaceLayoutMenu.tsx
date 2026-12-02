@@ -1,4 +1,5 @@
-import { ChevronDown } from "lucide-react";
+import { useState } from "react";
+import { Archive, ChevronDown, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -6,9 +7,14 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { useChartT } from "@/features/chart/hooks/use-chart-t";
+import { copyTextToClipboard, createCurrentShareUrl } from "@/features/share/share-link";
+import { BackupDialog } from "@/features/backup/BackupDialog";
 import {
   WORKSPACE_LAYOUTS,
   getWorkspaceLayout,
@@ -55,8 +61,23 @@ export function WorkspaceLayoutMenu({
   triggerClassName,
 }: WorkspaceLayoutMenuProps) {
   const activeLayout = getWorkspaceLayout(value);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState("");
+  const { t } = useChartT();
+
+  const copyShareLink = async () => {
+    try {
+      const url = createCurrentShareUrl(window.location.href);
+      if (!url || !(await copyTextToClipboard(url))) throw new Error("clipboard unavailable");
+      setShareFeedback(t("share.copied", { defaultValue: "Share link copied." }));
+    } catch {
+      setShareFeedback(t("share.copyFailed", { defaultValue: "The share link could not be copied." }));
+    }
+    window.setTimeout(() => setShareFeedback(""), 2_500);
+  };
 
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
@@ -96,7 +117,26 @@ export function WorkspaceLayoutMenu({
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onSelect={(event) => {
+            event.preventDefault();
+            void copyShareLink();
+          }}
+        >
+          <Share2 className="size-4" /> {t("share.copyLink", { defaultValue: "Copy share link" })}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setBackupOpen(true)}>
+          <Archive className="size-4" /> {t("backup.menuItem", { defaultValue: "Backup & restore" })}
+        </DropdownMenuItem>
+        {shareFeedback && (
+          <div role="status" className="px-2 py-1.5 text-xs text-muted-foreground">
+            {shareFeedback}
+          </div>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
+    <BackupDialog open={backupOpen} onOpenChange={setBackupOpen} />
+    </>
   );
 }

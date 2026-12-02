@@ -8,7 +8,7 @@ import { useIsChartPhoneLayout } from "@/features/chart/hooks/use-is-chart-phone
 import { applyChartLegendLayout } from "@/features/chart/utils/chart-pane-legend-layout";
 import { cn } from "@/lib/utils";
 
-/** All indicator legends — stacked top-left on the main pane, below the native OHLC readout. */
+/** Main-pane indicator legends — stacked below the native OHLC readout. */
 export function MainIndicatorPaneControls() {
   const { state } = useKlinechartsUI();
   const ind = useIndicators();
@@ -17,14 +17,12 @@ export function MainIndicatorPaneControls() {
   const isPhone = useIsChartPhoneLayout();
 
   const mainNames = ind.activeMainIndicators;
-  const subEntries = Object.entries(ind.activeSubIndicators).filter(([, paneId]) => Boolean(paneId));
-
   useEffect(() => {
     if (!state.chart) return;
     applyChartLegendLayout(state.chart, isPhone);
-  }, [state.chart, state.theme, isPhone, mainNames.length, subEntries.length]);
+  }, [state.chart, state.theme, isPhone, mainNames.length]);
 
-  if (mainNames.length === 0 && subEntries.length === 0) return null;
+  if (mainNames.length === 0) return null;
 
   return (
     <KLineChart.Widget paneId="candle_pane" position="main">
@@ -41,16 +39,6 @@ export function MainIndicatorPaneControls() {
             name={name}
             paneId="candle_pane"
             isMain
-            dataIndex={dataIndex}
-            chart={state.chart}
-          />
-        ))}
-        {subEntries.map(([name, paneId]) => (
-          <IndicatorLegendChip
-            key={`sub-${name}-${paneId}`}
-            name={name}
-            paneId={paneId}
-            isMain={false}
             dataIndex={dataIndex}
             chart={state.chart}
           />

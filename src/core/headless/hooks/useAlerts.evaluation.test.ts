@@ -52,6 +52,7 @@ function evaluate(
     period: input.period ?? { span: 1, type: "minute" },
     previousValue: input.previousValue ?? null,
     readIndicatorValue: input.readIndicatorValue,
+    readDrawingValue: input.readDrawingValue,
   });
 }
 
@@ -340,5 +341,133 @@ describe("overlay line derivation and cross-cell claims", () => {
     expect(claimAlertTrigger(testAlert, trigger)).toBe(true);
     expect(claimAlertTrigger(testAlert, trigger)).toBe(false);
     expect(claimAlertTrigger({ ...testAlert, triggerCount: 1 }, trigger)).toBe(true);
+  });
+});
+
+describe("expiration, bar-close, and drawing-line evaluation", () => {
+  it("validates expiration and evaluation granularity", () => {
+    expect(validateAlertSpec({
+      price: 100,
+      condition: "crossing",
+      evaluation: "bar_close",
+      expiresAt: 1_800_000_000_000,
+    })).toEqual([]);
+    expect(validateAlertSpec({
+      price: 100,
+      condition: "crossing",
+      evaluation: "sometimes",
+    })).toContain("evaluation_invalid");
+    expect(validateAlertSpec({
+      price: 100,
+      condition: "crossing",
+      expiresAt: Number.POSITIVE_INFINITY,
+    })).toContain("expiration_invalid");
+    expect(validateAlertSpec({
+      price: 100,
+      condition: "crossing",
+      expiresAt: null,
+    })).toEqual([]);
+  });
+
+  it("skips expired alerts while open-ended alerts remain evaluable", () => {
+    const bars = minuteBars([99, 101]);
+    const expired = evaluate(
+      alert({ condition: "crossing_up", expiresAt: 100_000 }),
+      bars,
+      { now: 100_000 },
+    );
+    expect(expired.skipped).toBe("expired");
+    expect(expired.trigger).toBeNull();
+
+    const openEnded = evaluate(
+      alert({ condition: "crossing_up", expiresAt: null }),
+      bars,
+      { now: 100_000 },
+    );
+    expect(openEnded.trigger?.direction).toBe("up");
+  });
+
+  it("bar-close granularity evaluates the newest completed bar instead of the forming bar", () => {
+    const bars = [
+      bar(0, 99),
+      bar(60_000, 101),
+      bar(120_000, 50),
+    ];
+    const result = evaluate(
+      alert({ condition: "crossing_up", evaluation: "bar_close" }),
+      bars,
+      { now: 120_000, period: { span: 1, type: "minute" } },
+    );
+    expect(result.trigger?.direction).toBe("up");
+    expect(result.trigger?.barTimestamp).toBe(60_000);
+    expect(result.value).toBe(101);
+  });
+
+  it("bar-close granularity ignores wick touches that retraced before the close", () => {
+    const bars = [
+      bar(0, 99),
+      bar(60_000, 99, { high: 101, low: 98 }),
+    ];
+    const input = { now: 120_000, period: { span: 1, type: "minute" } };
+    expect(
+      evaluate(alert({ condition: "crossing_up", evaluation: "bar_close" }), bars, input).trigger,
+    ).toBeNull();
+    expect(
+      evaluate(alert({ condition: "crossing_up", evaluation: "intrabar" }), bars, input).trigger?.direction,
+    ).toBe("up");
+  });
+
+  it("reads indicator values at the completed bar index for bar-close alerts", () => {
+    const indexes: Array<number | undefined> = [];
+    const result = evaluate(
+      alert({
+        condition: "crossing_up",
+        evaluation: "bar_close",
+        target: { type: "indicator", indicatorId: "RSI", figureKey: "rsi" },
+      }),
+      [bar(0, 1), bar(60_000, 1), bar(120_000, 1)],
+      {
+        now: 120_000,
+        period: { span: 1, type: "minute" },
+        previousValue: 99,
+        readIndicatorValue: (_indicator, _figure, index) => {
+          indexes.push(index);
+          return index === 1 ? 101 : 50;
+        },
+      },
+    );
+    expect(indexes).toEqual([1]);
+    expect(result.trigger?.barTimestamp).toBe(60_000);
+  });
+
+  it("evaluates drawing-line levels dynamically at current and baseline bars", () => {
+    const result = evaluate(
+      alert({
+        condition: "crossing_up",
+        evaluation: "bar_close",
+        target: { type: "drawing", overlayId: "line-1" },
+      }),
+      [bar(0, 99), bar(60_000, 101), bar(120_000, 50)],
+      {
+        now: 120_000,
+        period: { span: 1, type: "minute" },
+        readDrawingValue: (_id, timestamp) => (timestamp === 0 ? 100 : timestamp === 60_000 ? 100 : 0),
+      },
+    );
+    expect(result.trigger?.direction).toBe("up");
+    expect(result.baseline).toBe(99);
+  });
+
+  it("does not fire a drawing-line alert when its drawing is missing", () => {
+    const result = evaluate(
+      alert({
+        condition: "crossing_up",
+        target: { type: "drawing", overlayId: "missing" },
+      }),
+      minuteBars([99, 101]),
+      { readDrawingValue: () => null },
+    );
+    expect(result.skipped).toBe("no_data");
+    expect(result.trigger).toBeNull();
   });
 });

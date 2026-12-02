@@ -112,7 +112,7 @@ export function TerminalActionsProvider({ children }: { children: React.ReactNod
   const { capture } = useScreenshot();
   const { toggleTheme } = useKlinechartsUITheme();
   const { toggle: toggleFullscreen } = useFullscreen();
-  const { exportAll } = useDataExport();
+  const { exportAll, exportVisible } = useDataExport();
   const { startReplay } = useReplay();
   const { startMeasure } = useMeasure();
 
@@ -196,11 +196,15 @@ export function TerminalActionsProvider({ children }: { children: React.ReactNod
       { id: "replay", label: t("tools.replay"), run: startReplay },
       { id: "screenshot", label: t("cmd.screenshot"), run: screenshot },
       { id: "export-csv", label: t("cmd.exportCsvFull"), hint: "CSV", run: () => exportAll("csv") },
+      { id: "export-tsv", label: t("cmd.exportTsvFull"), hint: "TSV", run: () => exportAll("tsv") },
       { id: "export-json", label: t("cmd.exportJsonFull"), hint: "JSON", run: () => exportAll("json") },
+      { id: "export-visible-csv", label: t("cmd.exportCsvVisible"), hint: "CSV", run: () => exportVisible("csv") },
+      { id: "export-visible-tsv", label: t("cmd.exportTsvVisible"), hint: "TSV", run: () => exportVisible("tsv") },
+      { id: "export-visible-json", label: t("cmd.exportJsonVisible"), hint: "JSON", run: () => exportVisible("json") },
       { id: "theme", label: t("cmd.theme"), run: toggleTheme },
       { id: "fullscreen", label: t("toolbar.fullscreen"), run: toggleFullscreen },
     ],
-    [t, open, screenshot, startMeasure, startReplay, exportAll, toggleTheme, toggleFullscreen],
+    [t, open, screenshot, startMeasure, startReplay, exportAll, exportVisible, toggleTheme, toggleFullscreen],
   );
 
   // Ctrl/Cmd+K opens the command palette.

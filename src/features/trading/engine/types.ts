@@ -123,6 +123,14 @@ export type PaperOrderInput =
   | TakeProfitLimitPaperOrderInput
   | TrailingStopMarketPaperOrderInput;
 
+export interface PaperOrderModifyPatch {
+  readonly quantity?: number;
+  readonly limitPrice?: number;
+  readonly triggerPrice?: number;
+  readonly trailingAmount?: number | null;
+  readonly trailingPercent?: number | null;
+}
+
 export interface PaperTradingOrder {
   readonly id: string;
   readonly symbol: string;

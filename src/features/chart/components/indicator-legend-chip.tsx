@@ -121,7 +121,7 @@ export function IndicatorLegendChip({
         <Tooltip content={visible ? t("ind.hide") : t("ind.show")}>
           <button
             type="button"
-            className="flex size-3.5 items-center justify-center rounded-sm bg-background/80 text-[#76808F] hover:bg-accent/60 hover:text-foreground dark:text-[#929AA5]"
+            className="flex size-6 items-center justify-center rounded-sm bg-background/80 text-[#76808F] hover:bg-accent/60 hover:text-foreground dark:text-[#929AA5]"
             aria-label={visible ? t("ind.hide") : t("ind.show")}
             onClick={toggleVisible}
           >
@@ -133,7 +133,7 @@ export function IndicatorLegendChip({
           <IndicatorParamsPopover
             name={name}
             paneId={paneId}
-            triggerClassName="size-3.5 bg-background/80 hover:bg-accent/60"
+            triggerClassName="size-6 bg-background/80 hover:bg-accent/60"
             onApply={(pid, values) => ind.updateIndicatorParams(name, pid, values)}
           />
         ) : null}
@@ -141,7 +141,7 @@ export function IndicatorLegendChip({
         <Tooltip content={t("ind.remove")}>
           <button
             type="button"
-            className="flex size-3.5 items-center justify-center rounded-sm bg-background/80 text-[#76808F] hover:bg-destructive/10 hover:text-destructive dark:text-[#929AA5]"
+            className="flex size-6 items-center justify-center rounded-sm bg-background/80 text-[#76808F] hover:bg-destructive/10 hover:text-destructive dark:text-[#929AA5]"
             aria-label={t("ind.remove")}
             onClick={remove}
           >

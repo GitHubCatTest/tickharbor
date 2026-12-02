@@ -1,4 +1,5 @@
 export { AlertCenter } from "./AlertCenter";
+export { NotificationCenter } from "./NotificationCenter";
 export {
   filterAlerts,
   formatAlertObservedValue,

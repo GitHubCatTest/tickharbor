@@ -32,7 +32,7 @@ import {
   normalizeWatchlistEntry,
   normalizeWatchlistSource,
   normalizeWatchlistTicker,
-  parseWatchlistImport,
+  parseWatchlistAnyImport,
   serializeWatchlistsState,
   watchlistEntryExists,
   watchlistExportFilename,
@@ -153,7 +153,7 @@ export function WatchlistPanel() {
     }
 
     try {
-      const result = parseWatchlistImport(await file.text());
+      const result = parseWatchlistAnyImport(await file.text());
       if (!result.ok || !result.state) {
         setNotice(t("wl.importInvalid"));
         return;
@@ -224,7 +224,7 @@ export function WatchlistPanel() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json,application/json"
+        accept=".json,.txt,.csv,.tsv,application/json,text/plain,text/csv,text/tab-separated-values"
         className="hidden"
         onChange={(event) => void importWatchlistFile(event)}
       />

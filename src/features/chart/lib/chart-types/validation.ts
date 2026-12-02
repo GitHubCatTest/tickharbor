@@ -100,6 +100,63 @@ export function normalizeAdvancedChartTypeConfigs(value: unknown): AdvancedChart
   };
 }
 
+
+function strictRecord(value: unknown, allowedKeys: readonly string[]): Record<string, unknown> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  const allowed = new Set(allowedKeys);
+  if (keys.length !== allowedKeys.length || keys.some((key) => !allowed.has(key))) return null;
+  return record;
+}
+
+function strictPositiveNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function strictPositiveInteger(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+/**
+ * Strict interchange validation for shared/imported chart-type configs. Unlike
+ * normalizeAdvancedChartTypeConfigs (which repairs browser-local state), this
+ * never silently replaces malformed or omitted values with defaults.
+ */
+export function parseStrictAdvancedChartTypeConfigs(value: unknown): AdvancedChartTypeConfigs | null {
+  const root = strictRecord(value, ["renko", "line_break", "kagi", "point_figure"]);
+  if (!root) return null;
+  const renko = strictRecord(root.renko, ["boxSize", "reversalAmount"]);
+  const lineBreak = strictRecord(root.line_break, ["reversalAmount"]);
+  const kagi = strictRecord(root.kagi, ["reversalAmount"]);
+  const pointFigure = strictRecord(root.point_figure, ["boxSize", "reversalAmount"]);
+  if (!renko || !lineBreak || !kagi || !pointFigure) return null;
+
+  const renkoBoxSize = strictPositiveNumber(renko.boxSize);
+  const renkoReversal = strictPositiveInteger(renko.reversalAmount);
+  const lineBreakReversal = strictPositiveInteger(lineBreak.reversalAmount);
+  const kagiReversal = strictPositiveNumber(kagi.reversalAmount);
+  const pointFigureBoxSize = strictPositiveNumber(pointFigure.boxSize);
+  const pointFigureReversal = strictPositiveInteger(pointFigure.reversalAmount);
+  if (
+    renkoBoxSize === null ||
+    renkoReversal === null ||
+    lineBreakReversal === null ||
+    kagiReversal === null ||
+    pointFigureBoxSize === null ||
+    pointFigureReversal === null
+  ) {
+    return null;
+  }
+
+  return {
+    renko: { boxSize: renkoBoxSize, reversalAmount: renkoReversal },
+    line_break: { reversalAmount: lineBreakReversal },
+    kagi: { reversalAmount: kagiReversal },
+    point_figure: { boxSize: pointFigureBoxSize, reversalAmount: pointFigureReversal },
+  };
+}
+
 export function assertValidSourceBar(bar: KLineData): void {
   if (!bar || typeof bar !== "object") {
     throw new ChartTypeValidationError("source bar must be an object");

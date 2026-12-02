@@ -33,6 +33,7 @@ export type {
 export {
   ChartTypeValidationError,
   normalizeAdvancedChartTypeConfigs,
+  parseStrictAdvancedChartTypeConfigs,
   validateAdvancedChartTypeConfigs,
 } from "./validation";
 export { createChartTypeTransformer } from "./factory";

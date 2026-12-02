@@ -8,28 +8,20 @@ import { useChartDrawingTools } from "@/features/chart/context/chart-drawing-too
 import { cn, formatPercent } from "@/lib/utils";
 import { drawToolLabel } from "@/features/chart/utils/draw-tool-label";
 import { useChartCandleTypes } from "@/features/chart/hooks/use-chart-candle-types";
+import { formatStatusClock } from "./status-clock";
 
 /** Live clock in the chart's selected timezone. */
 function Clock({ timeZone }: { timeZone: string }) {
+  const { i18n } = useChartT();
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
-  let text: string;
-  try {
-    text = new Intl.DateTimeFormat("ru-RU", {
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      timeZone,
-    }).format(now);
-  } catch {
-    text = now.toLocaleTimeString("ru-RU");
-  }
+  const formatted = formatStatusClock(now, timeZone, i18n.resolvedLanguage || i18n.language);
   return (
-    <span className="font-mono tabular-nums" title={timeZone}>
-      {text} <span className="text-muted-foreground/60">UTC</span>
+    <span className="font-mono tabular-nums" title={formatted.resolvedTimeZone}>
+      {formatted.time} <span className="text-muted-foreground/60">{formatted.zone}</span>
     </span>
   );
 }

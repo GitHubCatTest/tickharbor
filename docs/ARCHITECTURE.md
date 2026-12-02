@@ -197,7 +197,7 @@ Use `KlinechartsUIProvider`, headless hooks, and the React KLineChart bridge dir
 
 - The standalone app has no TickHarbor backend and no embedded API credential.
 - Public exchange responses are untrusted input and must be validated and normalized before rendering or persistence.
-- The terminal does not execute live orders. Visual order lines and journal drafts are local UI artifacts unless an integrator explicitly connects them to an execution system.
+- The terminal does not execute live orders. Paper order lines and positions are local simulation artifacts; journal drafts remain local UI artifacts unless an integrator explicitly connects them to an execution system.
 - Integrators who add execution or private data access are responsible for credential handling, user consent, exchange terms, and a backend security design.
 - Browser storage is not confidential storage. Do not persist private keys, exchange secrets, access tokens, or sensitive trading credentials through the chart persistence helpers.
 

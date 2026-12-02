@@ -9,7 +9,9 @@ import {
   moveWatchlistEntry,
   normalizeWatchlistEntry,
   normalizeWatchlistsState,
+  parseWatchlistAnyImport,
   parseWatchlistImport,
+  parseWatchlistSymbolListText,
   removeWatchlistEntry,
   removeWatchlistList,
   renameWatchlistList,
@@ -305,4 +307,61 @@ describe("watchlist import/export validation", () => {
     expect(duplicateName.ok).toBe(false);
     expect(duplicateName.errors.join(",")).toContain("duplicateName");
   });
+  it("imports CSV rows with source/ticker order inference, notes, and duplicate warnings", () => {
+    const result = parseWatchlistSymbolListText(
+      "source,ticker,note\nbinance,BTCUSDT,major\nETHUSDT,bybit,watch\nbinance,btcusdt,duplicate",
+    );
+    expect(result.ok).toBe(true);
+    expect(result.state?.lists[0].entries).toEqual([
+      entry("BTCUSDT", "binance", "major"),
+      entry("ETHUSDT", "bybit", "watch"),
+    ]);
+    expect(result.warnings.join(",")).toContain("duplicate");
+  });
+
+  it("imports plain text symbols and source-prefixed symbols", () => {
+    const result = parseWatchlistAnyImport("BTCUSDT\nBYBIT:ETHUSDT\n# comment");
+    expect(result.ok).toBe(true);
+    expect(result.state?.lists[0].entries.map((item) => `${item.source}:${item.ticker}`)).toEqual([
+      "binance:BTCUSDT",
+      "bybit:ETHUSDT",
+    ]);
+    expect(result.warnings).toContain("format:symbol-list");
+  });
+
+  it("imports quoted CSV notes and explicit-source whitespace rows", () => {
+    const result = parseWatchlistSymbolListText(
+      'source,ticker,note\n"binance","SOLUSDT","quoted, note"\nkraken XRPUSDT whitespace note',
+    );
+    expect(result.ok).toBe(true);
+    expect(result.state?.lists[0].entries).toEqual([
+      entry("SOLUSDT", "binance", "quoted, note"),
+      entry("XRPUSDT", "kraken", "whitespace note"),
+    ]);
+  });
+
+  it("rejects malformed CSV structure and unbalanced quotes", () => {
+    expect(parseWatchlistSymbolListText("BTCUSDT,").ok).toBe(false);
+    expect(parseWatchlistSymbolListText('"binance,BTCUSDT').ok).toBe(false);
+  });
+
+
+  it("does not invent exchange names from comma-separated bare tickers", () => {
+    const result = parseWatchlistSymbolListText("BTCUSDT,ETHUSDT");
+    expect(result.ok).toBe(false);
+  });
+
+
+  it("enforces the plain-text symbol-list row limit", () => {
+    const result = parseWatchlistSymbolListText(Array.from({ length: 1_001 }, (_, index) => `S${index}USDT`).join("\n"));
+    expect(result.ok).toBe(false);
+    expect(result.errors).toContain("symbolList:tooManyRows");
+  });
+
+  it("strictly rejects malformed symbol-list rows", () => {
+    const result = parseWatchlistSymbolListText("BTCUSDT\nnot valid symbol!");
+    expect(result.ok).toBe(false);
+    expect(result.errors.join(",")).toContain("invalidSymbol");
+  });
+
 });

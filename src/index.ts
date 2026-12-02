@@ -35,6 +35,18 @@ export {
   type ChartJournalTradeDialogProps,
 } from "./features/chart/components/ChartJournalTradeDialog"
 
+export * from "./features/trading/engine"
+export * from "./features/trading/execution"
+export {
+  createPaperTradingAccount,
+  getSharedPaperTradingAccount,
+  usePaperTradingAccount,
+  usePaperTradingEngine,
+  usePaperTradingState,
+  type PaperTradingAccount,
+  type SharedPaperTradingAccountOptions,
+} from "./features/trading/hooks"
+
 // Datafeeds
 export {
   datafeed,

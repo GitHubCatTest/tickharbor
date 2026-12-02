@@ -10,7 +10,13 @@ import {
 } from "@/core/headless/provider/featureTypes";
 
 export type AlertStatusFilter = "all" | AlertStatus;
-export type AlertTargetFilter = "all" | "price" | "indicator" | "percent_move" | "volume";
+export type AlertTargetFilter =
+  | "all"
+  | "price"
+  | "indicator"
+  | "drawing"
+  | "percent_move"
+  | "volume";
 
 export function alertMatchesStatus(alert: Alert, filter: AlertStatusFilter): boolean {
   return filter === "all" || getAlertStatus(alert) === filter;
@@ -23,6 +29,7 @@ export function alertMatchesTarget(alert: Alert, filter: AlertTargetFilter): boo
 function searchableTargetText(target: AlertTarget | undefined): string {
   if (!target || target.type === "price") return "price";
   if (target.type === "indicator") return `${target.indicatorId} ${target.figureKey} indicator`;
+  if (target.type === "drawing") return `${target.overlayId} drawing horizontal trend line`;
   return `${target.source} ${target.metric} candle percent move volume`;
 }
 

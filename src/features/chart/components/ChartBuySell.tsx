@@ -1,5 +1,5 @@
-import { useState, useCallback } from "react";
-import { useOrderLines, useKlinechartsUI } from "@/core/headless";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useOrderLines, useKlinechartsUI, type OrderLineOptions } from "@/core/headless";
 import { useLivePrice } from "@/features/chart/hooks/use-live-price";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import {
@@ -7,6 +7,14 @@ import {
   type ChartJournalTradeDraft,
 } from "@/features/chart/components/ChartJournalTradeDialog";
 import { cn, formatPrice } from "@/lib/utils";
+import {
+  buildPaperBracketOrderPlan,
+  executionOrderLineKind,
+  executionOrderLinePrice,
+  executionOrderModifyPatchAtPrice,
+  submitPaperBracketOrderPlan,
+} from "@/features/trading/execution";
+import { usePaperTradingAccount } from "@/features/trading/hooks/use-paper-trading-account";
 import {
   ChevronUp,
   ChevronDown,
@@ -37,6 +45,26 @@ function calcRR(
   return { rr, slPips, tpPips };
 }
 
+function parseOptionalPrice(value: string): number | undefined {
+  return value.trim() === "" ? undefined : Number(value);
+}
+
+function formatQuantity(quantity: number): string {
+  return quantity.toLocaleString(undefined, { maximumFractionDigits: 8 });
+}
+
+function createChartOcoGroupId(): string {
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  return `chart-oco-${random}`;
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
 /**
  * Floating Trade Panel (top-right of the chart, when Trade Mode is active).
  * Shows Sell/Buy with collapsible Lot, SL, TP inputs and auto-calculated R/R.
@@ -45,62 +73,226 @@ export function ChartBuySell() {
   const { t } = useChartT();
   const { state } = useKlinechartsUI();
   const { last } = useLivePrice();
-  const { createOrderLine, removeOrderLine } = useOrderLines();
+  const { createOrderLine, updateOrderLine, removeOrderLine } = useOrderLines();
+  const { adapter, state: paperState } = usePaperTradingAccount();
   const [expanded, setExpanded] = useState(false);
   const [inputs, setInputs] = useState<TradeInputs>({ lots: "0.01", sl: "", tp: "" });
-  const [activeLines, setActiveLines] = useState<string[]>([]);
   const [journalOpen, setJournalOpen] = useState(false);
   const [journalDraft, setJournalDraft] = useState<ChartJournalTradeDraft | null>(null);
   const [lastSide, setLastSide] = useState<"buy" | "sell">("buy");
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const renderedLinesRef = useRef<Map<string, string>>(new Map());
+
+  const symbol = state.symbol?.ticker?.trim().toUpperCase() ?? "";
+  const canTrade = adapter.capabilities.marketOrders && symbol.length > 0;
+
+  useEffect(() => {
+    if (!symbol || last == null || !Number.isFinite(last) || last <= 0) return;
+    void adapter
+      .processMarketPrice(symbol, last, { source: "chart-buy-sell" })
+      .catch((error) => setFeedback(errorMessage(error, t("trade.paperOrderFailed"))));
+  }, [adapter, last, symbol, t]);
+
+  const openSymbolOrders = useMemo(
+    () =>
+      paperState.orders.filter(
+        (order) => order.status === "open" && order.symbol === symbol,
+      ),
+    [paperState.orders, symbol],
+  );
+  const symbolPositions = useMemo(
+    () => paperState.positions.filter((position) => position.symbol === symbol),
+    [paperState.positions, symbol],
+  );
+
+  useEffect(() => {
+    const desired = new Map<string, { options: OrderLineOptions; signature: string }>();
+
+    for (const position of symbolPositions) {
+      const id = `paper-position-${position.symbol}`;
+      const sideLabel = position.side === "long" ? t("trade.buy") : t("trade.sell");
+      const text = t("trade.paperPositionLine", {
+        side: sideLabel,
+        quantity: formatQuantity(position.quantity),
+        price: formatPrice(position.averageEntryPrice),
+      });
+      const options: OrderLineOptions = {
+        id,
+        price: position.averageEntryPrice,
+        draggable: false,
+        color: position.side === "long" ? "#26a69a" : "#ef5350",
+        text,
+        line: { width: 2, style: "solid" },
+      };
+      desired.set(id, {
+        options,
+        signature: JSON.stringify({
+          price: options.price,
+          color: options.color,
+          text,
+          draggable: false,
+        }),
+      });
+    }
+
+    for (const order of openSymbolOrders) {
+      const price = executionOrderLinePrice(order);
+      if (price == null) continue;
+      const id = `paper-order-${order.id}`;
+      const kind = executionOrderLineKind(order);
+      const label =
+        kind === "sl" ? "SL" : kind === "tp" ? "TP" : order.side.toUpperCase();
+      const text = t("trade.paperOrderLine", {
+        label,
+        side: order.side.toUpperCase(),
+        quantity: formatQuantity(order.quantity),
+        price: formatPrice(price),
+      });
+      const patchAt = (nextPrice: number) => executionOrderModifyPatchAtPrice(order, nextPrice);
+      const draggable =
+        adapter.capabilities.modifyOrder && patchAt(price) != null;
+      const options: OrderLineOptions = {
+        id,
+        price,
+        draggable,
+        color:
+          kind === "sl"
+            ? "#ef5350"
+            : kind === "tp"
+              ? "#26a69a"
+              : order.side === "buy"
+                ? "#26a69a"
+                : "#ef5350",
+        text,
+        line: {
+          width: kind === "order" ? 2 : 1,
+          style: order.triggeredAt != null || kind === "order" ? "solid" : "dashed",
+        },
+        onPriceChange: draggable
+          ? (nextPrice) => {
+              const patch = executionOrderModifyPatchAtPrice(order, nextPrice);
+              if (!patch) return;
+              void adapter
+                .modifyOrder(order.id, patch, {
+                  markPrice: last ?? undefined,
+                  source: "chart-order-line",
+                })
+                .catch((error) =>
+                  setFeedback(errorMessage(error, t("trade.paperOrderFailed"))),
+                );
+            }
+          : undefined,
+      };
+      desired.set(id, {
+        options,
+        signature: JSON.stringify({
+          price,
+          color: options.color,
+          text,
+          draggable,
+          style: options.line?.style,
+          width: options.line?.width,
+        }),
+      });
+    }
+
+    const rendered = renderedLinesRef.current;
+    for (const [id] of rendered) {
+      if (!desired.has(id)) {
+        removeOrderLine(id);
+        rendered.delete(id);
+      }
+    }
+    for (const [id, line] of desired) {
+      if (rendered.has(id)) {
+        if (rendered.get(id) !== line.signature) {
+          updateOrderLine(id, line.options);
+          rendered.set(id, line.signature);
+        } else if (line.options.onPriceChange) {
+          updateOrderLine(id, { onPriceChange: line.options.onPriceChange });
+        }
+      } else {
+        const created = createOrderLine(line.options);
+        if (created) rendered.set(id, line.signature);
+      }
+    }
+  }, [
+    adapter,
+    createOrderLine,
+    last,
+    openSymbolOrders,
+    removeOrderLine,
+    symbolPositions,
+    t,
+    updateOrderLine,
+  ]);
 
   const setField = (field: keyof TradeInputs, value: string) =>
     setInputs((prev) => ({ ...prev, [field]: value }));
 
-  const removeAllActive = useCallback(() => {
-    activeLines.forEach((id) => removeOrderLine(id));
-    setActiveLines([]);
-  }, [activeLines, removeOrderLine]);
+  const place = async (direction: "long" | "short") => {
+    if (last == null || !symbol || submitting) return;
+    setLastSide(direction === "long" ? "buy" : "sell");
+    setFeedback(null);
 
-  const place = (side: "long" | "short") => {
-    if (last == null) return;
-    setLastSide(side === "long" ? "buy" : "sell");
-    const newIds: string[] = [];
-
-    const entryId = createOrderLine({
-      price: last,
-      draggable: false,
-      color: side === "long" ? "#26a69a" : "#ef5350",
-      text: `${side === "long" ? t("trade.buy") : t("trade.sell")} @ ${formatPrice(last)}`,
-      line: { width: 2, style: "solid" },
-    });
-    if (entryId) newIds.push(entryId);
-
-    const slVal = parseFloat(inputs.sl);
-    if (Number.isFinite(slVal)) {
-      const slId = createOrderLine({
-        price: slVal,
-        draggable: true,
-        color: "#ef5350",
-        text: `SL @ ${formatPrice(slVal)}`,
-        line: { width: 1, style: "dashed" },
-      });
-      if (slId) newIds.push(slId);
+    const ticket = {
+      symbol,
+      direction,
+      quantity: Number(inputs.lots),
+      entryPrice: last,
+      stopLoss: parseOptionalPrice(inputs.sl),
+      takeProfit: parseOptionalPrice(inputs.tp),
+      ocoGroupId: createChartOcoGroupId(),
+    };
+    const { plan, issues } = buildPaperBracketOrderPlan(ticket);
+    if (!plan) {
+      setFeedback(issues[0]?.message ?? t("trade.paperOrderInvalid"));
+      return;
     }
 
-    const tpVal = parseFloat(inputs.tp);
-    if (Number.isFinite(tpVal)) {
-      const tpId = createOrderLine({
-        price: tpVal,
-        draggable: true,
-        color: "#26a69a",
-        text: `TP @ ${formatPrice(tpVal)}`,
-        line: { width: 1, style: "dashed" },
+    setSubmitting(true);
+    try {
+      const result = await submitPaperBracketOrderPlan(adapter, plan, {
+        markPrice: last,
+        source: "chart-buy-sell",
       });
-      if (tpId) newIds.push(tpId);
+      if (!result.complete) {
+        setFeedback(result.entry.rejectionReason ?? t("trade.paperOrderRejected"));
+      } else {
+        setFeedback(
+          result.childOrders.length > 0
+            ? t("trade.paperBracketSubmitted")
+            : t("trade.paperOrderSubmitted"),
+        );
+      }
+    } catch (error) {
+      setFeedback(errorMessage(error, t("trade.paperOrderFailed")));
+    } finally {
+      setSubmitting(false);
     }
-
-    setActiveLines((prev) => [...prev, ...newIds]);
   };
+
+  const cancelOpenOrders = useCallback(async () => {
+    if (!adapter.capabilities.cancelOrder || submitting) return;
+    setSubmitting(true);
+    setFeedback(null);
+    try {
+      for (const order of openSymbolOrders) {
+        try {
+          await adapter.cancelOrder(order.id, { source: "chart-buy-sell" });
+        } catch (error) {
+          const current = adapter.listOrders().find((candidate) => candidate.id === order.id);
+          if (current?.status === "open") throw error;
+        }
+      }
+      setFeedback(t("trade.paperOrdersCancelled"));
+    } catch (error) {
+      setFeedback(errorMessage(error, t("trade.paperOrderFailed")));
+    } finally {
+      setSubmitting(false);
+    }
+  }, [adapter, openSymbolOrders, submitting, t]);
 
   const openJournal = () => {
     if (last == null || !state.symbol?.ticker) return;
@@ -121,16 +313,29 @@ export function ChartBuySell() {
 
   const price = formatPrice(last);
   const { rr, slPips, tpPips } = calcRR(last, inputs.sl, inputs.tp);
+  const ticketIssues = useMemo(() => {
+    if (last == null || !symbol) return [];
+    return buildPaperBracketOrderPlan({
+      symbol,
+      direction: lastSide === "buy" ? "long" : "short",
+      quantity: Number(inputs.lots),
+      entryPrice: last,
+      stopLoss: parseOptionalPrice(inputs.sl),
+      takeProfit: parseOptionalPrice(inputs.tp),
+    }).issues;
+  }, [inputs.lots, inputs.sl, inputs.tp, last, lastSide, symbol]);
 
   return (
     <>
       <div className="pointer-events-auto absolute right-2 top-2 z-20 flex flex-col items-end gap-1">
         <div className="flex items-stretch gap-px shadow-lg">
           <button
-            onClick={() => place("short")}
+            onClick={() => void place("short")}
+            disabled={submitting || last == null || !canTrade}
             className={cn(
               "rounded-l-md flex cursor-pointer flex-col items-start px-3 py-1.5 text-start transition-all",
               "bg-background border border-bear/50 hover:bg-bear/15 hover:border-bear",
+              "disabled:cursor-not-allowed disabled:opacity-60",
             )}
           >
             <span className="text-[10px] uppercase text-bear font-bold tracking-wider">
@@ -156,10 +361,12 @@ export function ChartBuySell() {
           </button>
 
           <button
-            onClick={() => place("long")}
+            onClick={() => void place("long")}
+            disabled={submitting || last == null || !canTrade}
             className={cn(
               "rounded-r-md flex cursor-pointer flex-col items-end px-3 py-1.5 text-end transition-all",
               "bg-background border border-bull/50 hover:bg-bull/15 hover:border-bull",
+              "disabled:cursor-not-allowed disabled:opacity-60",
             )}
           >
             <span className="text-[10px] uppercase text-bull font-bold tracking-wider">
@@ -240,6 +447,18 @@ export function ChartBuySell() {
               </div>
             )}
 
+            {ticketIssues.length > 0 && (
+              <p className="rounded-sm border border-bear/30 bg-bear/10 px-2 py-1 text-[11px] text-bear">
+                {ticketIssues[0].message}
+              </p>
+            )}
+
+            {feedback && (
+              <p className="rounded-sm border border-border bg-muted/50 px-2 py-1 text-[11px] text-muted-foreground">
+                {feedback}
+              </p>
+            )}
+
             {last != null && (
               <button
                 type="button"
@@ -251,13 +470,15 @@ export function ChartBuySell() {
               </button>
             )}
 
-            {activeLines.length > 0 && (
+            {openSymbolOrders.length > 0 && adapter.capabilities.cancelOrder && (
               <button
-                onClick={removeAllActive}
-                className="mt-1 flex items-center justify-center gap-1 rounded border border-border px-2 py-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                type="button"
+                disabled={submitting}
+                onClick={() => void cancelOpenOrders()}
+                className="mt-1 flex items-center justify-center gap-1 rounded border border-border px-2 py-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <X className="size-3" />
-                {t("trade.clearLines", { count: activeLines.length })}
+                {t("trade.cancelPaperOrders", { count: openSymbolOrders.length })}
               </button>
             )}
           </div>

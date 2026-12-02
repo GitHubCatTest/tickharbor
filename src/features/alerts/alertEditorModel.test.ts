@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildAlertSpec, createAlertDraft, type AlertDraft } from "./alertEditorModel";
+import {
+  buildAlertSpec,
+  createAlertDraft,
+  formatAlertExpirationInput,
+  parseAlertExpirationInput,
+  type AlertDraft,
+} from "./alertEditorModel";
 import type { Alert } from "@/core/headless/provider/featureTypes";
 
 function draft(overrides: Partial<AlertDraft> = {}): AlertDraft {
@@ -11,9 +17,12 @@ function draft(overrides: Partial<AlertDraft> = {}): AlertDraft {
     channelUpper: "",
     indicatorId: "",
     figureKey: "",
+    drawingOverlayId: "",
     candleSource: "live",
     lookbackBars: "1",
     frequency: "once",
+    evaluation: "intrabar",
+    expiresAtLocal: "",
     enabled: true,
     message: "",
     ...overrides,
@@ -126,5 +135,44 @@ describe("buildAlertSpec", () => {
     expect(buildAlertSpec(draft({ targetKind: "volume", threshold: "-1" })).ok).toBe(false);
     expect(buildAlertSpec(draft({ threshold: "" })).ok).toBe(false);
     expect(buildAlertSpec(draft({ threshold: "Infinity" })).ok).toBe(false);
+  });
+});
+
+
+describe("expiration and drawing editor fields", () => {
+  it("parses an empty expiration as open-ended and round-trips datetime-local input", () => {
+    expect(parseAlertExpirationInput("")).toBeNull();
+    const timestamp = new Date(2027, 0, 2, 3, 4, 0, 0).getTime();
+    const formatted = formatAlertExpirationInput(timestamp);
+    expect(formatted).toMatch(/^2027-01-02T\d{2}:\d{2}$/);
+    expect(parseAlertExpirationInput(formatted)).toBe(timestamp);
+    expect(Number.isNaN(parseAlertExpirationInput("not-a-date"))).toBe(true);
+  });
+
+  it("builds drawing-line targets without requiring a redundant manual threshold", () => {
+    const result = buildAlertSpec(draft({
+      targetKind: "drawing",
+      threshold: "",
+      drawingOverlayId: "overlay_123",
+      evaluation: "bar_close",
+    }));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.spec.target).toEqual({ type: "drawing", overlayId: "overlay_123" });
+      expect(result.spec.evaluation).toBe("bar_close");
+      expect(result.spec.expiresAt).toBeNull();
+    }
+  });
+
+  it("requires a drawing selection and rejects invalid expiration input", () => {
+    const missing = buildAlertSpec(draft({ targetKind: "drawing", threshold: "" }));
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.errors).toContain("drawing_required");
+
+    const invalidExpiration = buildAlertSpec(draft({ expiresAtLocal: "not-a-date" }));
+    expect(invalidExpiration.ok).toBe(false);
+    if (!invalidExpiration.ok) {
+      expect(invalidExpiration.errors).toContain("expiration_invalid");
+    }
   });
 });

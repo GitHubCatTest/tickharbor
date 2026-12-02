@@ -133,6 +133,8 @@ export function AlertCenter({ initialPrice }: AlertCenterProps) {
         definition.target,
         {
           frequency: definition.frequency,
+          evaluation: definition.evaluation,
+          expiresAt: definition.expiresAt,
           enabled: definition.enabled,
           channel: definition.channel,
         },
@@ -208,6 +210,7 @@ export function AlertCenter({ initialPrice }: AlertCenterProps) {
           <option value="active" className="bg-popover">{tt("al.active", "Active")}</option>
           <option value="triggered" className="bg-popover">{tt("al.triggered", "Triggered")}</option>
           <option value="disabled" className="bg-popover">{tt("al.disabled", "Disabled")}</option>
+          <option value="expired" className="bg-popover">{tt("al.expired", "Expired")}</option>
         </select>
         <select
           value={targetFilter}
@@ -218,6 +221,7 @@ export function AlertCenter({ initialPrice }: AlertCenterProps) {
           <option value="all" className="bg-popover">{tt("al.allTargets", "All targets")}</option>
           <option value="price" className="bg-popover">{tt("al.targetPrice", "Price")}</option>
           <option value="indicator" className="bg-popover">{tt("al.targetIndicator", "Indicator")}</option>
+          <option value="drawing" className="bg-popover">{tt("al.targetDrawing", "Drawing line")}</option>
           <option value="percent_move" className="bg-popover">{tt("al.targetPercentMove", "Candle move %")}</option>
           <option value="volume" className="bg-popover">{tt("al.targetVolume", "Candle volume")}</option>
         </select>

@@ -418,13 +418,20 @@ export interface UseScriptEditorReturn {
  *
  * Must return an array of objects, one per candle. Each key = one chart series.
  */
-export function useScriptEditor(): UseScriptEditorReturn {
+export interface ScriptEditorInitialState {
+  code?: string;
+  scriptName?: string;
+  params?: string;
+  placement?: ScriptPlacement;
+}
+
+export function useScriptEditor(initial?: ScriptEditorInitialState): UseScriptEditorReturn {
   const { state } = useKlinechartsUI();
 
-  const [code, setCode] = useState(DEFAULT_SCRIPT);
-  const [scriptName, setScriptName] = useState("");
-  const [params, setParams] = useState("14");
-  const [placement, setPlacement] = useState<ScriptPlacement>("sub");
+  const [code, setCode] = useState(initial?.code ?? DEFAULT_SCRIPT);
+  const [scriptName, setScriptName] = useState(initial?.scriptName ?? "");
+  const [params, setParams] = useState(initial?.params ?? "14");
+  const [placement, setPlacement] = useState<ScriptPlacement>(initial?.placement ?? "sub");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [isRunning, setIsRunning] = useState(false);

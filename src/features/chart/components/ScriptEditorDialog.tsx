@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useScriptEditor } from "@/core/headless";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import { Play, Trash2, RotateCcw, Download, Upload, TriangleAlert } from "lucide-react";
@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { loadScriptEditorDraft, saveScriptEditorDraft } from "@/features/scripts/script-persistence";
 
 interface ScriptEditorDialogProps {
   open: boolean;
@@ -19,9 +20,19 @@ interface ScriptEditorDialogProps {
 
 export function ScriptEditorDialog({ open, onOpenChange }: ScriptEditorDialogProps) {
   const { t } = useChartT();
-  const s = useScriptEditor();
+  const initialDraftRef = useRef(loadScriptEditorDraft() ?? undefined);
+  const s = useScriptEditor(initialDraftRef.current);
   const fileRef = useRef<HTMLInputElement>(null);
   const tt = (key: string, fallback: string) => t(key, { defaultValue: fallback });
+
+  useEffect(() => {
+    saveScriptEditorDraft({
+      code: s.code,
+      scriptName: s.scriptName,
+      params: s.params,
+      placement: s.placement,
+    });
+  }, [s.code, s.scriptName, s.params, s.placement]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

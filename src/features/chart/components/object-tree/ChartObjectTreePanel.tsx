@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { useChartInteraction } from "@/features/chart/context/chart-interaction-context";
 import { getChartToolIcon } from "@/features/chart/components/chart-tool-icons";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
@@ -58,6 +58,42 @@ export function ChartObjectTreePanel({
     [t],
   );
 
+  const localizedLabels = useMemo<Partial<ObjectTreePanelLabels>>(
+    () => ({
+      title: t("objectTree.title"),
+      clearVisible: t("objectTree.clearVisible"),
+      emptyTitle: t("objectTree.emptyTitle"),
+      emptyDescription: t("objectTree.emptyDescription"),
+      renameObject: t("objectTree.renameObject"),
+      renameInput: t("objectTree.renameInput"),
+      showObject: t("objectTree.showObject"),
+      hideObject: t("objectTree.hideObject"),
+      lockObject: t("objectTree.lockObject"),
+      unlockObject: t("objectTree.unlockObject"),
+      deleteObject: t("objectTree.deleteObject"),
+      hiddenState: t("objectTree.hiddenState"),
+      lockedState: t("objectTree.lockedState"),
+      expandGroup: t("objectTree.expandGroup"),
+      collapseGroup: t("objectTree.collapseGroup"),
+      confirmDeleteTitle: t("objectTree.confirmDeleteTitle"),
+      confirmClearTitle: t("objectTree.confirmClearTitle"),
+      cancel: t("objectTree.cancel"),
+      deleteAction: t("objectTree.deleteAction"),
+      clearAction: t("objectTree.clearAction"),
+      objectSummary: (total, visible) =>
+        t("objectTree.summary", { total, visible }),
+      deleteDescription: (label) =>
+        t("objectTree.deleteDescription", { label }),
+      clearDescription: (count) =>
+        t("objectTree.clearDescription", { count }),
+    }),
+    [t],
+  );
+  const panelLabels = useMemo(
+    () => ({ ...localizedLabels, ...labels }),
+    [localizedLabels, labels],
+  );
+
   const tree = useObjectTree({ formatTypeLabel, formatCategoryLabel });
 
   const renderObjectIcon = useCallback((item: ObjectTreeItem) => {
@@ -112,7 +148,7 @@ export function ChartObjectTreePanel({
   return (
     <ObjectTreePanel
       className={className}
-      labels={labels}
+      labels={panelLabels}
       groups={tree.groups}
       symbolLabel={tree.symbolTicker}
       focusedObjectId={focusedObjectId}

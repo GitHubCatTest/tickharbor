@@ -218,7 +218,7 @@ export function TradingTerminal({
         defaultSubIndicators={bootstrap.indicators.sub}
         storage={compact ? undefined : {
           keyPrefix: "tickharbor:chart:",
-          namespaces: ["alerts", "settings", "layouts"],
+          namespaces: ["alerts", "notifications", "settings", "layouts"],
         }}
         overlays={[orderLineOverlay, longPositionOverlay, shortPositionOverlay, fixedRangeVolumeProfileOverlay]}
         onSymbolChange={(s) => {

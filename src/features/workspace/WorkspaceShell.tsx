@@ -43,6 +43,7 @@ import {
   DEFAULT_WORKSPACE_SYNC_SETTINGS,
   adjustWorkspaceTrackRatios,
   buildWorkspaceGridTemplate,
+  createEqualWorkspaceTrackRatios,
   createWorkspaceCells,
   getAdjacentWorkspaceCellId,
   getWorkspaceLayout,
@@ -403,6 +404,24 @@ function WorkspaceShellContent({
     [layout, onUpdateRatios],
   );
 
+  const resetColumnRatios = useCallback(() => {
+    onUpdateRatios(layout, (current) => {
+      const columns = createEqualWorkspaceTrackRatios(current.columns.length);
+      return workspaceTrackRatiosEqual(current.columns, columns)
+        ? current
+        : { ...current, columns };
+    });
+  }, [layout, onUpdateRatios]);
+
+  const resetRowRatios = useCallback(() => {
+    onUpdateRatios(layout, (current) => {
+      const rows = createEqualWorkspaceTrackRatios(current.rows.length);
+      return workspaceTrackRatiosEqual(current.rows, rows)
+        ? current
+        : { ...current, rows };
+    });
+  }, [layout, onUpdateRatios]);
+
   const setCellElement = useCallback((id: string, element: HTMLElement | null) => {
     if (element) {
       cellElementsRef.current.set(id, element);
@@ -608,6 +627,7 @@ function WorkspaceShellContent({
                     separatorSizePx={WORKSPACE_SEPARATOR_SIZE_PX}
                     onDragResize={handleColumnDragResize}
                     onKeyboardResize={handleColumnKeyboardResize}
+                    onReset={resetColumnRatios}
                   />
                 );
               })
@@ -630,6 +650,7 @@ function WorkspaceShellContent({
                     separatorSizePx={WORKSPACE_SEPARATOR_SIZE_PX}
                     onDragResize={handleRowDragResize}
                     onKeyboardResize={handleRowKeyboardResize}
+                    onReset={resetRowRatios}
                   />
                 );
               })

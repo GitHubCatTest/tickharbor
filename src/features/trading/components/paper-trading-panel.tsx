@@ -6,12 +6,11 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import {
-  createLocalStoragePaperTradingAdapter,
-  createPaperTradingEngine,
   PaperTradingEngine,
   type PaperTradingConfig,
 } from "@/features/trading/engine";
 import { usePaperTradingState } from "@/features/trading/hooks/use-paper-trading-engine";
+import { usePaperTradingAccount } from "@/features/trading/hooks/use-paper-trading-account";
 import { PaperAccountSummaryCard } from "./account-summary";
 import { PaperOrdersTable } from "./orders-table";
 import { PaperOrderTicket } from "./order-ticket";
@@ -44,14 +43,11 @@ export function PaperTradingPanel(props: PaperTradingPanelProps) {
 }
 
 function OwnedPaperTradingPanel(props: PaperTradingPanelProps) {
-  const [engine] = useState(() =>
-    createPaperTradingEngine({
-      initialCash: props.initialCash ?? 100_000,
-      persistence: props.persist !== false
-        ? createLocalStoragePaperTradingAdapter(props.persistenceKey)
-        : undefined,
-    }),
-  );
+  const { engine } = usePaperTradingAccount({
+    initialCash: props.initialCash ?? 100_000,
+    persistenceKey: props.persistenceKey,
+    persist: props.persist,
+  });
   return <PaperTradingPanelContent {...props} engine={engine} />;
 }
 

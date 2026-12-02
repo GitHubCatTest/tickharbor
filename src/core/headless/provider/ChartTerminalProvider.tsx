@@ -29,6 +29,7 @@ import { resolveStorage, type ResolvedStorage, type StorageOptions } from "../st
 import { createUndoRedoStore } from "./undoRedoStore";
 import { createSharedState } from "./sharedState";
 import {
+  DRAWING_GROUP_ID,
   readDrawingOverlays,
   drawingOverlaysEqual,
   type DrawingOverlayInfo,
@@ -45,14 +46,19 @@ import {
   type LayoutEntry,
 } from "./layouts";
 import {
+  appendAlertNotification,
   applyAlertTrigger,
   claimAlertTrigger,
+  createAlertNotificationEntry,
   evaluateAlert,
   getAlertFrequency,
   getAlertLineExtendData,
   getAlertOverlayLines,
   getAlertTriggerPatch,
   isDuplicateAlertTrigger,
+  isValidAlertNotificationEntry,
+  MAX_ALERT_NOTIFICATION_HISTORY,
+  renderAlertMessage,
   validateAlertSpec,
   type Alert,
 } from "./featureTypes";
@@ -136,6 +142,15 @@ export function reducer(
       });
       return found ? { ...state, alerts } : state;
     }
+    case "ADD_ALERT_NOTIFICATION":
+      return {
+        ...state,
+        alertNotifications: appendAlertNotification(state.alertNotifications, action.entry),
+      };
+    case "CLEAR_ALERT_NOTIFICATIONS":
+      return state.alertNotifications.length === 0
+        ? state
+        : { ...state, alertNotifications: [] };
     case "MARK_ALERT_TRIGGERED": {
       if (action.ids.length === 0) return state;
       const triggered = new Set(action.ids);
@@ -174,6 +189,89 @@ export function reducer(
     default:
       return state;
   }
+}
+
+const HORIZONTAL_ALERT_DRAWING_NAMES = new Set([
+  "horizontalStraightLine",
+  "horizontalRayLine",
+  "horizontalSegment",
+  "priceLine",
+]);
+const TREND_ALERT_DRAWING_NAMES = new Set([
+  "straightLine",
+  "rayLine",
+  "segment",
+  "ray",
+]);
+
+interface AlertDrawingOverlayLike {
+  name?: unknown;
+  groupId?: unknown;
+  points?: unknown;
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function drawingPointTime(
+  point: { timestamp?: unknown; dataIndex?: unknown },
+  bars: readonly { timestamp: number }[],
+): number | null {
+  const timestamp = finiteNumber(point.timestamp);
+  if (timestamp !== null) return timestamp;
+  const dataIndex = finiteNumber(point.dataIndex);
+  if (dataIndex === null) return null;
+  return bars[Math.round(dataIndex)]?.timestamp ?? null;
+}
+
+/**
+ * Resolve the y-value of a supported drawing at one bar. Horizontal drawings
+ * use their point value directly. Trend-style drawings are linearly
+ * interpolated in time; segments end at their endpoints, rays extend only in
+ * their drawn direction, and straight lines extend in both directions.
+ */
+function getDrawingAlertLevel(
+  overlay: AlertDrawingOverlayLike,
+  bars: readonly { timestamp: number }[],
+  barTimestamp: number,
+): number | null {
+  if (typeof overlay.name !== "string" || !Array.isArray(overlay.points)) return null;
+  const points = overlay.points as Array<{
+    value?: unknown;
+    timestamp?: unknown;
+    dataIndex?: unknown;
+  }>;
+  if (HORIZONTAL_ALERT_DRAWING_NAMES.has(overlay.name)) {
+    return finiteNumber(points[0]?.value);
+  }
+  if (!TREND_ALERT_DRAWING_NAMES.has(overlay.name)) return null;
+  const first = points[0];
+  const second = points[1];
+  const firstValue = finiteNumber(first?.value);
+  const secondValue = finiteNumber(second?.value);
+  const firstTime = first ? drawingPointTime(first, bars) : null;
+  const secondTime = second ? drawingPointTime(second, bars) : null;
+  if (
+    firstValue === null ||
+    secondValue === null ||
+    firstTime === null ||
+    secondTime === null ||
+    firstTime === secondTime
+  ) {
+    return null;
+  }
+  if (overlay.name === "segment") {
+    const minTime = Math.min(firstTime, secondTime);
+    const maxTime = Math.max(firstTime, secondTime);
+    if (barTimestamp < minTime || barTimestamp > maxTime) return null;
+  } else if (overlay.name === "ray" || overlay.name === "rayLine") {
+    const forward = secondTime >= firstTime;
+    if (forward ? barTimestamp < firstTime : barTimestamp > firstTime) return null;
+  }
+  const ratio = (barTimestamp - firstTime) / (secondTime - firstTime);
+  const value = firstValue + (secondValue - firstValue) * ratio;
+  return Number.isFinite(value) ? value : null;
 }
 
 export function KlinechartsUIProvider({
@@ -239,7 +337,7 @@ export function KlinechartsUIProvider({
     },
     (opts) => {
       const s = opts.storage as ResolvedStorage | null;
-      const read = <T,>(ns: "alerts" | "settings" | "indicators", fallback: T): T => {
+      const read = <T,>(ns: "alerts" | "notifications" | "settings" | "indicators", fallback: T): T => {
         if (!s || !s.persists(ns)) return fallback;
         try {
           const raw = s.adapter.getItem(s.key(ns));
@@ -319,6 +417,8 @@ export function KlinechartsUIProvider({
             frequency: a.frequency,
             target: a.target,
             channel: a.channel,
+            evaluation: a.evaluation,
+            expiresAt: a.expiresAt,
           }).length > 0
         ) {
           return [];
@@ -327,6 +427,15 @@ export function KlinechartsUIProvider({
         // the denormalized field blindly; history/count fields remain optional.
         return [{ ...a, triggered: a.triggered === true }];
       });
+
+      // Notification history is persisted independently so deleting an alert
+      // does not erase evidence of its prior firings. Corrupt entries are
+      // dropped individually; ordering/capping are normalized centrally.
+      const storedNotifications = read<unknown[]>("notifications", []);
+      const hydratedNotifications = storedNotifications
+        .filter(isValidAlertNotificationEntry)
+        .sort((a, b) => b.timestamp - a.timestamp)
+        .slice(0, MAX_ALERT_NOTIFICATION_HISTORY);
 
       return {
         chart: null,
@@ -357,6 +466,7 @@ export function KlinechartsUIProvider({
         indicatorVisibility: hydratedVisibility,
         collapsedPanes: {},
         alerts: hydratedAlerts,
+        alertNotifications: hydratedNotifications,
         measure: { isActive: false, fromPoint: null, result: null },
         replay: {
           isReplaying: false,
@@ -797,8 +907,9 @@ export function KlinechartsUIProvider({
       const readIndicatorValue = (
         indicatorId: string,
         figureKey: string,
+        barIndex = lastIdx,
       ): number | null => {
-        const cacheKey = `${indicatorId}:${figureKey}`;
+        const cacheKey = `${indicatorId}:${figureKey}:${barIndex}`;
         if (indicatorCache.has(cacheKey)) return indicatorCache.get(cacheKey)!;
         let value: number | null = null;
         try {
@@ -812,7 +923,7 @@ export function KlinechartsUIProvider({
           }
           const ind = indicators?.[0];
           const result = ind?.result;
-          const last = Array.isArray(result) ? result[lastIdx] : null;
+          const last = Array.isArray(result) ? result[barIndex] : null;
           if (last && typeof last === "object") {
             const v = (last as Record<string, unknown>)[figureKey];
             value = typeof v === "number" ? v : null;
@@ -824,8 +935,23 @@ export function KlinechartsUIProvider({
         return value;
       };
 
+      const readDrawingValue = (
+        overlayId: string,
+        barTimestamp: number,
+      ): number | null => {
+        try {
+          const overlay = chart.getOverlays({ id: overlayId })[0] as AlertDrawingOverlayLike | undefined;
+          if (!overlay || overlay.groupId !== DRAWING_GROUP_ID) return null;
+          return getDrawingAlertLevel(overlay, dataList, barTimestamp);
+        } catch {
+          return null;
+        }
+      };
+
       const alerts = stateRef.current.alerts;
       const triggeredAt = Date.now();
+      const ticker = stateRef.current.symbol?.ticker ?? null;
+      const precision = stateRef.current.symbol?.pricePrecision ?? 2;
       for (const alert of alerts) {
         const evaluation = evaluateAlert(alert, {
           bars: dataList,
@@ -833,6 +959,7 @@ export function KlinechartsUIProvider({
           period: stateRef.current.period,
           now: triggeredAt,
           readIndicatorValue,
+          readDrawingValue,
         });
         if (evaluation.value !== null && Number.isFinite(evaluation.value)) {
           // Disabled and already-fired alerts still refresh their baseline.
@@ -842,8 +969,25 @@ export function KlinechartsUIProvider({
           // crossing nobody observed.
           prevValueByAlert.set(alert.id, evaluation.value);
         }
-        const trigger = evaluation.trigger;
-        if (!trigger || isDuplicateAlertTrigger(alert, trigger)) continue;
+        const evaluationTrigger = evaluation.trigger;
+        if (!evaluationTrigger || isDuplicateAlertTrigger(alert, evaluationTrigger)) continue;
+
+        const observedBar = evaluationTrigger.barTimestamp !== undefined
+          ? dataList.find((item) => item.timestamp === evaluationTrigger.barTimestamp)
+          : undefined;
+        const renderedMessage = alert.message
+          ? renderAlertMessage(alert.message, {
+              ticker,
+              close: observedBar?.close ?? null,
+              time: evaluationTrigger.barTimestamp ?? evaluationTrigger.timestamp,
+              value: evaluationTrigger.value,
+              figure: alert.target?.type === "indicator" ? evaluationTrigger.value : null,
+              precision,
+            })
+          : undefined;
+        const trigger = renderedMessage !== undefined && renderedMessage !== alert.message
+          ? { ...evaluationTrigger, message: renderedMessage }
+          : evaluationTrigger;
 
         const patch = getAlertTriggerPatch(alert, trigger);
         const recorded = { ...alert, ...patch };
@@ -860,10 +1004,23 @@ export function KlinechartsUIProvider({
         // the bar/direction signature needed for duplicate-wick suppression.
         enhancedDispatch({ type: "UPDATE_ALERT", id: alert.id, updates: patch });
 
+        // Every evaluating cell records the logical firing in its own provider-
+        // owned center. The deterministic notification id collapses simultaneous
+        // cross-cell duplicates, while `claimed` below still ensures only one
+        // cell emits sound/browser/listener side effects.
+        enhancedDispatch({
+          type: "ADD_ALERT_NOTIFICATION",
+          entry: createAlertNotificationEntry(alert, trigger),
+        });
         if (!claimed) continue;
         // Listeners historically receive `triggered: true` for the firing even
-        // when a repeating alert immediately re-arms in the store.
-        const fired = { ...recorded, triggered: true };
+        // when a repeating alert immediately re-arms in the store. The ephemeral
+        // message field is the rendered message, while state retains the template.
+        const fired = {
+          ...recorded,
+          triggered: true,
+          ...(trigger.message !== undefined ? { message: trigger.message } : {}),
+        };
         alertTriggeredListenersRef.current.forEach((cb) => {
           try {
             cb(fired);
@@ -899,7 +1056,7 @@ export function KlinechartsUIProvider({
   // resolved storage config and swallow adapter errors so a failing backend
   // never breaks the chart.
   const writeNs = useCallback(
-    (ns: "alerts" | "indicators", value: unknown) => {
+    (ns: "alerts" | "notifications" | "indicators", value: unknown) => {
       if (!resolvedStorage || !resolvedStorage.persists(ns)) return;
       try {
         resolvedStorage.adapter.setItem(
@@ -916,6 +1073,10 @@ export function KlinechartsUIProvider({
   useEffect(() => {
     writeNs("alerts", state.alerts);
   }, [state.alerts, writeNs]);
+
+  useEffect(() => {
+    writeNs("notifications", state.alertNotifications);
+  }, [state.alertNotifications, writeNs]);
 
   useEffect(() => {
     writeNs("indicators", {

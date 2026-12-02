@@ -109,6 +109,49 @@ describe("serializeAlertDefinitions", () => {
     if (imported.ok) expect(imported.alerts).toEqual(definitions);
   });
 
+
+  it("round-trips expiration, bar-close granularity, and drawing-line targets", () => {
+    const definitions = [
+      definition({
+        evaluation: "bar_close",
+        expiresAt: 1_800_000_000_000,
+        target: { type: "drawing", overlayId: "overlay_line_1" },
+      }),
+      definition({
+        expiresAt: null,
+      }),
+    ];
+    const serialized = serializeAlertDefinitions(definitions);
+    expect(serialized.ok).toBe(true);
+    if (!serialized.ok) return;
+    const imported = parseAlertsImport(serialized.json);
+    expect(imported.ok).toBe(true);
+    if (imported.ok) expect(imported.alerts).toEqual(definitions);
+  });
+
+  it("accepts schema v1 files as legacy open-ended intrabar definitions", () => {
+    const legacy = payload([definition({ frequency: "repeating" })]) as {
+      schemaVersion: number;
+    };
+    legacy.schemaVersion = 1;
+    const result = importPayload(legacy);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.alerts[0]).toEqual(definition({ frequency: "repeating" }));
+      expect(result.alerts[0]?.evaluation).toBeUndefined();
+      expect(result.alerts[0]?.expiresAt).toBeUndefined();
+    }
+  });
+
+  it("rejects invalid expiration and evaluation fields during import", () => {
+    expect(importPayload(payload([
+      definition({ expiresAt: 0 }),
+    ])).ok).toBe(false);
+    expect(importPayload(payload([
+      definition({ evaluation: "sometimes" as never }),
+    ])).ok).toBe(false);
+  });
+
   it("omits credential-like and prototype-affecting keys from exported extension data", () => {
     const result = serializeAlertDefinitions([
       alert({

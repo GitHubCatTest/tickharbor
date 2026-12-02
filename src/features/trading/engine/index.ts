@@ -40,6 +40,7 @@ export type {
   PaperOrderExecutionOptions,
   PaperAccountSummary,
   PaperOrderInput,
+  PaperOrderModifyPatch,
   PaperOrderSide,
   PaperOrderStatus,
   PaperOrderType,

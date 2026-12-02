@@ -5,6 +5,12 @@ import App from "./App"
 import { ErrorBoundary } from "@/components/ErrorBoundary"
 import "@/i18n"
 import "@/styles/index.css"
+import { consumeShareStateFromLocation } from "@/features/share/share-link"
+
+const shareStateErrors = consumeShareStateFromLocation()
+if (shareStateErrors.length > 0) {
+  console.warn("Ignored invalid shared chart state", shareStateErrors)
+}
 
 const rootElement = document.getElementById("root")
 if (rootElement) {

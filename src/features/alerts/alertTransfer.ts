@@ -3,13 +3,15 @@ import type {
   AlertChannel,
   AlertCondition,
   AlertFrequency,
+  AlertEvaluationGranularity,
   AlertTarget,
 } from "@/core/headless/provider/featureTypes";
 import { validateAlertSpec } from "@/core/headless/provider/featureTypes";
 import type { AlertLineExtendData } from "@/core/headless/extensions/overlays/alertLine";
 
 export const ALERTS_EXPORT_KIND = "tickharbor/alerts";
-export const ALERTS_EXPORT_SCHEMA_VERSION = 1;
+export const ALERTS_EXPORT_SCHEMA_VERSION = 2;
+export const ALERTS_IMPORT_SCHEMA_VERSIONS = new Set([1, ALERTS_EXPORT_SCHEMA_VERSION]);
 export const MAX_ALERTS_FILE_BYTES = 128 * 1024;
 export const MAX_ALERTS_IMPORT_COUNT = 200;
 export const MAX_ALERT_MESSAGE_CHARS = 500;
@@ -26,6 +28,8 @@ const CONTROLLED_ALERT_KEYS = [
   "condition",
   "message",
   "frequency",
+  "evaluation",
+  "expiresAt",
   "enabled",
   "target",
   "channel",
@@ -35,6 +39,7 @@ const CONTROLLED_TARGET_KEYS = [
   "type",
   "indicatorId",
   "figureKey",
+  "overlayId",
   "metric",
   "source",
   "lookbackBars",
@@ -69,6 +74,8 @@ export interface PortableAlertDefinition {
   condition: AlertCondition;
   message?: string;
   frequency?: AlertFrequency;
+  evaluation?: AlertEvaluationGranularity;
+  expiresAt?: number | null;
   enabled?: boolean;
   target?: AlertTarget;
   channel?: AlertChannel;
@@ -267,6 +274,12 @@ function portableTarget(target: AlertTarget): AlertTarget {
       figureKey: target.figureKey,
     };
   }
+  if (target.type === "drawing") {
+    return {
+      type: "drawing",
+      overlayId: target.overlayId,
+    };
+  }
   if (target.type === "candle") {
     return {
       type: "candle",
@@ -287,6 +300,8 @@ function toPortableDefinition(
     condition: alert.condition,
     ...(alert.message !== undefined ? { message: alert.message } : {}),
     ...(alert.frequency !== undefined ? { frequency: alert.frequency } : {}),
+    ...(alert.evaluation !== undefined ? { evaluation: alert.evaluation } : {}),
+    ...(alert.expiresAt !== undefined ? { expiresAt: alert.expiresAt } : {}),
     ...(alert.enabled !== undefined ? { enabled: alert.enabled } : {}),
     ...(alert.target !== undefined ? { target: portableTarget(alert.target) } : {}),
     ...(alert.channel !== undefined
@@ -318,6 +333,8 @@ function validatePortableDefinitionShape(value: unknown): string[] {
       frequency: value.frequency,
       target: value.target,
       channel: value.channel,
+      evaluation: value.evaluation,
+      expiresAt: value.expiresAt,
     }),
   );
   if (value.message !== undefined) {
@@ -427,8 +444,11 @@ export function parseAlertsImport(text: string): AlertsImportParseResult {
   if (parsed.kind !== ALERTS_EXPORT_KIND) {
     addError(errors, `Alert file kind must be "${ALERTS_EXPORT_KIND}".`);
   }
-  if (parsed.schemaVersion !== ALERTS_EXPORT_SCHEMA_VERSION) {
-    addError(errors, `Alert file schema version must be ${ALERTS_EXPORT_SCHEMA_VERSION}.`);
+  if (
+    typeof parsed.schemaVersion !== "number" ||
+    !ALERTS_IMPORT_SCHEMA_VERSIONS.has(parsed.schemaVersion)
+  ) {
+    addError(errors, `Alert file schema version must be 1 or ${ALERTS_EXPORT_SCHEMA_VERSION}.`);
   }
   if (!Array.isArray(parsed.alerts)) {
     addError(errors, "alerts must be an array.");
@@ -465,6 +485,12 @@ export function parseAlertsImport(text: string): AlertsImportParseResult {
       definition.message = candidate.message.trim();
     }
     if (candidate.frequency !== undefined) definition.frequency = candidate.frequency as AlertFrequency;
+    if (candidate.evaluation !== undefined) {
+      definition.evaluation = candidate.evaluation as AlertEvaluationGranularity;
+    }
+    if (candidate.expiresAt !== undefined) {
+      definition.expiresAt = candidate.expiresAt as number | null;
+    }
     if (candidate.enabled !== undefined) definition.enabled = candidate.enabled as boolean;
     if (candidate.target !== undefined) {
       definition.target = cloneJsonValue(candidate.target) as AlertTarget;

@@ -5,11 +5,13 @@ import {
   useKlinechartsUIDispatch,
 } from "../provider/ChartTerminalContext";
 import {
+  getAlertEvaluationGranularity,
   getAlertFrequency,
   getAlertLineExtendData,
   getAlertOverlayLines,
   isAlertChannelCondition,
   isAlertEnabled,
+  isAlertExpired,
   isValidAlertFrequency,
   isValidAlertTarget,
   validateAlertSpec,
@@ -18,6 +20,7 @@ import {
   type AlertChannel,
   type AlertCondition,
   type AlertFrequency,
+  type AlertEvaluationGranularity,
   type AlertTarget,
 } from "../provider/featureTypes";
 import { ensureAlertLineRegistered } from "../extensions";
@@ -31,12 +34,14 @@ export type {
   AlertCandleSource,
   AlertCondition,
   AlertEvaluationBar,
+  AlertEvaluationGranularity,
   AlertEvaluationInput,
   AlertEvaluationPeriod,
   AlertEvaluationResult,
   AlertEvaluationSkip,
   AlertFrequency,
   AlertOverlayLineSpec,
+  AlertPlaceholderContext,
   AlertStatus,
   AlertTarget,
   AlertTrigger,
@@ -46,6 +51,7 @@ export {
   applyAlertTrigger,
   claimAlertTrigger,
   evaluateAlert,
+  getAlertEvaluationGranularity,
   getAlertFrequency,
   getAlertOverlayLines,
   getAlertPeriodDurationMs,
@@ -55,10 +61,14 @@ export {
   isAlertBarComplete,
   isAlertChannelCondition,
   isAlertEnabled,
+  isAlertExpired,
   isDuplicateAlertTrigger,
   isValidAlertChannel,
+  isValidAlertEvaluationGranularity,
+  isValidAlertExpiration,
   isValidAlertFrequency,
   isValidAlertTarget,
+  renderAlertMessage,
   validateAlertSpec,
   MAX_ALERT_LOOKBACK_BARS,
   MAX_ALERT_PERCENT_THRESHOLD,
@@ -75,6 +85,10 @@ export interface AddAlertOptions {
   frequency?: AlertFrequency;
   /** Inclusive lower/upper bounds, required by entering/leaving-channel alerts. */
   channel?: AlertChannel;
+  /** Defaults to intrabar evaluation. */
+  evaluation?: AlertEvaluationGranularity;
+  /** Expiration time in ms epoch; null/undefined means open-ended. */
+  expiresAt?: number | null;
 }
 
 /** Editable alert fields. Price/condition/target/channel/frequency edits re-arm the alert. */
@@ -87,6 +101,8 @@ export interface AlertUpdate {
   extendData?: AlertLineExtendData;
   target?: AlertTarget;
   channel?: AlertChannel;
+  evaluation?: AlertEvaluationGranularity;
+  expiresAt?: number | null;
 }
 
 export type AlertNotificationPermission = NotificationPermission | "unsupported";
@@ -212,6 +228,9 @@ function notificationTargetText(alert: Alert): string {
   if (target.type === "indicator") {
     return `${target.indicatorId} ${target.figureKey}`;
   }
+  if (target.type === "drawing") {
+    return "Drawing line";
+  }
   if (target.type === "candle") {
     const source = target.source === "completed" ? "completed candle" : "live candle";
     const metric = target.metric === "volume" ? "volume" : "percent move";
@@ -316,6 +335,8 @@ export function useAlerts(): UseAlertsReturn {
           frequency: options?.frequency,
           target,
           channel: options?.channel,
+          evaluation: options?.evaluation,
+          expiresAt: options?.expiresAt,
         }).length > 0
       ) {
         return "";
@@ -349,6 +370,8 @@ export function useAlerts(): UseAlertsReturn {
         // stay compact and backwards compatible.
         ...(options?.enabled === false ? { enabled: false } : {}),
         ...(options?.frequency === "repeating" ? { frequency: "repeating" } : {}),
+        ...(options?.evaluation === "bar_close" ? { evaluation: "bar_close" } : {}),
+        ...(typeof options?.expiresAt === "number" ? { expiresAt: options.expiresAt } : {}),
         // Persist the target only when it is non-default; omit the default
         // price target so existing serialized alerts stay compatible.
         ...(target && target.type !== "price" ? { target } : {}),
@@ -386,6 +409,8 @@ export function useAlerts(): UseAlertsReturn {
           frequency: updates.frequency ?? current.frequency,
           target: nextTarget,
           channel: nextChannel,
+          evaluation: updates.evaluation ?? current.evaluation,
+          expiresAt: "expiresAt" in updates ? updates.expiresAt : current.expiresAt,
         }).length > 0
       ) {
         return false;
@@ -397,6 +422,8 @@ export function useAlerts(): UseAlertsReturn {
       if ("message" in updates) patch.message = updates.message;
       if (updates.enabled !== undefined) patch.enabled = updates.enabled;
       if (updates.frequency !== undefined) patch.frequency = updates.frequency;
+      if (updates.evaluation !== undefined) patch.evaluation = updates.evaluation;
+      if ("expiresAt" in updates) patch.expiresAt = updates.expiresAt ?? undefined;
       if ("extendData" in updates) patch.extendData = updates.extendData;
       if ("channel" in updates) {
         patch.channel = updates.channel ? { ...updates.channel } : undefined;
@@ -455,7 +482,9 @@ export function useAlerts(): UseAlertsReturn {
         "target" in updates ||
         "channel" in updates ||
         (updates.frequency !== undefined &&
-          updates.frequency !== getAlertFrequency(current));
+          updates.frequency !== getAlertFrequency(current)) ||
+        (updates.evaluation !== undefined &&
+          updates.evaluation !== getAlertEvaluationGranularity(current));
       if (rearm) {
         patch.triggered = false;
         // A changed definition must not inherit the previous level's same-bar

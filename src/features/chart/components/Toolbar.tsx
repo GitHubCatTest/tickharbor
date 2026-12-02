@@ -179,7 +179,7 @@ function FullToolbar({ workspaceLayout, onWorkspaceLayoutChange }: Omit<ToolbarP
   const { canUndo, canRedo, undo, redo } = useUndoRedo();
   const { startReplay } = useReplay();
   const { startMeasure } = useMeasure();
-  const { exportAll } = useDataExport();
+  const { exportAll, exportVisible } = useDataExport();
   const { open, screenshot, tradeMode, toggleTrade, rrMode, toggleRR } = useTerminalActions();
   const ind = useIndicators();
   const { currentLanguage, changeLanguage } = useLanguage();
@@ -457,8 +457,21 @@ function FullToolbar({ workspaceLayout, onWorkspaceLayoutChange }: Omit<ToolbarP
           <DropdownMenuItem onClick={() => exportAll("csv")}>
             <Download className="size-4" /> {t("tools.exportCsv")}
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => exportAll("tsv")}>
+            <Download className="size-4" /> {t("tools.exportTsv")}
+          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => exportAll("json")}>
             <Download className="size-4" /> {t("tools.exportJson")}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => exportVisible("csv")}>
+            <Download className="size-4" /> {t("tools.exportVisibleCsv")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => exportVisible("tsv")}>
+            <Download className="size-4" /> {t("tools.exportVisibleTsv")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => exportVisible("json")}>
+            <Download className="size-4" /> {t("tools.exportVisibleJson")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
