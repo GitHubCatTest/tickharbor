@@ -469,9 +469,10 @@ export function ScreenerPanel({
       )}
 
       <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-border px-3 text-[10px] text-muted-foreground">
-        <span className="min-w-0 truncate" aria-live="polite">
-          {exportNotice ?? rowSummary}
+        <span className="sr-only" aria-live="polite">
+          {exportNotice}
         </span>
+        <span className="min-w-0 truncate">{exportNotice ?? rowSummary}</span>
         <span className="shrink-0 tabular-nums">
           {updatedTime ? t("screener.updated", { time: updatedTime }) : ""}
         </span>

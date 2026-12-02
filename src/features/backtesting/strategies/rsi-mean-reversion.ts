@@ -1,5 +1,5 @@
 import { rsi } from "@/features/backtesting/engine/indicators";
-import type { BacktestStrategy } from "@/features/backtesting/engine/types";
+import type { BacktestStrategy, OhlcvCandle } from "@/features/backtesting/engine/types";
 
 export interface RsiMeanReversionOptions {
   readonly period?: number;
@@ -33,14 +33,16 @@ export function createRsiMeanReversionStrategy(
   }
 
   let values: Array<number | null> | null = null;
+  let indicatorSource: readonly OhlcvCandle[] | null = null;
   const sizing = sizeFraction != null ? { sizeFraction } : {};
 
   return {
     name: `RSI ${period} mean reversion`,
     warmup: period + 1,
     decide({ index, candles, position }) {
-      if (!values || values.length !== candles.length) {
+      if (!values || indicatorSource !== candles) {
         values = rsi(candles.map((candle) => candle.close), period);
+        indicatorSource = candles;
       }
       if (index === 0) return { target: "hold" };
       const previous = values[index - 1];

@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useRef, useState } from "react";
 import { List, BookOpen, Info, ScanSearch, ListTree, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SimpleTooltip as Tooltip } from "@/features/chart/components/ui/simple-tooltip";
@@ -7,11 +7,34 @@ import { usePersistentState } from "@/features/chart/hooks/use-persistent-state"
 import { useIsChartPhoneLayout } from "@/features/chart/hooks/use-is-chart-phone-layout";
 import { cn } from "@/lib/utils";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
-import { WatchlistPanel } from "./WatchlistPanel";
-import { OrderBookPanel } from "./OrderBookPanel";
-import { SymbolInfoPanel } from "./SymbolInfoPanel";
-import { ScreenerPanel } from "@/features/screener";
-import { ChartObjectTreePanel } from "./object-tree";
+
+const ScreenerPanel = lazy(() =>
+  import("@/features/screener/components/ScreenerPanel").then((module) => ({
+    default: module.ScreenerPanel,
+  })),
+);
+const WatchlistPanel = lazy(() =>
+  import("./WatchlistPanel").then((module) => ({ default: module.WatchlistPanel })),
+);
+const ChartObjectTreePanel = lazy(() =>
+  import("./object-tree/ChartObjectTreePanel").then((module) => ({
+    default: module.ChartObjectTreePanel,
+  })),
+);
+const SymbolInfoPanel = lazy(() =>
+  import("./SymbolInfoPanel").then((module) => ({ default: module.SymbolInfoPanel })),
+);
+const OrderBookPanel = lazy(() =>
+  import("./OrderBookPanel").then((module) => ({ default: module.OrderBookPanel })),
+);
+
+function DeferredSection({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense fallback={<div className="h-full w-full bg-card" aria-busy="true" />}>
+      {children}
+    </Suspense>
+  );
+}
 
 const MIN_WIDTH = 220;
 const MAX_WIDTH = 600;
@@ -34,32 +57,52 @@ const SECTIONS: SectionDef[] = [
     label: "dock.screener",
     icon: ScanSearch,
     defaultHeight: 320,
-    render: () => <ScreenerPanel />,
+    render: () => (
+      <DeferredSection>
+        <ScreenerPanel />
+      </DeferredSection>
+    ),
   },
   {
     id: "watchlist",
     label: "dock.watchlist",
     icon: List,
-    render: () => <WatchlistPanel />,
+    render: () => (
+      <DeferredSection>
+        <WatchlistPanel />
+      </DeferredSection>
+    ),
   },
   {
     id: "objects",
     label: "dock.objects",
     icon: ListTree,
     defaultHeight: 240,
-    render: () => <ChartObjectTreePanel />,
+    render: () => (
+      <DeferredSection>
+        <ChartObjectTreePanel />
+      </DeferredSection>
+    ),
   },
   {
     id: "info",
     label: "dock.info",
     icon: Info,
-    render: () => <SymbolInfoPanel />,
+    render: () => (
+      <DeferredSection>
+        <SymbolInfoPanel />
+      </DeferredSection>
+    ),
   },
   {
     id: "orderbook",
     label: "dock.orderbook",
     icon: BookOpen,
-    render: () => <OrderBookPanel />,
+    render: () => (
+      <DeferredSection>
+        <OrderBookPanel />
+      </DeferredSection>
+    ),
   },
 ];
 

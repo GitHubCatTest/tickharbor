@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from "react";
 import { KLineChart } from "@/core/klinechart";
 import type { Chart } from "@/core/klinechart";
 import { useKlinechartsUI } from "@/core/headless";
@@ -26,8 +26,6 @@ import {
 } from "@/features/chart/components/chart-context-menu";
 import { cn } from "@/lib/utils";
 import { useTerminalActions } from "./actions";
-import { ChartBuySell } from "./ChartBuySell";
-import { ChartRRTool } from "./ChartRRTool";
 import { SubIndicatorPaneControls } from "./SubIndicatorPaneControls";
 import { MainIndicatorPaneControls } from "./MainIndicatorPaneControls";
 import { ChartObjectContextMenu } from "./ChartObjectContextMenu";
@@ -43,6 +41,13 @@ import { useChartTradeOverlays } from "@/features/chart/hooks/use-chart-trade-ov
 import { getPersistedIndicatorParams } from "@/features/chart/utils/chart-indicator-persistence";
 import { applyChartLegendLayout } from "@/features/chart/utils/chart-pane-legend-layout";
 import { useIsChartPhoneLayout } from "@/features/chart/hooks/use-is-chart-phone-layout";
+
+const ChartBuySell = lazy(() =>
+  import("./ChartBuySell").then((module) => ({ default: module.ChartBuySell })),
+);
+const ChartRRTool = lazy(() =>
+  import("./ChartRRTool").then((module) => ({ default: module.ChartRRTool })),
+);
 
 interface ChartViewProps {
   className?: string;
@@ -165,8 +170,16 @@ export function ChartView({ className }: ChartViewProps) {
             <SubIndicatorPaneControls />
             <MainIndicatorPaneControls />
           </KLineChart>
-          {tradeMode && <ChartBuySell />}
-          {rrMode && <ChartRRTool />}
+          {tradeMode && (
+            <Suspense fallback={null}>
+              <ChartBuySell />
+            </Suspense>
+          )}
+          {rrMode && (
+            <Suspense fallback={null}>
+              <ChartRRTool />
+            </Suspense>
+          )}
           <ChartObjectContextMenu />
         </div>
       </ContextMenuTrigger>

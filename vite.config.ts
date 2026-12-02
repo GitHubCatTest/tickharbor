@@ -20,11 +20,44 @@ export default defineConfig(({ mode }) => {
     build: {
       rollupOptions: {
         output: {
-          manualChunks: {
-            klinecharts: ["klinecharts"],
-            react: ["react", "react-dom", "react-router-dom"],
-            ui: ["radix-ui", "lucide-react", "class-variance-authority", "clsx", "tailwind-merge"],
-            i18n: ["i18next", "react-i18next", "i18next-browser-languagedetector", "i18next-http-backend"],
+          manualChunks(id) {
+            const moduleId = id.replace(/\\/g, "/")
+
+            if (
+              moduleId.includes("/src/core/headless/overlays/") ||
+              moduleId.includes("/src/core/headless/indicators/")
+            ) {
+              return "chart-extensions"
+            }
+            if (moduleId.includes("/src/features/chart/datafeed/")) return "datafeed"
+            if (moduleId.includes("/src/core/")) return "chart-core"
+
+            if (!moduleId.includes("/node_modules/")) return undefined
+
+            if (moduleId.includes("/node_modules/klinecharts/")) return "klinecharts"
+            if (
+              [
+                "/node_modules/react/",
+                "/node_modules/react-dom/",
+                "/node_modules/react-router/",
+                "/node_modules/react-router-dom/",
+                "/node_modules/scheduler/",
+              ].some((dependency) => moduleId.includes(dependency))
+            ) {
+              return "react"
+            }
+            if (
+              [
+                "/node_modules/i18next/",
+                "/node_modules/react-i18next/",
+                "/node_modules/i18next-browser-languagedetector/",
+                "/node_modules/i18next-http-backend/",
+              ].some((dependency) => moduleId.includes(dependency))
+            ) {
+              return "i18n"
+            }
+
+            return undefined
           },
         },
       },

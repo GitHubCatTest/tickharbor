@@ -2,6 +2,7 @@ import { crossover, ema, sma } from "@/features/backtesting/engine/indicators";
 import type {
   BacktestStrategy,
   BacktestStrategyDecision,
+  OhlcvCandle,
 } from "@/features/backtesting/engine/types";
 
 export interface MovingAverageCrossoverOptions {
@@ -34,16 +35,18 @@ export function createMovingAverageCrossoverStrategy(
   const sizeFraction = options.sizeFraction;
   let fastValues: Array<number | null> | null = null;
   let slowValues: Array<number | null> | null = null;
+  let indicatorSource: readonly OhlcvCandle[] | null = null;
 
   return {
     name: `${type.toUpperCase()} ${options.fastPeriod}/${options.slowPeriod} crossover`,
     warmup: options.slowPeriod,
     decide({ index, candles }) {
-      if (!fastValues || !slowValues || fastValues.length !== candles.length) {
+      if (!fastValues || !slowValues || indicatorSource !== candles) {
         const closes = candles.map((candle) => candle.close);
         const calculator = type === "ema" ? ema : sma;
         fastValues = calculator(closes, options.fastPeriod);
         slowValues = calculator(closes, options.slowPeriod);
+        indicatorSource = candles;
       }
 
       const cross = crossover(fastValues, slowValues, index);
