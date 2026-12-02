@@ -4,6 +4,7 @@ import { workspaceReducer } from "../../core/headless/workspace/reducer.ts";
 import {
   createWorkspaceCells,
   getAdjacentWorkspaceCellId,
+  normalizeWorkspaceCellSnapshot,
   normalizeWorkspaceLayoutId,
   normalizeWorkspaceSyncSettings,
 } from "./workspace-layout.ts";
@@ -31,6 +32,44 @@ const seed = {
   period: periods[2],
   periods,
 };
+
+
+test("normalizeWorkspaceCellSnapshot restores valid cells with canonical periods", () => {
+  const cells = normalizeWorkspaceCellSnapshot([
+    {
+      id: "chart-2",
+      symbol: { ticker: "ETHUSDT", source: "hyperliquid", coin: "ETH", nested: { drop: true } },
+      period: { span: 1, type: "hour", label: "1H" },
+    },
+  ]);
+
+  assert.equal(cells.length, 1);
+  assert.equal(cells[0].id, "chart-2");
+  assert.equal(cells[0].symbol.ticker, "ETHUSDT");
+  assert.equal(cells[0].symbol.coin, "ETH");
+  assert.equal(cells[0].symbol.nested, undefined);
+  assert.deepEqual(cells[0].period, { span: 1, type: "hour", label: "1H" });
+});
+
+test("normalizeWorkspaceCellSnapshot rejects corrupt ids periods symbols and duplicates", () => {
+  const valid = {
+    id: "chart-1",
+    symbol: { ticker: "BTCUSDT" },
+    period: { label: "15m" },
+  };
+  const cells = normalizeWorkspaceCellSnapshot([
+    valid,
+    { ...valid, id: "chart-1" },
+    { ...valid, id: "outside" },
+    { ...valid, id: "chart-2", symbol: { source: "missing-ticker" } },
+    { ...valid, id: "chart-3", period: { label: "3x" } },
+    "bad",
+  ]);
+
+  assert.equal(cells.length, 1);
+  assert.equal(cells[0].period.label, "15m");
+  assert.equal(normalizeWorkspaceCellSnapshot(null).length, 0);
+});
 
 test("normalizeWorkspaceLayoutId accepts supported layouts and falls back to single chart", () => {
   assert.equal(normalizeWorkspaceLayoutId("1x1"), "1x1");

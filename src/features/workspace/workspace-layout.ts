@@ -1,3 +1,4 @@
+import { DEFAULT_PERIODS } from "../../core/headless/data/periods";
 import type { ChartCell } from "../../core/headless/workspace/types";
 
 export type WorkspaceLayoutId = "1x1" | "2x1" | "2x2";
@@ -154,6 +155,67 @@ export function getAdjacentWorkspaceCellId(
   }
 
   return layout.cellIds[nextRow * layout.columns + nextColumn] ?? null;
+}
+
+
+const WORKSPACE_CELL_IDS = new Set(
+  WORKSPACE_LAYOUTS.flatMap((layout) => layout.cellIds),
+);
+
+function normalizedPersistedSymbol(value: unknown): ChartCell["symbol"] | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const entries = Object.entries(value as Record<string, unknown>).slice(0, 32);
+  const symbol: Record<string, unknown> = {};
+  for (const [key, entryValue] of entries) {
+    if (key === "__proto__" || key === "prototype" || key === "constructor") continue;
+    if (
+      typeof entryValue === "string" ||
+      typeof entryValue === "number" ||
+      typeof entryValue === "boolean" ||
+      entryValue === null
+    ) {
+      symbol[key] = entryValue;
+    }
+  }
+  if (typeof symbol.ticker !== "string" || symbol.ticker.trim().length === 0) {
+    return null;
+  }
+  return symbol as ChartCell["symbol"];
+}
+
+function normalizedPersistedPeriod(value: unknown): ChartCell["period"] | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const byLabel = DEFAULT_PERIODS.find((period) => period.label === record.label);
+  if (byLabel) return { ...byLabel };
+  const byShape = DEFAULT_PERIODS.find(
+    (period) => period.span === record.span && period.type === record.type,
+  );
+  return byShape ? { ...byShape } : null;
+}
+
+/**
+ * Validate a persisted workspace-cell snapshot. Only known grid cell ids and
+ * canonical app periods are restored; symbol metadata is limited to scalar
+ * JSON values so hostile or corrupt localStorage cannot inject object graphs.
+ */
+export function normalizeWorkspaceCellSnapshot(value: unknown): ChartCell[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const cells: ChartCell[] = [];
+  for (const entry of value) {
+    if (cells.length >= 4) break;
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    if (typeof record.id !== "string" || !WORKSPACE_CELL_IDS.has(record.id)) continue;
+    if (seen.has(record.id)) continue;
+    const symbol = normalizedPersistedSymbol(record.symbol);
+    const period = normalizedPersistedPeriod(record.period);
+    if (!symbol || !period) continue;
+    seen.add(record.id);
+    cells.push({ id: record.id, symbol, period });
+  }
+  return cells;
 }
 
 export interface WorkspaceSyncSettings {

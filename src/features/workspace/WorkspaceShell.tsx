@@ -29,6 +29,7 @@ import {
 import { TradingTerminal } from "@/features/chart/components/TradingTerminal";
 import {
   loadPersisted,
+  savePersisted,
   usePersistentState,
 } from "@/features/chart/hooks/use-persistent-state";
 import { resolveChartPeriod } from "@/features/chart/utils/chart-url-state";
@@ -39,6 +40,7 @@ import {
   DEFAULT_WORKSPACE_SYNC_SETTINGS,
   createWorkspaceCells,
   getAdjacentWorkspaceCellId,
+  normalizeWorkspaceCellSnapshot,
   normalizeWorkspaceSyncSettings,
   type WorkspaceCellSeed,
   type WorkspaceLayoutId,
@@ -115,7 +117,13 @@ export function WorkspaceShell({
   className,
 }: WorkspaceShellProps) {
   const [seed] = useState(readWorkspaceSeed);
-  const [initialCells] = useState(() => createWorkspaceCells(layout, [], seed));
+  const [initialCells] = useState(() =>
+    createWorkspaceCells(
+      layout,
+      normalizeWorkspaceCellSnapshot(loadPersisted("workspace.cells", [])),
+      seed,
+    ),
+  );
   const [storedSync, setStoredSync] = usePersistentState<unknown>(
     "workspace.sync",
     DEFAULT_WORKSPACE_SYNC_SETTINGS,
@@ -178,6 +186,22 @@ function WorkspaceShellContent({
       cellCacheRef.current.set(cell.id, cell);
     });
   }, [state.cells]);
+
+  // Persist the workspace cells themselves, then mirror the active cell into
+  // the single-chart keys. Compact cells intentionally do not write those keys
+  // individually; this workspace-level effect is what makes returning to the
+  // 1×1 terminal restore the chart the user was actually focused on.
+  useEffect(() => {
+    savePersisted("workspace.cells", state.cells);
+  }, [state.cells]);
+
+  useEffect(() => {
+    const active =
+      state.cells.find((cell) => cell.id === state.activeCellId) ?? state.cells[0];
+    if (!active) return;
+    savePersisted("symbol", active.symbol);
+    savePersisted("period", active.period.label);
+  }, [state.cells, state.activeCellId]);
 
   // Reconcile layout-driven cell membership without resetting the providers
   // of cells that exist in both layouts.
