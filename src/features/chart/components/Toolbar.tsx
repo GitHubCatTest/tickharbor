@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import {
   usePeriods,
   useKlinechartsUI,
@@ -64,9 +64,12 @@ import { useChartCandleTypes } from "@/features/chart/hooks/use-chart-candle-typ
 import { CandleTypeIcon } from "./chart-candle-type-icons";
 import type { RoutedSymbolInfo } from "@/features/chart/datafeed";
 import { useLanguage } from "@/hooks/use-language";
-import { SymbolSearchDialog } from "./SymbolSearchDialog";
 import { WorkspaceLayoutMenu } from "@/features/workspace/WorkspaceLayoutMenu";
 import type { WorkspaceLayoutId } from "@/features/workspace/workspace-layout";
+
+const SymbolSearchDialog = lazy(() =>
+  import("./SymbolSearchDialog").then((m) => ({ default: m.SymbolSearchDialog })),
+);
 
 // Quick-access indicators list: [name, is_main_indicator]
 const QUICK_INDICATORS: { name: string; label: string; isMain: boolean }[] = [
@@ -158,7 +161,9 @@ function CompactToolbar() {
         </DropdownMenu>
       </div>
 
-      <SymbolSearchDialog open={symbolOpen} onOpenChange={setSymbolOpen} />
+      <Suspense fallback={null}>
+        {symbolOpen && <SymbolSearchDialog open={symbolOpen} onOpenChange={setSymbolOpen} />}
+      </Suspense>
     </>
   );
 }
