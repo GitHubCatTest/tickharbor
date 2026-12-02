@@ -60,21 +60,10 @@ export function KeyboardShortcuts() {
         return;
       }
 
-      // Don't hijack modifier combos or typing in fields.
-      if (e.ctrlKey || e.metaKey || e.altKey || inEditable(e.target)) return;
+      if (inEditable(e.target)) return;
 
-      // Digits 1–9 / 0 → select timeframe by position.
-      if (/^[0-9]$/.test(e.key)) {
-        const idx = e.key === "0" ? 9 : Number(e.key) - 1;
-        const period = periods[idx];
-        if (period) {
-          e.preventDefault();
-          setPeriod(period);
-        }
-        return;
-      }
-
-      // Alt + key → quick drawing tools (does not conflict with existing shortcuts)
+      // Alt + key → quick drawing tools. This must run before the generic
+      // modifier guard below, otherwise Alt is filtered out before reaching it.
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
         const drawMap: Record<string, string> = {
           t: "straight_line",
@@ -88,8 +77,22 @@ export function KeyboardShortcuts() {
         if (tool) {
           e.preventDefault();
           selectTool(tool);
-          return;
         }
+        return;
+      }
+
+      // Don't hijack other modifier combos.
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // Digits 1–9 / 0 → select timeframe by position.
+      if (/^[0-9]$/.test(e.key)) {
+        const idx = e.key === "0" ? 9 : Number(e.key) - 1;
+        const period = periods[idx];
+        if (period) {
+          e.preventDefault();
+          setPeriod(period);
+        }
+        return;
       }
 
       const map: Record<string, () => void> = {
