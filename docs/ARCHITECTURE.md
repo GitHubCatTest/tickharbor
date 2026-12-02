@@ -122,7 +122,7 @@ This layer intentionally does not own the visual shell. Consumers can use the pr
 - the right dock can compose the separate market-screener feature beside watchlist, symbol-info, and order-book panels;
 - `hooks/` and `utils/` connect browser concerns such as URL state, document title, local persistence, language, and theme.
 
-`src/features/screener` is deliberately separate from the chart datafeed. It periodically polls public 24-hour ticker endpoints for broad market snapshots, isolates venue failures, and uses clearly marked generated rows only when every live venue is unavailable. `ScreenerPanel` exposes a symbol-selection callback seam, while the current dock composition uses the panel for market scanning without changing the active chart symbol.
+`src/features/screener` is deliberately separate from the chart datafeed. It periodically polls public 24-hour ticker endpoints for broad market snapshots, isolates venue failures, and uses clearly marked generated rows only when every live venue is unavailable. `ScreenerPanel` exposes a symbol-selection callback seam for embedders; inside TickHarbor its default path routes a selected row through the terminal provider's symbol-selection flow.
 
 The standalone app in `src/App.tsx` mounts this terminal shell directly.
 

@@ -108,10 +108,18 @@ export {
 } from "./hooks/useCrosshair";
 export {
   useAlerts,
+  formatAlertNotification,
+  getAlertFrequency,
+  getAlertNotificationPermission,
+  getAlertStatus,
   type UseAlertsReturn,
   type Alert,
   type AlertCondition,
+  type AlertFrequency,
+  type AlertNotificationPermission,
+  type AlertStatus,
   type AlertTarget,
+  type AlertTrigger,
   type AlertLineExtendData,
 } from "./hooks/useAlerts";
 export {
@@ -200,6 +208,7 @@ export {
   WorkspaceProvider,
   useWorkspace,
   useChartSync,
+  workspaceReducer,
   DEFAULT_SYNC_CONFIG,
   type WorkspaceProviderProps,
   type UseChartSyncOptions,

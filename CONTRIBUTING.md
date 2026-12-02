@@ -70,4 +70,4 @@ Keep pull requests reviewable. If a change depends on another pull request, say 
 
 ## Security reports
 
-Do not open public issues for vulnerabilities. Follow [SECURITY.md](SECURITY.md).
+Do not open public issues containing vulnerability details. Follow [SECURITY.md](SECURITY.md).

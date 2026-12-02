@@ -1,6 +1,7 @@
 export { WorkspaceProvider, type WorkspaceProviderProps } from "./WorkspaceProvider";
 export { useWorkspace } from "./WorkspaceContext";
 export { useChartSync, type UseChartSyncOptions } from "./useChartSync";
+export { workspaceReducer } from "./reducer";
 export type {
   ChartCell,
   WorkspaceState,

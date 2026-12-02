@@ -19,6 +19,38 @@ export type { ReplaySpeed } from "../provider/featureTypes";
  */
 const MAX_RELOADS_PER_SECOND = 6;
 
+/**
+ * Clamp a replay window position to the deterministic range [0, totalBars].
+ * Non-finite input is treated as the start rather than producing NaN state.
+ */
+export function clampReplayIndex(index: number, totalBars: number): number {
+  const total = Number.isFinite(totalBars) ? Math.max(0, Math.floor(totalBars)) : 0;
+  if (!Number.isFinite(index)) return 0;
+  return Math.min(total, Math.max(0, Math.floor(index)));
+}
+
+/** Number of bars advanced on each playback tick for a speed multiplier. */
+export function replayBarsPerTick(
+  speed: number,
+  maxReloadsPerSecond = MAX_RELOADS_PER_SECOND,
+): number {
+  const normalizedSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1;
+  const cap =
+    Number.isFinite(maxReloadsPerSecond) && maxReloadsPerSecond > 0
+      ? maxReloadsPerSecond
+      : MAX_RELOADS_PER_SECOND;
+  return Math.max(1, Math.ceil(normalizedSpeed / cap));
+}
+
+/** Interval that preserves wall-clock pace for grouped playback ticks. */
+export function replayTickIntervalMs(
+  speed: number,
+  maxReloadsPerSecond = MAX_RELOADS_PER_SECOND,
+): number {
+  const normalizedSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1;
+  return (1000 * replayBarsPerTick(speed, maxReloadsPerSecond)) / normalizedSpeed;
+}
+
 export interface UseReplayOptions {
   /**
    * Replay at most the last N bars of the loaded history (opt-in).
@@ -107,7 +139,8 @@ export function useReplay(options?: UseReplayOptions): UseReplayReturn {
         return;
       }
 
-      const next = Math.min(idx + Math.max(1, count), data.length);
+      const step = Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1;
+      const next = clampReplayIndex(idx + step, data.length);
       // Nothing to render — skip the reload (a no-op resetData still rebuilds
       // the whole dataList and recalculates every indicator).
       if (next === idx) return;
@@ -138,13 +171,10 @@ export function useReplay(options?: UseReplayOptions): UseReplayReturn {
       // i.e. O(n²) work with barsPerTick = 1. Above MAX_RELOADS_PER_SECOND the
       // eye cannot resolve single bars anyway, so advance in groups and keep
       // the wall-clock pace (interval = barsPerTick / speed) identical.
-      const barsPerTick = Math.max(
-        1,
-        Math.ceil(currentSpeed / MAX_RELOADS_PER_SECOND),
-      );
+      const barsPerTick = replayBarsPerTick(currentSpeed);
       replayIntervalRef.current = setInterval(
         () => advanceBarsRef.current(barsPerTick),
-        (1000 * barsPerTick) / currentSpeed,
+        replayTickIntervalMs(currentSpeed),
       );
     },
     [clearInterval_, replayIntervalRef],
@@ -251,20 +281,21 @@ export function useReplay(options?: UseReplayOptions): UseReplayReturn {
   const stepBackward = useCallback(() => {
     if (!isReplaying || !isPaused || !state.chart) return;
     const idx = replayIndexRef.current;
-    if (idx <= 1) return;
+    const next = clampReplayIndex(idx - 1, replaySavedDataRef.current.length);
+    if (next === idx) return;
 
     // Shrink the replay window by one and reload — the replay-aware DataLoader
-    // serves [0, idx - 1) from the saved buffer.
-    replayIndexRef.current = idx - 1;
+    // serves [0, next) from the saved buffer.
+    replayIndexRef.current = next;
     state.chart.resetData();
-    dispatch({ type: "SET_REPLAY", replay: { barIndex: idx - 1 } });
+    dispatch({ type: "SET_REPLAY", replay: { barIndex: next } });
   }, [isReplaying, isPaused, state.chart, replaySavedDataRef, replayIndexRef, dispatch]);
 
   const seekTo = useCallback(
     (targetIndex: number) => {
       if (!isReplaying || !state.chart) return;
       const data = replaySavedDataRef.current;
-      const clamped = Math.max(0, Math.min(targetIndex, data.length));
+      const clamped = clampReplayIndex(targetIndex, data.length);
 
       // Pause if playing
       clearInterval_();

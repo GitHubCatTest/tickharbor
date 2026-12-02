@@ -1,0 +1,37 @@
+.liquidations-module {
+  --liq-long: var(--bear, #e15563);
+  --liq-short: var(--bull, #2fbf9b);
+  --liq-empty: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.liquidations-module .liquidation-heatmap {
+  color: var(--muted-foreground, #737b8c);
+}
+
+.liquidations-module .heatmap-label {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.liquidations-module .heatmap-axis {
+  opacity: 0.22;
+  stroke-width: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .liquidations-module .liquidation-tape-item {
+    animation: liquidation-tape-in 180ms ease-out;
+  }
+}
+
+@keyframes liquidation-tape-in {
+  from {
+    opacity: 0.55;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
