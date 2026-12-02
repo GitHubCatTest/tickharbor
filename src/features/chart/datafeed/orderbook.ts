@@ -26,11 +26,30 @@ export class OrderBookState {
     this.merge(this.asks, asks);
   }
 
+  /**
+   * Drop levels outside the subscribed depth. Kraken requires this because it
+   * does not send explicit removals for levels that fall out of scope.
+   * Source: https://docs.kraken.com/exchange/guides/websockets/book-checksum-v2
+   */
+  truncate(depth: number): void {
+    this.truncateSide(this.bids, (a, b) => b - a, depth);
+    this.truncateSide(this.asks, (a, b) => a - b, depth);
+  }
+
+  private truncateSide(
+    side: Map<number, number>,
+    cmp: (a: number, b: number) => number,
+    depth: number,
+  ) {
+    const prices = [...side.keys()].sort(cmp);
+    for (const price of prices.slice(Math.max(0, depth))) side.delete(price);
+  }
+
   private merge(side: Map<number, number>, levels: RawLevel[]) {
     for (const lvl of levels) {
       const price = parseFloat(lvl[0]);
       const size = parseFloat(lvl[1]);
-      if (!Number.isFinite(price)) continue;
+      if (!Number.isFinite(price) || !Number.isFinite(size)) continue;
       if (size > 0) side.set(price, size);
       else side.delete(price);
     }

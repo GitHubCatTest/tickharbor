@@ -14,7 +14,7 @@ function resolveExchangeLabel(symbol: RoutedSymbolInfo | null | undefined): stri
 }
 
 /** Browser tab title: Chart · TICKER · Exchange | AppName */
-export function useChartDocumentTitle(appName: string = "KlineChart") {
+export function useChartDocumentTitle(appName: string = "TickHarbor") {
   const { t } = useTranslation("common");
   const { state } = useKlinechartsUI();
   const { activeSymbol } = useSymbolSearch();

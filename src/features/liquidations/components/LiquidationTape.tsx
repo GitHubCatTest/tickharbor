@@ -33,7 +33,7 @@ export function LiquidationTape({ events, now, emptyMessage }: LiquidationTapePr
             return (
               <li key={event.id} className="liquidation-tape-item relative border-b border-border/50 px-3 py-2 last:border-0">
                 <div
-                  className={`absolute inset-y-1 left-1 rounded-sm ${long ? "bg-bear/12" : "bg-bull/12"}`}
+                  className={`absolute inset-y-1 left-1 rounded-sm ${long ? "bg-bear/10" : "bg-bull/10"}`}
                   style={{ width: `${width}%` }}
                   aria-hidden="true"
                 />

@@ -51,8 +51,9 @@ export function startSyntheticLiquidationFeed(
     item.price *= 1 + (random() - 0.5) * 0.006;
     const orderSide: LiquidationOrderSide = random() < 0.54 ? "SELL" : "BUY";
     const heavyTail = random() ** 3;
-    const notional = 600 + heavyTail * 180_000 + (random() > 0.975 ? 650_000 * random() : 0);
-    const quantity = quantityFor(notional, item.price, item.quantityPrecision);
+    const targetNotional = 600 + heavyTail * 180_000 + (random() > 0.975 ? 650_000 * random() : 0);
+    const quantity = quantityFor(targetNotional, item.price, item.quantityPrecision);
+    const notional = quantity * item.price;
     const now = Date.now();
     sequence += 1;
     onEvent({

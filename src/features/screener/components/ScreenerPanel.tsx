@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import {
+  ChevronDown,
   FlaskConical,
   LayoutGrid,
   RefreshCw,
@@ -14,13 +15,6 @@ import { usePersistentState } from "@/features/chart/hooks/use-persistent-state"
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { SimpleTooltip as Tooltip } from "@/features/chart/components/ui/simple-tooltip";
 import { cn } from "@/lib/utils";
 import { LIVE_SOURCE_META } from "../market-data";
@@ -170,26 +164,25 @@ export function ScreenerPanel({
           />
         </div>
         <div className="flex min-w-0 items-center gap-1">
-          <Select value={effectiveSource} onValueChange={setSource}>
-            <SelectTrigger
-              size="sm"
-              aria-label={t("screener.source")}
-              className="h-7 min-w-0 flex-1 rounded-md px-2 text-xs"
+          <label className="relative min-w-0 flex-1">
+            <span className="sr-only">{t("screener.source")}</span>
+            <select
+              value={effectiveSource}
+              onChange={(event) => setSource(event.target.value)}
+              className="h-7 w-full appearance-none rounded-md border border-input bg-transparent pl-2 pr-7 text-xs text-foreground outline-none transition-colors hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
             >
-              <SelectValue placeholder={t("screener.allSources")} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("screener.allSources")}</SelectItem>
+              <option value="all">{t("screener.allSources")}</option>
               {LIVE_SOURCE_META.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
+                <option key={item.id} value={item.id}>
                   {item.label}
-                </SelectItem>
+                </option>
               ))}
               {syntheticAvailable && (
-                <SelectItem value="synthetic">{t("screener.synthetic")}</SelectItem>
+                <option value="synthetic">{t("screener.synthetic")}</option>
               )}
-            </SelectContent>
-          </Select>
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          </label>
 
           <div className="flex shrink-0 overflow-hidden rounded-md border border-border" role="group" aria-label={t("screener.view")}>
             <button
@@ -221,13 +214,13 @@ export function ScreenerPanel({
       </div>
 
       {snapshot?.isFallback ? (
-        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-warning/10 px-3 py-1.5 text-[11px] text-warning" role="status">
-          <FlaskConical className="size-3.5 shrink-0" />
+        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-warning/10 px-3 py-1.5 text-[11px] text-foreground" role="status">
+          <FlaskConical className="size-3.5 shrink-0 text-warning" />
           <span className="min-w-0 truncate">{t("screener.fallback")}</span>
         </div>
       ) : failedSources.length > 0 ? (
-        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-warning/10 px-3 py-1.5 text-[11px] text-warning" role="status">
-          <TriangleAlert className="size-3.5 shrink-0" />
+        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-warning/10 px-3 py-1.5 text-[11px] text-foreground" role="status">
+          <TriangleAlert className="size-3.5 shrink-0 text-warning" />
           <span className="min-w-0 truncate">
             {t("screener.partial", { sources: failedSources.join(", ") })}
           </span>

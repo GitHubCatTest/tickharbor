@@ -9,6 +9,8 @@ import {
 } from "../format";
 import type { LiquidationEvent } from "../types";
 
+const MAX_TABLE_ROWS = 200;
+
 interface LiquidationTableProps {
   events: readonly LiquidationEvent[];
   windowMs: number;
@@ -18,6 +20,7 @@ interface LiquidationTableProps {
 
 export function LiquidationTable({ events, windowMs, now, emptyMessage }: LiquidationTableProps) {
   const visibleEvents = filterLiquidationsInWindow(events, windowMs, now);
+  const rows = visibleEvents.slice(0, MAX_TABLE_ROWS);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -26,7 +29,7 @@ export function LiquidationTable({ events, windowMs, now, emptyMessage }: Liquid
           Liquidation orders
         </h3>
         <span className="font-mono text-xs text-muted-foreground">
-          {visibleEvents.length} in window
+          {visibleEvents.length > rows.length ? `showing ${rows.length} of ${visibleEvents.length}` : `${visibleEvents.length} in window`}
         </span>
       </div>
 
@@ -54,7 +57,7 @@ export function LiquidationTable({ events, windowMs, now, emptyMessage }: Liquid
               </tr>
             </thead>
             <tbody>
-              {visibleEvents.map((event) => {
+              {rows.map((event) => {
                 const timestamp = event.tradeTime || event.eventTime;
                 const long = event.positionSide === "LONG";
                 return (

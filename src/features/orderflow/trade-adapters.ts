@@ -30,6 +30,22 @@ function payloadText(payload: unknown): string {
   return typeof payload === "string" ? payload : JSON.stringify(payload);
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/** Venue subscription acknowledgements use heterogeneous shapes; any explicit error is fatal. */
+function isVenueError(raw: unknown): boolean {
+  const message = asRecord(raw);
+  if (!message) return false;
+  if (message.event === "error" || message.op === "error" || message.success === false) return true;
+  const code = message.code;
+  if (typeof code === "number") return code !== 0;
+  return typeof code === "string" && code !== "" && code !== "0";
+}
+
 /**
  * Small native-websocket helper shared by the public trade adapters. It keeps
  * parsing isolated from transport and never reports a normal intentional close
@@ -82,7 +98,12 @@ function openJsonSocket(
   ws.onmessage = (event) => {
     if (closed || typeof event.data !== "string") return;
     try {
-      const trades = config.parse(JSON.parse(event.data), symbol.ticker);
+      const raw = JSON.parse(event.data) as unknown;
+      if (isVenueError(raw)) {
+        notifyFailure();
+        return;
+      }
+      const trades = config.parse(raw, symbol.ticker);
       if (trades.length > 0) handlers.onTrades(trades);
     } catch {
       // A malformed venue frame is noise; the next frame may still be valid.

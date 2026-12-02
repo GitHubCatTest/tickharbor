@@ -8,7 +8,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 
-/** TradeDash-compatible tooltip API for terminal components. */
+/** Shared tooltip API for terminal components. */
 export function SimpleTooltip({
   content,
   side = "top",

@@ -76,7 +76,7 @@ export const DepthChart = memo(function DepthChart({
         <svg
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           preserveAspectRatio="none"
-          className="h-full min-h-[72px] w-full"
+          className="h-full w-full"
           role="img"
           aria-labelledby={`${titleId} ${descId}`}
         >

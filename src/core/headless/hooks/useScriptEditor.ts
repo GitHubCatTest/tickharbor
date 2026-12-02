@@ -33,22 +33,321 @@ const SERIES_COLORS = [
   "#FFD600",
 ];
 
-/** Keys shadowed inside the sandbox so user code cannot access them. */
+export const MAX_SCRIPT_SOURCE_CHARS = 50_000;
+export const MAX_SCRIPT_FILE_BYTES = 100_000;
+
+/**
+ * Globals shadowed inside the best-effort execution wrapper so ordinary user
+ * code cannot reach them by name. This is deliberately NOT called a sandbox:
+ * JavaScript running in the page can never be fully isolated with `new Function`.
+ */
 const SHADOW_KEYS = [
+  "window",
+  "document",
+  "globalThis",
+  "self",
+  "navigator",
+  "location",
+  "top",
+  "parent",
+  "frames",
+  "opener",
   "fetch",
   "XMLHttpRequest",
   "WebSocket",
   "Worker",
   "SharedWorker",
   "importScripts",
-  "self",
   "caches",
   "indexedDB",
+  "localStorage",
+  "sessionStorage",
+  "process",
+  "require",
+  "module",
+  "exports",
 ];
+
+const BLOCKED_GLOBAL_PATTERN = new RegExp(
+  `\\b(${SHADOW_KEYS.join("|")})\\b`,
+);
 
 let scriptCounter = 0;
 
 export type ScriptPlacement = "main" | "sub";
+
+export interface ParsedScriptParams {
+  params: number[];
+  invalid: string[];
+}
+
+export interface ScriptSourceValidation {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface ScriptResultValidation {
+  valid: boolean;
+  errors: string[];
+  seriesKeys: string[];
+}
+
+export type CompiledScript = (
+  ta: typeof TA,
+  dataList: KLineData[],
+  params: number[],
+) => unknown;
+
+/** Parse the comma-separated params input without accepting partial numbers. */
+export function parseScriptParams(input: string): ParsedScriptParams {
+  const params: number[] = [];
+  const invalid: string[] = [];
+  for (const raw of input.split(",")) {
+    const token = raw.trim();
+    if (!token) continue;
+    const value = Number(token);
+    if (Number.isFinite(value)) params.push(value);
+    else invalid.push(token);
+  }
+  return { params, invalid };
+}
+
+/**
+ * Blank out comments and string contents before heuristic token scans. This is
+ * only a validation convenience, not a parser or security boundary.
+ */
+function maskJsStringsAndComments(source: string): string {
+  const chars = source.split("");
+  type State = "code" | "single" | "double" | "template" | "line" | "block";
+  let state: State = "code";
+  let escaped = false;
+  const blank = (i: number) => {
+    if (chars[i] !== "\n" && chars[i] !== "\r") chars[i] = " ";
+  };
+
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    const next = chars[i + 1];
+
+    if (state === "line") {
+      if (ch === "\n" || ch === "\r") state = "code";
+      else blank(i);
+      continue;
+    }
+    if (state === "block") {
+      blank(i);
+      if (ch === "*" && next === "/") {
+        blank(i + 1);
+        i++;
+        state = "code";
+      }
+      continue;
+    }
+    if (state === "single" || state === "double" || state === "template") {
+      blank(i);
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (
+        (state === "single" && ch === "'") ||
+        (state === "double" && ch === '"') ||
+        (state === "template" && ch === "`")
+      ) {
+        state = "code";
+      }
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      blank(i);
+      blank(i + 1);
+      i++;
+      state = "line";
+    } else if (ch === "/" && next === "*") {
+      blank(i);
+      blank(i + 1);
+      i++;
+      state = "block";
+    } else if (ch === "'") {
+      blank(i);
+      state = "single";
+    } else if (ch === '"') {
+      blank(i);
+      state = "double";
+    } else if (ch === "`") {
+      blank(i);
+      state = "template";
+    }
+  }
+  return chars.join("");
+}
+
+/**
+ * Validate source before compile/import/export. Checks are intentionally
+ * conservative usability guardrails; they do not make execution a true sandbox.
+ */
+export function validateScriptSource(code: string): ScriptSourceValidation {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  if (typeof code !== "string" || code.trim().length === 0) {
+    errors.push("Script source is empty.");
+  } else if (code.length > MAX_SCRIPT_SOURCE_CHARS) {
+    errors.push(`Script source is too large (maximum ${MAX_SCRIPT_SOURCE_CHARS} characters).`);
+  }
+
+  if (errors.length === 0) {
+    const masked = maskJsStringsAndComments(code);
+    if (/\bimport\s*(?:\(|[\w*{])/.test(masked)) {
+      errors.push("import statements and dynamic import() are not supported in custom scripts.");
+    }
+    if (/\bexport\b/.test(masked)) {
+      errors.push("export statements are not supported; return the indicator series instead.");
+    }
+    if (/\beval\s*\(/.test(masked) || /\bnew\s+Function\b/.test(masked) || /\brequire\s*\(/.test(masked)) {
+      errors.push("eval, new Function, and require are not allowed in custom scripts.");
+    }
+    if (BLOCKED_GLOBAL_PATTERN.test(masked)) {
+      errors.push("Browser, network, storage, and worker globals are not available inside custom scripts.");
+    }
+  }
+
+  if (errors.length === 0) {
+    try {
+      // Compilation validates syntax without executing the function body.
+      new Function(`"use strict";\n${code}`);
+    } catch (e) {
+      errors.push(`Syntax error: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  return { valid: errors.length === 0, errors, warnings };
+}
+
+/** Compile a validated script into a reusable function with shadowed globals. */
+export function compileScriptSource(code: string): CompiledScript {
+  const validation = validateScriptSource(code);
+  if (!validation.valid) {
+    throw new Error(validation.errors.join(" "));
+  }
+  const allArgs = [
+    ...SHADOW_KEYS,
+    "TA",
+    "dataList",
+    "params",
+    `"use strict";\n${code}`,
+  ];
+  const compiledFn = new Function(...allArgs) as (...args: unknown[]) => unknown;
+  const shadowValues = SHADOW_KEYS.map(() => undefined);
+  return (ta, dataList, params) =>
+    compiledFn(...shadowValues, ta, dataList, params);
+}
+
+/** Validate the array-of-series-objects contract required by klinecharts. */
+export function validateScriptResult(
+  result: unknown,
+  expectedLength?: number,
+): ScriptResultValidation {
+  const errors: string[] = [];
+  const addError = (message: string) => {
+    if (errors.length < 8) errors.push(message);
+  };
+
+  if (!Array.isArray(result)) {
+    return {
+      valid: false,
+      errors: ["Script must return an Array."],
+      seriesKeys: [],
+    };
+  }
+
+  if (
+    expectedLength !== undefined &&
+    Number.isFinite(expectedLength) &&
+    result.length !== Math.max(0, Math.floor(expectedLength))
+  ) {
+    addError(`Script returned ${result.length} rows for ${Math.max(0, Math.floor(expectedLength))} candles.`);
+  }
+
+  let seriesKeys: string[] = [];
+  let sawObject = false;
+  for (let index = 0; index < result.length; index++) {
+    const row = result[index] as unknown;
+    if (row === null || row === undefined) continue;
+    if (typeof row !== "object" || Array.isArray(row)) {
+      addError(`Row ${index} must be an object, null, or undefined.`);
+      continue;
+    }
+    sawObject = true;
+    const keys = Object.keys(row as Record<string, unknown>);
+    if (keys.length === 0) {
+      addError(`Row ${index} has no series keys.`);
+      continue;
+    }
+    if (seriesKeys.length === 0) {
+      seriesKeys = keys;
+    } else {
+      const extraKeys = keys.filter((key) => !seriesKeys.includes(key));
+      if (extraKeys.length > 0) {
+        addError(`Row ${index} introduces inconsistent series key(s): ${extraKeys.join(", ")}.`);
+      }
+    }
+    for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
+      if (value === null || value === undefined) continue;
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        addError(`Series "${key}" at row ${index} must be a finite number, null, or undefined.`);
+      }
+    }
+  }
+
+  if (!sawObject && result.length > 0) {
+    addError("Script returned no plottable object rows.");
+  }
+
+  // An empty chart cannot reveal keys yet. Keep the historical fallback so a
+  // script can still be registered and will populate once data arrives.
+  if (seriesKeys.length === 0 && result.length === 0) seriesKeys = ["value"];
+
+  return { valid: errors.length === 0, errors, seriesKeys };
+}
+
+/** Validate a file before importing it into the editor. Returns an error or null. */
+export function validateScriptImportFile(
+  file: Pick<File, "name" | "size">,
+): string | null {
+  if (!/\.(js|txt)$/i.test(file.name)) {
+    return "Import a .js or .txt script file.";
+  }
+  if (file.size <= 0) {
+    return "The selected script file is empty.";
+  }
+  if (file.size > MAX_SCRIPT_FILE_BYTES) {
+    return `The selected script file is too large (maximum ${MAX_SCRIPT_FILE_BYTES / 1000} KB).`;
+  }
+  return null;
+}
+
+/** Make a safe, readable base name for exported script files. */
+export function sanitizeScriptFileBaseName(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/\.(?:js|txt)$/i, "")
+    .replace(/\.(js|txt)$/i, "")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_")
+    .replace(/\s+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/[._-]+(?=\.)/g, "")
+    .replace(/^\.+/, "")
+    .slice(0, 64)
+    .replace(/[._-]+$/, "");
+  return cleaned || "custom_indicator";
+}
 
 export interface UseScriptEditorReturn {
   /** Current script source code */
@@ -154,47 +453,23 @@ export function useScriptEditor(): UseScriptEditorReturn {
     setIsRunning(true);
 
     try {
-      const parsedParams = params
-        .split(",")
-        .map((s) => parseFloat(s.trim()))
-        .filter((n) => !isNaN(n));
+      const parsed = parseScriptParams(params);
+      if (parsed.invalid.length > 0) {
+        throw new Error(`Invalid numeric parameter(s): ${parsed.invalid.join(", ")}`);
+      }
 
       const dataList = (chart as any).getDataList?.() ?? [];
 
-      // Compile the user script once. `calc` (registered below) re-executes
-      // this compiled function against the live `dataList` on every chart data
-      // change, so the indicator extends to streamed/scrolled-in bars. The
-      // previous implementation cached a one-time `result` array in `calc`,
-      // which went stale as data length changed.
-      const allArgs = [
-        ...SHADOW_KEYS,
-        "TA",
-        "dataList",
-        "params",
-        `"use strict";\n${code}`,
-      ];
-      const compiledFn = new Function(...allArgs);
-      const shadowValues = SHADOW_KEYS.map(() => undefined);
-      // Run once against the current data to validate the return shape and
-      // surface errors to the user; the registered `calc` re-runs later.
-      const sampleResult = compiledFn(
-        ...shadowValues,
-        TA,
-        dataList,
-        parsedParams,
-      );
-
-      if (!Array.isArray(sampleResult)) {
-        throw new Error("Script must return an Array.");
+      // Compile once. `calc` re-executes the compiled function against live
+      // data on every chart data change so streamed/scrolled-in bars extend the
+      // indicator instead of reusing a stale one-time result.
+      const compiled = compileScriptSource(code);
+      const sampleResult = compiled(TA, dataList, parsed.params);
+      const resultValidation = validateScriptResult(sampleResult, dataList.length);
+      if (!resultValidation.valid) {
+        throw new Error(resultValidation.errors.join(" "));
       }
-
-      const sample = sampleResult.find(
-        (v: unknown) => v !== null && v !== undefined,
-      );
-      const seriesKeys: string[] = sample ? Object.keys(sample) : ["value"];
-      if (seriesKeys.length === 0) {
-        throw new Error("Returned objects have no keys.");
-      }
+      const seriesKeys = resultValidation.seriesKeys;
 
       scriptCounter++;
       // Use a STABLE indicator template name per hook instance and let
@@ -222,10 +497,10 @@ export function useScriptEditor(): UseScriptEditorReturn {
         shortName:
           (scriptName.trim() || `Script #${scriptCounter}`) +
           (placement === "main" ? " (Main)" : " (Sub)"),
-        calcParams: parsedParams,
+        calcParams: parsed.params,
         figures: figures as any,
         calc: (liveDataList: KLineData[]) =>
-          compiledFn(...shadowValues, TA, liveDataList, parsedParams),
+          compiled(TA, liveDataList, parsed.params) as any,
         extendData: {
           isCustomScript: true,
           code,
@@ -274,6 +549,7 @@ export function useScriptEditor(): UseScriptEditorReturn {
         `${title} applied to ${placement === "main" ? "Main Chart" : "Sub Pane"} — ${seriesKeys.length} series: ${seriesKeys.join(", ")}`,
       );
     } catch (e: any) {
+      setStatus("");
       setError(e?.message ?? String(e));
     } finally {
       setIsRunning(false);
@@ -304,33 +580,60 @@ export function useScriptEditor(): UseScriptEditorReturn {
   }, []);
 
   const exportScript = useCallback(() => {
+    const validation = validateScriptSource(code);
+    if (!validation.valid) {
+      setStatus("");
+      setError(`Cannot export invalid script: ${validation.errors.join(" ")}`);
+      return;
+    }
     const blob = new Blob([code], {
       type: "text/javascript;charset=utf-8",
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${scriptName.trim() || "custom_indicator"}.js`;
+    a.download = `${sanitizeScriptFileBaseName(scriptName)}.js`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    // Revoke after the click task has had a chance to start the download.
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    setError("");
     setStatus("Script exported.");
   }, [code, scriptName]);
 
   const importScript = useCallback(
     (file: File) => {
+      const fileError = validateScriptImportFile(file);
+      if (fileError) {
+        setStatus("");
+        setError(fileError);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = (e) => {
-        const content = e.target?.result as string;
-        if (content) {
-          setCode(content);
-          if (!scriptName) {
-            setScriptName(file.name.replace(/\.(js|ts|txt)$/i, ""));
-          }
-          setError("");
-          setStatus(`Loaded ${file.name}`);
+        const content = e.target?.result;
+        if (typeof content !== "string") {
+          setStatus("");
+          setError(`Could not read ${file.name} as text.`);
+          return;
         }
+        const validation = validateScriptSource(content);
+        if (!validation.valid) {
+          setStatus("");
+          setError(`Cannot import ${file.name}: ${validation.errors.join(" ")}`);
+          return;
+        }
+        setCode(content);
+        if (!scriptName) {
+          setScriptName(file.name.replace(/\.(js|ts|txt)$/i, ""));
+        }
+        setError("");
+        setStatus(`Loaded ${file.name}`);
+      };
+      reader.onerror = () => {
+        setStatus("");
+        setError(`Could not read ${file.name}.`);
       };
       reader.readAsText(file);
     },

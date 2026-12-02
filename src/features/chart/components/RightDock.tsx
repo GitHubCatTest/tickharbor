@@ -135,14 +135,14 @@ export function RightDock() {
               return (
                 <Fragment key={s.id}>
                   <div
-                    style={
-                      isLast
-                        ? undefined
-                        : { height: heights[s.id] ?? defaultSectionHeight(s.id) }
-                    }
+                    style={{
+                      flexBasis: `${heights[s.id] ?? defaultSectionHeight(s.id)}px`,
+                      flexGrow: isLast ? 1 : 0,
+                      flexShrink: 1,
+                      minHeight: MIN_SECTION,
+                    }}
                     className={cn(
-                      "min-h-0 overflow-hidden",
-                      isLast ? "flex-1" : "shrink-0",
+                      "overflow-hidden",
                       i > 0 && "border-t border-border",
                     )}
                   >
@@ -154,7 +154,9 @@ export function RightDock() {
                       onDelta={(d) =>
                         setHeight(s.id, (h) => {
                           const max =
-                            (colRef.current?.clientHeight ?? 700) - MIN_SECTION;
+                            (colRef.current?.clientHeight ?? 700) -
+                            MIN_SECTION * (openList.length - 1) -
+                            (openList.length - 1) * 4;
                           return clamp(h + d, MIN_SECTION, max);
                         })
                       }

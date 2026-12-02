@@ -1,28 +1,74 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useKlinechartsUI } from "@/core/headless";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import { datafeed } from "@/features/chart/datafeed";
-import type { DepthSnapshot } from "@/features/chart/datafeed";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cn, formatPrice } from "@/lib/utils";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import {
+  buildDepthCurves,
+  buildLadder,
+  DepthChart,
+  DepthLadder,
+  ImbalanceMeter,
+  orderflowCopyFor,
+  TradeTape,
+  useOrderBookDepth,
+  useTradeTape,
+  type OrderflowCopy,
+  type TradeTapeState,
+} from "@/features/orderflow";
 
-interface Row {
-  price: number;
-  size: number;
-  total: number;
+type OrderflowView = "ladder" | "depth" | "tape";
+
+function tapeDetail(copy: OrderflowCopy, tape: TradeTapeState): string {
+  if (tape.status.mode === "synthetic") {
+    if (tape.status.reason === "simulated-source") return copy.tapeSimulatedSource;
+    if (tape.status.reason === "no-live-adapter") return copy.tapeNoAdapter;
+    return copy.tapeLiveUnavailable;
+  }
+  return copy.tapeLiveDetail;
 }
 
-/** Cumulate sizes from the inside (best price) outward. */
-function withTotals(levels: [number, number][]): Row[] {
-  let run = 0;
-  return levels.map(([price, size]) => {
-    run += size;
-    return { price, size, total: run };
-  });
+function TapeStatusBadge({ tape, copy }: { tape: TradeTapeState; copy: OrderflowCopy }) {
+  if (!tape.status.mode) return null;
+  const synthetic = tape.status.mode === "synthetic";
+  const label = synthetic
+    ? copy.synthetic
+    : tape.status.phase === "streaming"
+      ? copy.live
+      : tape.status.phase === "error"
+        ? copy.error
+        : copy.connecting;
+
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-sm border px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide",
+        synthetic
+          ? "border-warning/40 bg-warning/10 text-warning"
+          : tape.status.phase === "streaming"
+            ? "border-bull/30 bg-bull/10 text-bull"
+            : "border-border bg-muted/40 text-muted-foreground",
+      )}
+      title={tapeDetail(copy, tape)}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "size-1 rounded-full",
+          synthetic ? "bg-warning" : tape.status.phase === "streaming" ? "bg-bull" : "bg-muted-foreground",
+        )}
+      />
+      {label}
+    </span>
+  );
 }
 
 export function OrderBookPanel() {
-  const { t } = useChartT();
+  const { t, i18n } = useChartT();
+  const copy = orderflowCopyFor(i18n.resolvedLanguage ?? i18n.language);
   const { state } = useKlinechartsUI();
   const symbol = state.symbol;
   const ticker = symbol?.ticker ?? "";
@@ -30,109 +76,120 @@ export function OrderBookPanel() {
   const sizePrec = Math.min(symbol?.volumePrecision ?? 3, 4);
 
   const supported = symbol ? datafeed.supportsDepth(symbol) : false;
-  const [depth, setDepth] = useState<DepthSnapshot | null>(null);
+  const { depth, status: depthStatus, retry } = useOrderBookDepth(symbol, supported);
 
-  useEffect(() => {
-    setDepth(null);
-    if (!symbol || !supported) return;
-    const unsubscribe = datafeed.subscribeDepth(symbol, setDepth);
-    return unsubscribe;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ticker, supported]);
+  const ladder = useMemo(() => (depth ? buildLadder(depth, 50) : null), [depth]);
+  const curves = useMemo(() => (depth ? buildDepthCurves(depth, 50) : null), [depth]);
+  const tape = useTradeTape(symbol, supported, ladder?.mid ?? null);
+  const [view, setView] = useState<OrderflowView>("ladder");
 
-  const view = useMemo(() => {
-    if (!depth) return null;
-    const asks = withTotals(depth.asks.slice(0, 50));
-    const bids = withTotals(depth.bids.slice(0, 50));
-    const maxTotal = Math.max(
-      asks[asks.length - 1]?.total ?? 0,
-      bids[bids.length - 1]?.total ?? 0,
-      1,
-    );
-    const bestAsk = asks[0]?.price;
-    const bestBid = bids[0]?.price;
-    const spread = bestAsk && bestBid ? bestAsk - bestBid : null;
-    const spreadPct = spread && bestBid ? (spread / bestBid) * 100 : null;
-    const mid = bestAsk && bestBid ? (bestAsk + bestBid) / 2 : null;
-    return { asks, bids, maxTotal, spread, spreadPct, mid };
-  }, [depth]);
-
-  const sizeFmt = (n: number) =>
-    n.toLocaleString("en-US", { maximumFractionDigits: sizePrec });
-
-  const RowLine = ({ row, side }: { row: Row; side: "ask" | "bid" }) => (
-    <div className="relative grid grid-cols-[1fr_auto_auto] items-center gap-2 px-3 py-[3px] font-mono text-xs tabular-nums">
-      <div
-        className={cn(
-          "absolute inset-y-0 end-0 -z-0",
-          side === "ask" ? "bg-bear/10" : "bg-bull/10",
-        )}
-        style={{ width: `${(row.total / (view?.maxTotal ?? 1)) * 100}%` }}
-      />
-      <span className={cn("z-0", side === "ask" ? "text-bear" : "text-bull")}>
-        {formatPrice(row.price, pricePrec)}
-      </span>
-      <span className="z-0 text-end text-foreground/90">
-        {sizeFmt(row.size)}
-      </span>
-      <span className="z-0 w-16 text-end text-muted-foreground">
-        {sizeFmt(row.total)}
-      </span>
-    </div>
+  const ladderLabels = useMemo(
+    () => ({
+      price: t("ob.price"),
+      size: t("ob.size"),
+      total: t("ob.total"),
+      spread: t("ob.spread"),
+    }),
+    [t],
   );
+  const tapeLabels = useMemo(
+    () => ({ price: t("ob.price"), size: t("ob.size") }),
+    [t],
+  );
+
+  const emptyBook = ladder != null && ladder.bids.length === 0 && ladder.asks.length === 0;
 
   return (
     <aside className="flex h-full w-full flex-col bg-card">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+        <span className="truncate text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           {t("dock.orderbook")}
         </span>
-        <span className="font-mono text-xs text-muted-foreground">
-          {ticker}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-[1fr_auto_auto] gap-2 border-b border-border px-3 py-1 text-[10px] uppercase text-muted-foreground">
-        <span>{t("ob.price")}</span>
-        <span className="text-end">{t("ob.size")}</span>
-        <span className="w-16 text-end">{t("ob.total")}</span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          {supported && <TapeStatusBadge tape={tape} copy={copy} />}
+          <span className="truncate font-mono text-xs text-muted-foreground">{ticker}</span>
+        </div>
       </div>
 
       {!supported ? (
         <div className="flex flex-1 items-center justify-center p-4 text-center text-xs text-muted-foreground">
           {t("ob.unsupported")}
         </div>
-      ) : !view ? (
-        <div className="flex flex-1 flex-col gap-1 p-2">
+      ) : depthStatus === "loading" ? (
+        <div className="flex flex-1 flex-col gap-1 p-2" aria-busy="true" aria-label={copy.waitingForBook}>
+          <span className="sr-only">{copy.waitingForBook}</span>
           {Array.from({ length: 16 }).map((_, i) => (
             <Skeleton key={i} className="h-4 w-full" />
           ))}
         </div>
+      ) : depthStatus === "timeout" || depthStatus === "error" ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center" role="alert">
+          <p className="text-xs leading-relaxed text-muted-foreground">{copy.bookTimeout}</p>
+          <Button type="button" size="sm" variant="secondary" onClick={retry}>
+            {t("common.retry")}
+          </Button>
+        </div>
+      ) : !ladder || !curves || emptyBook ? (
+        <div className="flex flex-1 items-center justify-center p-4 text-center text-xs text-muted-foreground" role="status">
+          {copy.emptyBook}
+        </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
-          {/* Asks: best ask sits just above the spread row; scroll up for depth. */}
-          <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto [&::-webkit-scrollbar-thumb]:rounded [&::-webkit-scrollbar-thumb]:bg-muted-foreground/30 [&::-webkit-scrollbar]:w-1.5">
-            {view.asks.map((row) => (
-              <RowLine key={`a-${row.price}`} row={row} side="ask" />
-            ))}
-          </div>
+          <ImbalanceMeter imbalance={ladder.imbalance} copy={copy} />
 
-          <div className="flex shrink-0 items-baseline justify-between border-y border-border bg-muted/30 px-3 py-1.5">
-            <span className="font-mono text-sm font-semibold">
-              {view.mid != null ? formatPrice(view.mid, pricePrec) : "—"}
-            </span>
-            <span className="text-xs text-muted-foreground">
-              {t("ob.spread")}{" "}
-              {view.spread != null ? formatPrice(view.spread, pricePrec) : "—"}
-              {view.spreadPct != null && ` · ${view.spreadPct.toFixed(3)}%`}
-            </span>
-          </div>
+          <Tabs
+            value={view}
+            onValueChange={(value) => setView(value as OrderflowView)}
+            className="min-h-0 flex-1 gap-0"
+          >
+            <div className="shrink-0 border-b border-border px-2 pt-1">
+              <TabsList
+                aria-label={copy.orderflowViews}
+                className="grid h-7 w-full grid-cols-3 gap-0 rounded-none bg-transparent p-0"
+              >
+                <TabsTrigger
+                  value="ladder"
+                  className="h-7 rounded-none border-b border-transparent px-1 text-[10px] font-semibold uppercase tracking-wide data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                >
+                  {copy.ladder}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="depth"
+                  className="h-7 rounded-none border-b border-transparent px-1 text-[10px] font-semibold uppercase tracking-wide data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                >
+                  {copy.depth}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="tape"
+                  className="h-7 rounded-none border-b border-transparent px-1 text-[10px] font-semibold uppercase tracking-wide data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                >
+                  {copy.tape}
+                </TabsTrigger>
+              </TabsList>
+            </div>
 
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [&::-webkit-scrollbar-thumb]:rounded [&::-webkit-scrollbar-thumb]:bg-muted-foreground/30 [&::-webkit-scrollbar]:w-1.5">
-            {view.bids.map((row) => (
-              <RowLine key={`b-${row.price}`} row={row} side="bid" />
-            ))}
-          </div>
+            <TabsContent value="ladder" className="mt-0 min-h-0 flex-1 overflow-hidden">
+              <DepthLadder
+                model={ladder}
+                pricePrecision={pricePrec}
+                sizePrecision={sizePrec}
+                labels={ladderLabels}
+                copy={copy}
+              />
+            </TabsContent>
+            <TabsContent value="depth" className="mt-0 min-h-0 flex-1 overflow-hidden">
+              <DepthChart model={curves} pricePrecision={pricePrec} copy={copy} />
+            </TabsContent>
+            <TabsContent value="tape" className="mt-0 min-h-0 flex-1 overflow-hidden">
+              <TradeTape
+                state={tape}
+                pricePrecision={pricePrec}
+                sizePrecision={sizePrec}
+                labels={tapeLabels}
+                copy={copy}
+              />
+            </TabsContent>
+          </Tabs>
         </div>
       )}
     </aside>

@@ -1,11 +1,10 @@
 import { memo } from "react";
-import { cn, formatPrice } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import type { OrderBookImbalance } from "../types";
 import type { OrderflowCopy } from "../copy";
 
 interface ImbalanceMeterProps {
   imbalance: OrderBookImbalance | null;
-  pricePrecision: number;
   copy: OrderflowCopy;
 }
 
@@ -16,7 +15,6 @@ function signedPercent(value: number): string {
 /** Compact bid/ask liquidity pressure strip shown above every order-flow view. */
 export const ImbalanceMeter = memo(function ImbalanceMeter({
   imbalance,
-  pricePrecision,
   copy,
 }: ImbalanceMeterProps) {
   if (!imbalance) return null;
@@ -73,9 +71,6 @@ export const ImbalanceMeter = memo(function ImbalanceMeter({
         </span>
         <span className="font-mono tabular-nums">
           {copy.ratio} {imbalance.volumeRatio == null ? "—" : imbalance.volumeRatio.toFixed(2)}
-        </span>
-        <span className="hidden font-mono tabular-nums min-[260px]:inline">
-          μ {imbalance.microprice == null ? "—" : formatPrice(imbalance.microprice, pricePrecision)}
         </span>
       </div>
     </section>

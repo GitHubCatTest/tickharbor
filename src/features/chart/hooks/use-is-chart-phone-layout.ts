@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 
-/** Matches Tailwind `md` breakpoint used across jtrader. */
+/** Matches the Tailwind `md` breakpoint used across the terminal shell. */
 export const CHART_PHONE_MAX_WIDTH = 767
 
 export function isChartPhoneLayout(): boolean {

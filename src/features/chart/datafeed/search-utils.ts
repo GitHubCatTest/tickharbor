@@ -7,9 +7,18 @@ export const SEARCH_MATCH_LIMIT = 100;
 export const SYMBOL_BROWSE_PAGE_SIZE = 20;
 
 export function precisionFromStep(step: string): number {
-  const s = parseFloat(step).toString();
-  const dot = s.indexOf(".");
-  return dot === -1 ? 0 : s.length - dot - 1;
+  const raw = step.trim().toLowerCase();
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+
+  // Count significant decimal places without mangling scientific notation
+  // (parseFloat("1e-8").toString() is "1e-8", which has no decimal point).
+  const [mantissaPart, exponentPart] = raw.split("e");
+  const exponent = exponentPart ? Number.parseInt(exponentPart, 10) : 0;
+  const mantissa = mantissaPart.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
+  const dot = mantissa.indexOf(".");
+  const mantissaDecimals = dot === -1 ? 0 : mantissa.length - dot - 1;
+  return Math.max(0, mantissaDecimals - exponent);
 }
 
 function normalizeSymbolToken(value: string): string {

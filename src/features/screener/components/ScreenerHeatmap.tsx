@@ -57,7 +57,6 @@ export function ScreenerHeatmap({
         const active = isSameChartSymbol(activeSymbol, row);
         const showPrice = rect.width > 86 && rect.height > 48;
         const showChange = rect.width > 48 && rect.height > 28;
-        const up = row.changePercent >= 0;
         const change = formatPercent(row.changePercent);
         return (
           <button
@@ -92,12 +91,7 @@ export function ScreenerHeatmap({
               </span>
             )}
             {showChange && (
-              <span
-                className={cn(
-                  "mt-0.5 block truncate font-mono text-[10px] font-semibold leading-3",
-                  up ? "text-bull" : "text-bear",
-                )}
-              >
+              <span className="mt-0.5 block truncate font-mono text-[10px] font-semibold leading-3 text-foreground/90">
                 {change}
               </span>
             )}

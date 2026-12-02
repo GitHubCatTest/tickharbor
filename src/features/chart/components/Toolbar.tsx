@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   usePeriods,
   useKlinechartsUI,
@@ -50,6 +51,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -61,6 +64,9 @@ import { useChartCandleTypes } from "@/features/chart/hooks/use-chart-candle-typ
 import { CandleTypeIcon } from "./chart-candle-type-icons";
 import type { RoutedSymbolInfo } from "@/features/chart/datafeed";
 import { useLanguage } from "@/hooks/use-language";
+import { SymbolSearchDialog } from "./SymbolSearchDialog";
+import { WorkspaceLayoutMenu } from "@/features/workspace/WorkspaceLayoutMenu";
+import type { WorkspaceLayoutId } from "@/features/workspace/workspace-layout";
 
 // Quick-access indicators list: [name, is_main_indicator]
 const QUICK_INDICATORS: { name: string; label: string; isMain: boolean }[] = [
@@ -80,7 +86,13 @@ const QUICK_INDICATORS: { name: string; label: string; isMain: boolean }[] = [
 ];
 
 
-export function Toolbar() {
+export interface ToolbarProps {
+  compact?: boolean;
+  workspaceLayout?: WorkspaceLayoutId;
+  onWorkspaceLayoutChange?: (layout: WorkspaceLayoutId) => void;
+}
+
+export function Toolbar({ compact = false, workspaceLayout, onWorkspaceLayoutChange }: ToolbarProps) {
   const { t } = useChartT();
   const { state } = useKlinechartsUI();
   const { periods, activePeriod, setPeriod } = usePeriods();
@@ -196,8 +208,11 @@ export function Toolbar() {
   );
 
   return (
-    <div className="flex min-w-0 flex-1 items-center">
+    <div className="flex min-w-0 flex-1 items-center" data-compact={compact || undefined}>
       <div className={scrollClassName}>
+      {workspaceLayout && onWorkspaceLayoutChange ? (
+        <WorkspaceLayoutMenu value={workspaceLayout} onValueChange={onWorkspaceLayoutChange} />
+      ) : null}
       <Button
         variant="ghost"
         size="sm"

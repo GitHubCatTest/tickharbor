@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { useScriptEditor } from "@/core/headless";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
-import { Play, Trash2, RotateCcw, Download, Upload } from "lucide-react";
+import { Play, Trash2, RotateCcw, Download, Upload, TriangleAlert } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -21,6 +21,7 @@ export function ScriptEditorDialog({ open, onOpenChange }: ScriptEditorDialogPro
   const { t } = useChartT();
   const s = useScriptEditor();
   const fileRef = useRef<HTMLInputElement>(null);
+  const tt = (key: string, fallback: string) => t(key, { defaultValue: fallback });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -35,16 +36,19 @@ export function ScriptEditorDialog({ open, onOpenChange }: ScriptEditorDialogPro
             value={s.scriptName}
             onChange={(e) => s.setScriptName(e.target.value)}
             placeholder={t("se.namePh")}
+            aria-label={t("se.namePh")}
             className="h-8 w-40"
           />
           <Input
             value={s.params}
             onChange={(e) => s.setParams(e.target.value)}
             placeholder={t("se.paramsPh")}
+            aria-label={t("se.paramsPh")}
             className="h-8 w-44"
           />
           <select
             value={s.placement}
+            aria-label={tt("se.placement", "Indicator placement")}
             onChange={(e) => s.setPlacement(e.target.value as "main" | "sub")}
             className="h-8 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
           >
@@ -57,11 +61,26 @@ export function ScriptEditorDialog({ open, onOpenChange }: ScriptEditorDialogPro
           value={s.code}
           onChange={(e) => s.setCode(e.target.value)}
           spellCheck={false}
+          aria-label={tt("se.source", "Script source code")}
           className="h-72 w-full resize-none rounded-md border border-border bg-muted/30 p-3 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
         />
 
+        <div
+          role="note"
+          className="flex gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+        >
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            {tt(
+              "se.securityWarning",
+              "Scripts execute as JavaScript in this page and are not fully sandboxed. Browser, network, and storage access is restricted only on a best-effort basis; run only code you trust.",
+            )}
+          </span>
+        </div>
+
         {(s.error || s.status) && (
           <div
+            role={s.error ? "alert" : "status"}
             className={
               s.error ? "text-xs text-destructive" : "text-xs text-muted-foreground"
             }
@@ -100,6 +119,7 @@ export function ScriptEditorDialog({ open, onOpenChange }: ScriptEditorDialogPro
               ref={fileRef}
               type="file"
               accept=".js,.txt"
+              aria-label={tt("se.importFile", "Import script file")}
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];

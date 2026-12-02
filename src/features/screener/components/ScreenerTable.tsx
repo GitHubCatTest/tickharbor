@@ -136,8 +136,16 @@ export function ScreenerTable({
       className="min-h-0 flex-1 overflow-auto outline-none"
       onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
     >
-      <table className="w-full min-w-[35rem] border-separate border-spacing-0 text-xs">
+      <table className="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-xs">
         <caption className="sr-only">{t("screener.title")}</caption>
+        <colgroup>
+          <col className="w-[28%]" />
+          <col className="w-[14%]" />
+          <col className="w-[13%]" />
+          <col className="w-[15%]" />
+          <col className="w-[15%]" />
+          <col className="w-[15%]" />
+        </colgroup>
         <thead className="sticky top-0 z-10 bg-card">
           <tr className="shadow-[inset_0_-1px_0_var(--border)]">
             {COLUMNS.map((column) => {

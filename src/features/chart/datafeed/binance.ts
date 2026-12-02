@@ -8,9 +8,16 @@ import type {
   TerminalPeriod,
 } from "./types";
 import { filterSymbolUniverse, precisionFromStep, SEARCH_MATCH_LIMIT } from "./search-utils";
+import { fetchJson } from "./http";
+import { InFlightCache, UniverseCache } from "./cache";
+import { sortAndDedupeCandles } from "./candles";
+import { ManagedSocket, notifyListeners } from "./ws";
 
-const REST = "https://api.binance.com/api/v3";
-const WS = "wss://stream.binance.com:9443/ws";
+// Binance documents these hosts for unauthenticated public market data. They
+// also have browser CORS enabled, unlike the geo-restricted trading host.
+// Source: https://developers.binance.com/en/docs/products/spot/faqs/market_data_only
+const REST = "https://data-api.binance.vision/api/v3";
+const WS = "wss://data-stream.binance.vision:443/ws";
 
 /** Popular pairs shown instantly before the full symbol list loads. */
 const POPULAR: PartialSymbolInfo[] = [
@@ -26,19 +33,30 @@ const POPULAR: PartialSymbolInfo[] = [
   { ticker: "DOTUSDT", name: "Polkadot / TetherUS", pricePrecision: 3, volumePrecision: 2 },
 ];
 
-function periodToInterval(period: TerminalPeriod): string {
+function chooseMinuteInterval(totalMinutes: number): string {
+  // Spot kline intervals documented at
+  // https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/market
+  const minutes = [1, 3, 5, 15, 30, 60, 120, 240, 360, 720];
+  const exact = minutes.includes(totalMinutes)
+    ? totalMinutes
+    : [...minutes].reverse().find((m) => m < totalMinutes) ?? 1;
+  return exact <= 30 ? `${exact}m` : `${exact / 60}h`;
+}
+
+export function binancePeriodToInterval(period: TerminalPeriod): string {
   const { span, type } = period;
   switch (type) {
     case "minute":
-      return `${span}m`;
+      return chooseMinuteInterval(span);
     case "hour":
-      return `${span}h`;
+      return chooseMinuteInterval(span * 60);
     case "day":
-      return `${span}d`;
+      return span === 3 ? "3d" : "1d";
     case "week":
-      return `${span}w`;
+      return "1w";
     case "month":
-      return `${span}M`;
+    case "year":
+      return "1M";
     default:
       return "1d";
   }
@@ -62,12 +80,30 @@ interface BinanceSymbolRaw {
   filters: BinanceSymbolFilter[];
 }
 
+/** `[openTime, open, high, low, close, volume, closeTime, quoteVolume, ...]`. */
+export function mapBinanceKline(k: readonly unknown[]): KLineData {
+  return {
+    timestamp: Number(k[0]),
+    open: Number(k[1]),
+    high: Number(k[2]),
+    low: Number(k[3]),
+    close: Number(k[4]),
+    volume: Number(k[5]),
+    turnover: Number(k[7]),
+  };
+}
+
 export class BinanceDataSource implements DataSource {
   readonly id = "binance";
   readonly label = "Binance";
 
-  private universe: PartialSymbolInfo[] | null = null;
-  private universePromise: Promise<PartialSymbolInfo[]> | null = null;
+  // exchangeInfo has a documented IP weight of 20; caching for 30 minutes and
+  // backing off failures keeps symbol search far below that public rate budget.
+  private readonly universeCache = new UniverseCache<PartialSymbolInfo>({
+    fallback: POPULAR,
+    ttlMs: 30 * 60_000,
+  });
+  private readonly historyCache = new InFlightCache();
 
   /**
    * One WebSocket per active kline stream, keyed by `<symbol>@kline_<interval>`,
@@ -77,83 +113,78 @@ export class BinanceDataSource implements DataSource {
    */
   private streams = new Map<
     string,
-    { ws: WebSocket; callbacks: Set<(data: KLineData) => void> }
+    { socket: ManagedSocket; callbacks: Set<(data: KLineData) => void> }
   >();
 
   /** Lazily fetch & cache the full tradable symbol universe. */
-  private loadUniverse(): Promise<PartialSymbolInfo[]> {
-    if (this.universe) return Promise.resolve(this.universe);
-    if (this.universePromise) return this.universePromise;
-
-    this.universePromise = fetch(`${REST}/exchangeInfo`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("exchangeInfo failed"))))
-      .then((data: { symbols: BinanceSymbolRaw[] }) => {
-        const list = data.symbols
-          .filter((s) => s.status === "TRADING" && s.isSpotTradingAllowed)
-          .map<PartialSymbolInfo>((s) => {
-            const priceFilter = s.filters.find((f) => f.filterType === "PRICE_FILTER");
-            const lotFilter = s.filters.find((f) => f.filterType === "LOT_SIZE");
-            return {
-              ticker: s.symbol,
-              name: `${s.baseAsset} / ${s.quoteAsset}`,
-              shortName: s.symbol,
-              pricePrecision: priceFilter?.tickSize
-                ? precisionFromTickSize(priceFilter.tickSize)
-                : 2,
-              volumePrecision: lotFilter?.stepSize
-                ? precisionFromTickSize(lotFilter.stepSize)
-                : 2,
-            };
-          })
-          .sort((a, b) => a.ticker.localeCompare(b.ticker));
-        this.universe = list;
-        return list;
-      })
-      .catch(() => {
-        // Network blocked / offline — degrade to the curated popular list.
-        this.universe = POPULAR;
-        return POPULAR;
-      });
-
-    return this.universePromise;
+  private loadUniverse(signal?: AbortSignal): Promise<PartialSymbolInfo[]> {
+    return this.universeCache.load(async (fetchSignal) => {
+      const url = new URL(`${REST}/exchangeInfo`);
+      url.searchParams.set("symbolStatus", "TRADING");
+      const data = await fetchJson<{ symbols?: BinanceSymbolRaw[] }>(
+        url,
+        { signal: fetchSignal },
+      );
+      return (data.symbols ?? [])
+        .filter((s) => s.status === "TRADING" && s.isSpotTradingAllowed)
+        .map<PartialSymbolInfo>((s) => {
+          const priceFilter = s.filters.find((f) => f.filterType === "PRICE_FILTER");
+          const lotFilter = s.filters.find((f) => f.filterType === "LOT_SIZE");
+          return {
+            ticker: s.symbol,
+            name: `${s.baseAsset} / ${s.quoteAsset}`,
+            shortName: s.symbol,
+            pricePrecision: priceFilter?.tickSize
+              ? precisionFromTickSize(priceFilter.tickSize)
+              : 2,
+            volumePrecision: lotFilter?.stepSize
+              ? precisionFromTickSize(lotFilter.stepSize)
+              : 2,
+          };
+        })
+        .sort((a, b) => a.ticker.localeCompare(b.ticker));
+    }, signal);
   }
 
-  async listFilteredSymbols(search: string): Promise<PartialSymbolInfo[]> {
-    const universe = await this.loadUniverse();
+  async listFilteredSymbols(
+    search: string,
+    signal?: AbortSignal,
+  ): Promise<PartialSymbolInfo[]> {
+    const universe = await this.loadUniverse(signal);
     return filterSymbolUniverse(universe, search, POPULAR);
   }
 
-  async searchSymbols(search: string): Promise<PartialSymbolInfo[]> {
-    const list = await this.listFilteredSymbols(search);
+  async searchSymbols(
+    search: string,
+    signal?: AbortSignal,
+  ): Promise<PartialSymbolInfo[]> {
+    const list = await this.listFilteredSymbols(search, signal);
     return list.slice(0, SEARCH_MATCH_LIMIT);
   }
 
   async getHistoryKLineData(
     symbol: SymbolInfo,
     period: TerminalPeriod,
-    _from: number,
+    from: number,
     to: number,
   ): Promise<KLineData[]> {
-    const interval = periodToInterval(period);
-    const url = new URL(`${REST}/klines`);
-    url.searchParams.set("symbol", symbol.ticker);
-    url.searchParams.set("interval", interval);
-    url.searchParams.set("endTime", String(to));
-    url.searchParams.set("limit", "1000");
+    const interval = binancePeriodToInterval(period);
+    return this.historyCache.load(
+      `${symbol.ticker}|${interval}|${from}|${to}`,
+      async () => {
+        const url = new URL(`${REST}/klines`);
+        url.searchParams.set("symbol", symbol.ticker);
+        url.searchParams.set("interval", interval);
+        if (from > 0) url.searchParams.set("startTime", String(from));
+        // Binance endTime is inclusive; the Datafeed contract is exclusive.
+        url.searchParams.set("endTime", String(Math.max(0, to - 1)));
+        url.searchParams.set("limit", "1000");
 
-    const res = await fetch(url.toString());
-    if (!res.ok) return [];
-
-    const data: unknown[][] = await res.json();
-    return data.map((k) => ({
-      timestamp: k[0] as number,
-      open: parseFloat(k[1] as string),
-      high: parseFloat(k[2] as string),
-      low: parseFloat(k[3] as string),
-      close: parseFloat(k[4] as string),
-      volume: parseFloat(k[5] as string),
-      turnover: parseFloat(k[7] as string),
-    }));
+        const data = await fetchJson<unknown[][]>(url);
+        if (!Array.isArray(data)) throw new Error("Unexpected Binance kline response");
+        return sortAndDedupeCandles(data.map(mapBinanceKline));
+      },
+    );
   }
 
   subscribe(
@@ -161,7 +192,7 @@ export class BinanceDataSource implements DataSource {
     period: TerminalPeriod,
     callback: (data: KLineData) => void,
   ): void {
-    const interval = periodToInterval(period);
+    const interval = binancePeriodToInterval(period);
     const stream = `${symbol.ticker.toLowerCase()}@kline_${interval}`;
 
     const existing = this.streams.get(stream);
@@ -171,36 +202,40 @@ export class BinanceDataSource implements DataSource {
     }
 
     const callbacks = new Set<(data: KLineData) => void>([callback]);
-    const ws = new WebSocket(`${WS}/${stream}`);
-    ws.onmessage = (event) => {
-      const msg = JSON.parse(event.data);
-      if (msg.e !== "kline") return;
-      const k = msg.k;
-      const bar: KLineData = {
-        timestamp: k.t,
-        open: parseFloat(k.o),
-        high: parseFloat(k.h),
-        low: parseFloat(k.l),
-        close: parseFloat(k.c),
-        volume: parseFloat(k.v),
-        turnover: parseFloat(k.q),
-      };
-      callbacks.forEach((cb) => cb(bar));
-    };
-    // Intentional closes (StrictMode remount / symbol switch) surface as errors.
-    ws.onerror = () => {};
-    this.streams.set(stream, { ws, callbacks });
+    // Raw stream format documented at
+    // https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/ws-streams
+    const socket = new ManagedSocket(`${WS}/${stream}`, {
+      reconnectDelayMs: 1_000,
+      onMessage: (raw) => {
+        const msg = raw as {
+          e?: string;
+          k?: { t: number; o: string; h: string; l: string; c: string; v: string; q: string };
+        };
+        if (msg.e !== "kline" || !msg.k) return;
+        const k = msg.k;
+        notifyListeners(callbacks, {
+          timestamp: k.t,
+          open: parseFloat(k.o),
+          high: parseFloat(k.h),
+          low: parseFloat(k.l),
+          close: parseFloat(k.c),
+          volume: parseFloat(k.v),
+          turnover: parseFloat(k.q),
+        });
+      },
+    });
+    socket.open();
+    this.streams.set(stream, { socket, callbacks });
   }
 
   unsubscribe(symbol: SymbolInfo, period: TerminalPeriod): void {
-    const interval = periodToInterval(period);
+    const interval = binancePeriodToInterval(period);
     const stream = `${symbol.ticker.toLowerCase()}@kline_${interval}`;
     const entry = this.streams.get(stream);
     if (!entry) return;
     // The Datafeed contract gives no callback to unsubscribe a single consumer,
     // so tearing down a stream closes it for all of its subscribers.
-    entry.ws.onmessage = null;
-    entry.ws.close();
+    entry.socket.close();
     this.streams.delete(stream);
   }
 
@@ -209,20 +244,25 @@ export class BinanceDataSource implements DataSource {
     callback: (depth: DepthSnapshot) => void,
   ): () => void {
     // Partial-book stream: a full top-20 snapshot every 100ms (no merge needed).
-    const ws = new WebSocket(`${WS}/${symbol.ticker.toLowerCase()}@depth20@100ms`);
-    ws.onmessage = (event) => {
-      const msg = JSON.parse(event.data) as {
-        bids?: [string, string][];
-        asks?: [string, string][];
-      };
-      if (!msg.bids || !msg.asks) return;
-      const map = (l: [string, string]): DepthLevel => [parseFloat(l[0]), parseFloat(l[1])];
-      callback({ bids: msg.bids.map(map), asks: msg.asks.map(map) });
-    };
-    ws.onerror = () => {};
-    return () => {
-      ws.onmessage = null;
-      ws.close();
-    };
+    const socket = new ManagedSocket(
+      `${WS}/${symbol.ticker.toLowerCase()}@depth20@100ms`,
+      {
+        reconnectDelayMs: 1_000,
+        onMessage: (raw) => {
+          const msg = raw as {
+            bids?: [string, string][];
+            asks?: [string, string][];
+          };
+          if (!Array.isArray(msg.bids) || !Array.isArray(msg.asks)) return;
+          const map = (l: [string, string]): DepthLevel => [
+            parseFloat(l[0]),
+            parseFloat(l[1]),
+          ];
+          callback({ bids: msg.bids.map(map), asks: msg.asks.map(map) });
+        },
+      },
+    );
+    socket.open();
+    return () => socket.close();
   }
 }

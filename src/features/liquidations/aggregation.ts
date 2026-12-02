@@ -43,7 +43,7 @@ export interface LiquidationAggregatorOptions {
   now?: () => number;
 }
 
-const DEFAULT_MAX_EVENTS = 600;
+const DEFAULT_MAX_EVENTS = 5_000;
 const DEFAULT_RETENTION_MS = 60 * 60_000;
 const DEFAULT_THROTTLE_MS = 500;
 

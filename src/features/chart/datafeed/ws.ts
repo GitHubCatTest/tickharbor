@@ -13,39 +13,73 @@ export interface ManagedSocketOptions {
   /** Keep-alive payload sent every `pingIntervalMs`. */
   ping?: () => string | object;
   pingIntervalMs?: number;
+  /** Initial reconnect delay; retries use exponential backoff with jitter. */
   reconnectDelayMs?: number;
+  maxReconnectDelayMs?: number;
+  /** Close the socket when no message has arrived for this long. */
+  livenessTimeoutMs?: number;
+  /** Maximum buffered outbound messages while disconnected. */
+  maxQueueSize?: number;
+}
+
+/** Invoke subscriber callbacks independently so one bad consumer cannot break the feed. */
+export function notifyListeners<T>(
+  listeners: Iterable<(data: T) => void>,
+  data: T,
+): void {
+  for (const callback of listeners) {
+    try {
+      callback(data);
+    } catch (error) {
+      console.error("Datafeed subscriber callback failed", error);
+    }
+  }
 }
 
 export class ManagedSocket {
-  private ws: WebSocket | null = null
-  private queue: string[] = []
-  private pingTimer: ReturnType<typeof setInterval> | null = null
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  private closedByUser = false
-  private readonly url: string
-  private readonly opts: ManagedSocketOptions
+  private ws: WebSocket | null = null;
+  private queue: string[] = [];
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private livenessTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempts = 0;
+  private lastMessageAt = 0;
+  private closedByUser = false;
+  private readonly url: string;
+  private readonly opts: ManagedSocketOptions;
 
   constructor(url: string, opts: ManagedSocketOptions) {
-    this.url = url
-    this.opts = opts
+    this.url = url;
+    this.opts = opts;
   }
 
-  private get isOpen() {
+  isOpen(): boolean {
     return this.ws?.readyState === WebSocket.OPEN;
   }
 
   open() {
     if (this.ws && this.ws.readyState <= WebSocket.OPEN) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
     this.closedByUser = false;
     const ws = new WebSocket(this.url);
     this.ws = ws;
 
     ws.onopen = () => {
-      for (const msg of this.queue.splice(0)) ws.send(msg);
-      this.opts.onOpen?.();
+      if (this.ws !== ws) return;
+      this.reconnectAttempts = 0;
+      this.lastMessageAt = Date.now();
+      for (const msg of this.queue.splice(0)) this.transmit(msg);
       this.startPing();
+      this.startLiveness();
+      this.opts.onOpen?.();
     };
     ws.onmessage = (event) => {
+      if (this.ws !== ws) return;
+      this.lastMessageAt = Date.now();
       if (typeof event.data === "string" && event.data === "pong") return;
       try {
         this.opts.onMessage(JSON.parse(event.data));
@@ -54,28 +88,56 @@ export class ManagedSocket {
       }
     };
     ws.onclose = () => {
+      if (this.ws === ws) this.ws = null;
       this.stopPing();
+      this.stopLiveness();
       if (!this.closedByUser) this.scheduleReconnect();
     };
+    // Browsers follow most websocket errors with a close event; reconnecting
+    // there avoids double-opening competing sockets.
     ws.onerror = () => {};
   }
 
   send(payload: string | object) {
     const msg = typeof payload === "string" ? payload : JSON.stringify(payload);
-    if (this.isOpen) this.ws!.send(msg);
-    else {
-      this.queue.push(msg);
-      this.open();
+    if (this.isOpen()) {
+      this.transmit(msg);
+      return;
     }
+
+    if (!this.queue.includes(msg)) {
+      this.queue.push(msg);
+      const max = this.opts.maxQueueSize ?? 100;
+      if (this.queue.length > max) this.queue.splice(0, this.queue.length - max);
+    }
+    if (!this.closedByUser) this.open();
   }
 
   close() {
     this.closedByUser = true;
     this.stopPing();
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.stopLiveness();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.queue = [];
-    this.ws?.close();
+    const ws = this.ws;
     this.ws = null;
+    ws?.close();
+  }
+
+  private transmit(msg: string) {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(msg);
+    } catch {
+      // A send can throw when the browser notices a half-open connection before
+      // the close event arrives. Requeue once and let close/reconnect replay it.
+      if (!this.queue.includes(msg)) this.queue.unshift(msg);
+      ws.close();
+    }
   }
 
   private startPing() {
@@ -83,7 +145,7 @@ export class ManagedSocket {
     if (!ping) return;
     this.stopPing();
     this.pingTimer = setInterval(() => {
-      if (this.isOpen) this.ws!.send(this.serialize(ping()));
+      if (this.isOpen()) this.transmit(this.serialize(ping()));
     }, pingIntervalMs);
   }
 
@@ -98,8 +160,38 @@ export class ManagedSocket {
     }
   }
 
+  private startLiveness() {
+    const timeout = this.opts.livenessTimeoutMs;
+    if (!timeout || timeout <= 0) return;
+    this.stopLiveness();
+    this.livenessTimer = setInterval(
+      () => {
+        if (!this.isOpen()) return;
+        if (Date.now() - this.lastMessageAt > timeout) this.ws?.close();
+      },
+      Math.max(1_000, Math.floor(timeout / 2)),
+    );
+  }
+
+  private stopLiveness() {
+    if (this.livenessTimer) {
+      clearInterval(this.livenessTimer);
+      this.livenessTimer = null;
+    }
+  }
+
   private scheduleReconnect() {
-    const delay = this.opts.reconnectDelayMs ?? 2000;
-    this.reconnectTimer = setTimeout(() => this.open(), delay);
+    if (this.reconnectTimer) return;
+    const base = this.opts.reconnectDelayMs ?? 2_000;
+    const max = this.opts.maxReconnectDelayMs ?? 30_000;
+    const exponential = Math.min(max, base * 2 ** this.reconnectAttempts);
+    this.reconnectAttempts += 1;
+    // Full-ish jitter prevents a fleet of clients from reconnecting in lockstep
+    // after an exchange-side disconnect.
+    const delay = Math.round(exponential * (0.5 + Math.random() * 0.5));
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.open();
+    }, delay);
   }
 }

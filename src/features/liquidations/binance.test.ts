@@ -57,6 +57,14 @@ describe("Binance forceOrder normalization", () => {
     expect(result).toEqual({ type: "unsupported", reason: "coin-margined", symbol: "BTCUSDT" });
   });
 
+  it("does not substitute original order size for an explicitly zero-filled execution", () => {
+    const payload = structuredClone(documentedPayload);
+    payload.o.z = "0";
+    payload.o.X = "EXPIRED";
+    const result = normalizeBinanceForceOrder(payload);
+    expect(result.type).toBe("invalid");
+  });
+
   it("rejects incomplete forceOrder payloads", () => {
     const result = normalizeBinanceForceOrder({ e: "forceOrder", o: { s: "BTCUSDT" } });
     expect(result.type).toBe("invalid");

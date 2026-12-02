@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { useSearchParams } from "react-router-dom"
 import { useChartT } from "@/features/chart/hooks/use-chart-t"
 import {
+  ChartCanvas,
   KlinechartsUIProvider,
+  useChartSync,
   useFullscreen,
   useKlinechartsUI,
   useKlinechartsUITheme,
@@ -41,6 +43,7 @@ import {
   savePersisted,
   usePersistentState,
 } from "@/features/chart/hooks/use-persistent-state"
+import type { WorkspaceLayoutId } from "@/features/workspace/workspace-layout"
 import { Toolbar } from "./Toolbar"
 import { DrawingSidebar } from "./DrawingSidebar"
 import { DrawingPanelToggle } from "./DrawingPanelToggle"
@@ -54,12 +57,26 @@ import { ChartCandleTypesProvider } from "@/features/chart/hooks/use-chart-candl
 import { ChartInteractionProvider } from "@/features/chart/context/chart-interaction-context"
 import { ChartDrawingToolsProvider } from "@/features/chart/context/chart-drawing-tools-context"
 
+function ChartDocumentTitle({ appName }: { appName?: string }) {
+  useChartDocumentTitle(appName)
+  return null
+}
+
+function WorkspaceChartSyncBridge({ cellId }: { cellId: string }) {
+  useChartSync({ cellId })
+  return null
+}
+
 function TerminalLayout({
   compact = false,
   appName,
+  workspaceLayout,
+  onWorkspaceLayoutChange,
 }: {
   compact?: boolean
   appName?: string
+  workspaceLayout?: WorkspaceLayoutId
+  onWorkspaceLayoutChange?: (layout: WorkspaceLayoutId) => void
 }) {
   const { i18n } = useChartT()
   const { containerRef } = useFullscreen()
@@ -72,7 +89,6 @@ function TerminalLayout({
   )
 
   useSyncTheme(theme)
-  useChartDocumentTitle(appName)
 
   useEffect(() => {
     dispatch({ type: "SET_LOCALE", locale: chartLocale(i18n.language) })
@@ -80,42 +96,61 @@ function TerminalLayout({
 
   return (
     <div
-      ref={containerRef as React.RefObject<HTMLDivElement>}
+      ref={containerRef as RefObject<HTMLDivElement>}
       className={cn("flex flex-col bg-background text-foreground", compact ? "h-full min-h-0" : "h-svh")}
     >
-      <ChartCandleTypesProvider>
-        <ChartDrawingToolsProvider>
-          <ChartInteractionProvider>
-            <TerminalActionsProvider>
-              <header className="flex h-11 min-w-0 shrink-0 items-center gap-1 border-b border-border/80 px-1.5 bg-card/50">
-                <DrawingPanelToggle
-                  showDrawing={showDrawing}
-                  onToggleDrawing={() => setShowDrawing((v) => !v)}
-                />
-                <Separator orientation="vertical" className="mx-1 hidden shrink-0 self-stretch sm:block" />
-                <Toolbar />
-              </header>
+      {compact ? (
+        <>
+          <header className="flex h-9 min-w-0 shrink-0 items-center border-b border-border/80 px-1 bg-card/50">
+            <Toolbar compact />
+          </header>
 
-              <div className="flex flex-1 overflow-hidden">
-                {!compact && showDrawing && <DrawingSidebar />}
+          <div className="relative z-0 min-h-0 flex-1 overflow-hidden">
+            <ChartCanvas className="absolute inset-0" />
+            {isLoading && (
+              <span className="pointer-events-none absolute top-1/2 left-1/2 size-7 -translate-x-1/2 -translate-y-1/2 animate-spin rounded-full border-4 border-muted border-t-primary" />
+            )}
+          </div>
+        </>
+      ) : (
+        <ChartCandleTypesProvider>
+          <ChartDrawingToolsProvider>
+            <ChartInteractionProvider>
+              <TerminalActionsProvider>
+                <header className="flex h-11 min-w-0 shrink-0 items-center gap-1 border-b border-border/80 px-1.5 bg-card/50">
+                  <DrawingPanelToggle
+                    showDrawing={showDrawing}
+                    onToggleDrawing={() => setShowDrawing((v) => !v)}
+                  />
+                  <Separator orientation="vertical" className="mx-1 hidden shrink-0 self-stretch sm:block" />
+                  <Toolbar
+                    workspaceLayout={workspaceLayout}
+                    onWorkspaceLayoutChange={onWorkspaceLayoutChange}
+                  />
+                </header>
 
-                <div className="relative z-0 min-w-0 flex-1">
-                  <ChartView className="absolute inset-0" />
-                  {isLoading && (
-                    <span className="pointer-events-none absolute top-1/2 left-1/2 size-8 -translate-x-1/2 -translate-y-1/2 animate-spin rounded-full border-4 border-muted border-t-primary" />
-                  )}
+                <div className="flex flex-1 overflow-hidden">
+                  {showDrawing && <DrawingSidebar />}
+
+                  <div className="relative z-0 min-w-0 flex-1">
+                    <ChartView className="absolute inset-0" />
+                    {isLoading && (
+                      <span className="pointer-events-none absolute top-1/2 left-1/2 size-8 -translate-x-1/2 -translate-y-1/2 animate-spin rounded-full border-4 border-muted border-t-primary" />
+                    )}
+                  </div>
+
+                  <RightDock />
                 </div>
 
-                {!compact && <RightDock />}
-              </div>
-
-              <ReplayControls />
-              <StatusBar />
-              <KeyboardShortcuts />
-            </TerminalActionsProvider>
-          </ChartInteractionProvider>
-        </ChartDrawingToolsProvider>
-      </ChartCandleTypesProvider>
+                <ReplayControls />
+                <StatusBar />
+                <KeyboardShortcuts />
+              </TerminalActionsProvider>
+            </ChartInteractionProvider>
+          </ChartDrawingToolsProvider>
+        </ChartCandleTypesProvider>
+      )}
+      {!compact && <ChartDocumentTitle appName={appName} />}
     </div>
   )
 }
@@ -127,6 +162,10 @@ export type TradingTerminalProps = {
   compact?: boolean
   datafeed?: DatafeedRegistry
   appName?: string
+  /** Workspace cell id. When present, this terminal joins the surrounding WorkspaceProvider sync registry. */
+  workspaceCellId?: string
+  workspaceLayout?: WorkspaceLayoutId
+  onWorkspaceLayoutChange?: (layout: WorkspaceLayoutId) => void
 }
 
 export function TradingTerminal({
@@ -136,6 +175,9 @@ export function TradingTerminal({
   compact = false,
   datafeed: customDatafeed,
   appName = "KlineChart",
+  workspaceCellId,
+  workspaceLayout,
+  onWorkspaceLayoutChange,
 }: TradingTerminalProps) {
   const { i18n } = useChartT()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -143,7 +185,9 @@ export function TradingTerminal({
   const [bootstrap] = useState(() => {
     const state = resolveInitialChartBootstrap(searchParams)
     const symbol: PartialSymbolInfo = initialSymbol ?? state.symbol
-    savePersisted("symbol", symbol)
+    if (!compact) {
+      savePersisted("symbol", symbol)
+    }
     return { ...state, symbol, period: initialPeriod ?? state.period }
   })
   const terminalDatafeed = useMemo(
@@ -153,9 +197,10 @@ export function TradingTerminal({
   const initialTheme = loadPersisted<string>("theme", "light")
 
   useEffect(() => {
+    if (compact) return
     syncChartSymbolToUrl(setSearchParams, bootstrap.symbol)
     trackReady.current = true
-  }, [bootstrap.symbol, setSearchParams])
+  }, [bootstrap.symbol, compact, setSearchParams])
 
   return (
     <div className={cn(className)}>
@@ -173,26 +218,42 @@ export function TradingTerminal({
             s,
             loadPersisted("symbol", defaultSymbol),
           )
-          savePersisted("symbol", resolved)
-          if (!trackReady.current) return
+          if (!compact) {
+            savePersisted("symbol", resolved)
+          }
+          if (compact || !trackReady.current) return
           syncChartSymbolToUrl(setSearchParams, resolved)
         }}
         onPeriodChange={(p) => {
-          savePersisted("period", p.label)
+          if (!compact) {
+            savePersisted("period", p.label)
+          }
         }}
         onMainIndicatorsChange={(main) => {
+          if (compact) return
           const current = loadPersistedIndicators()
           savePersistedIndicatorLists(main, current.sub)
         }}
         onSubIndicatorsChange={(subMap) => {
+          if (compact) return
           const sub = Object.keys(subMap)
           const current = loadPersistedIndicators()
           savePersistedIndicatorLists(current.main, sub)
         }}
-        onThemeChange={(t) => savePersisted("theme", t)}
+        onThemeChange={(t) => {
+          if (!compact) {
+            savePersisted("theme", t)
+          }
+        }}
       >
+        {workspaceCellId && <WorkspaceChartSyncBridge cellId={workspaceCellId} />}
         <TooltipProvider delayDuration={0}>
-          <TerminalLayout compact={compact} appName={appName} />
+          <TerminalLayout
+            compact={compact}
+            appName={appName}
+            workspaceLayout={workspaceLayout}
+            onWorkspaceLayoutChange={onWorkspaceLayoutChange}
+          />
         </TooltipProvider>
       </KlinechartsUIProvider>
     </div>

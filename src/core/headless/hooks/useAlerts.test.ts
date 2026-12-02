@@ -1,0 +1,114 @@
+import { describe, expect, it, vi } from "vitest";
+
+// klinecharts reads window.navigator at module scope; provide the minimal
+// browser global before vitest evaluates the hook module imports.
+vi.hoisted(() => {
+  Object.defineProperty(globalThis, "window", {
+    value: { navigator: { userAgent: "vitest" } },
+    configurable: true,
+  });
+});
+import {
+  applyAlertTrigger,
+  formatAlertNotification,
+  getAlertFrequency,
+  getAlertStatus,
+  isValidAlertCondition,
+  isValidAlertFrequency,
+  MAX_ALERT_TRIGGER_HISTORY,
+  type Alert,
+} from "./useAlerts";
+
+function alert(overrides: Partial<Alert> = {}): Alert {
+  return {
+    id: "a1",
+    price: 100,
+    condition: "crossing",
+    triggered: false,
+    ...overrides,
+  };
+}
+
+describe("alert status and frequency", () => {
+  it("defaults legacy alerts to enabled one-shot alerts", () => {
+    expect(getAlertFrequency(alert())).toBe("once");
+    expect(getAlertStatus(alert())).toBe("active");
+  });
+
+  it("derives triggered and disabled states", () => {
+    expect(getAlertStatus(alert({ triggered: true }))).toBe("triggered");
+    expect(getAlertStatus(alert({ enabled: false }))).toBe("disabled");
+    expect(getAlertStatus(alert({ enabled: false, triggered: true }))).toBe("disabled");
+  });
+
+  it("keeps a repeating alert active after it is marked triggered by a legacy writer", () => {
+    expect(
+      getAlertStatus(alert({ frequency: "repeating", triggered: true })),
+    ).toBe("active");
+  });
+
+  it("validates runtime enum values", () => {
+    expect(isValidAlertCondition("crossing_up")).toBe(true);
+    expect(isValidAlertCondition("up")).toBe(false);
+    expect(isValidAlertFrequency("once")).toBe(true);
+    expect(isValidAlertFrequency("always")).toBe(false);
+  });
+});
+
+describe("applyAlertTrigger", () => {
+  it("marks a one-shot alert triggered and records history", () => {
+    const next = applyAlertTrigger(alert(), { timestamp: 10, value: 101 });
+    expect(next.triggered).toBe(true);
+    expect(next.triggerCount).toBe(1);
+    expect(next.lastTriggeredAt).toBe(10);
+    expect(next.lastTriggerValue).toBe(101);
+    expect(next.triggerHistory).toEqual([{ timestamp: 10, value: 101 }]);
+  });
+
+  it("re-arms a repeating alert while preserving monotonic history", () => {
+    const first = applyAlertTrigger(alert({ frequency: "repeating" }), {
+      timestamp: 10,
+      value: 101,
+    });
+    const second = applyAlertTrigger(first, { timestamp: 20, value: 99 });
+    expect(second.triggered).toBe(false);
+    expect(second.triggerCount).toBe(2);
+    expect(second.triggerHistory?.map((h) => h.timestamp)).toEqual([10, 20]);
+  });
+
+  it("caps stored trigger events without capping the total count", () => {
+    const triggerHistory = Array.from({ length: MAX_ALERT_TRIGGER_HISTORY }, (_, i) => ({
+      timestamp: i,
+      value: i,
+    }));
+    const next = applyAlertTrigger(
+      alert({ triggerCount: 50, triggerHistory }),
+      { timestamp: 999, value: 101 },
+    );
+    expect(next.triggerCount).toBe(51);
+    expect(next.triggerHistory).toHaveLength(MAX_ALERT_TRIGGER_HISTORY);
+    expect(next.triggerHistory?.at(-1)).toEqual({ timestamp: 999, value: 101 });
+    expect(next.triggerHistory?.[0]).toEqual({ timestamp: 1, value: 1 });
+  });
+});
+
+describe("formatAlertNotification", () => {
+  it("prefers the user message", () => {
+    expect(formatAlertNotification(alert({ message: "BTC breakout" })).body).toBe(
+      "BTC breakout",
+    );
+  });
+
+  it("falls back to target, direction, and threshold", () => {
+    expect(formatAlertNotification(alert({ condition: "crossing_up" })).body).toBe(
+      "Price crossed up 100",
+    );
+    expect(
+      formatAlertNotification(
+        alert({
+          target: { type: "indicator", indicatorId: "RSI", figureKey: "rsi" },
+        }),
+      ).body,
+    ).toBe("RSI rsi crossed 100");
+  });
+});

@@ -72,9 +72,9 @@ export function normalizeBinanceForceOrder(payload: unknown): BinanceNormalizati
 
   const orderSide = order.S === "BUY" || order.S === "SELL" ? order.S : null;
   const price = finiteNumber(order.p);
-  const averagePrice = finiteNumber(order.ap) ?? price;
+  const averagePrice = finiteNumber(order.ap);
   const quantity = finiteNumber(order.q);
-  const filledQuantity = finiteNumber(order.z) ?? quantity;
+  const filledQuantity = finiteNumber(order.z);
   const tradeTime = finiteNumber(order.T) ?? finiteNumber(payload.E);
   const eventTime = finiteNumber(payload.E) ?? tradeTime;
 
@@ -87,7 +87,9 @@ export function normalizeBinanceForceOrder(payload: unknown): BinanceNormalizati
     return { type: "invalid", reason: `missing timestamps for ${symbol}` };
   }
 
-  const notional = liquidationNotional(averagePrice, filledQuantity, price, quantity);
+  // Binance documents z/ap as execution fields. A zero fill therefore means
+  // zero executed notional rather than permission to substitute order size.
+  const notional = liquidationNotional(averagePrice, filledQuantity);
   if (notional <= 0) return { type: "invalid", reason: `non-positive notional for ${symbol}` };
 
   const event: LiquidationEvent = {

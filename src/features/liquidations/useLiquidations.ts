@@ -33,7 +33,7 @@ const EMPTY_SNAPSHOT: LiquidationAggregatorSnapshot = {
 export function useLiquidations({
   mode,
   enabled = true,
-  maxEvents = 600,
+  maxEvents = 5_000,
   retentionMs = 60 * 60_000,
   throttleMs = 500,
 }: UseLiquidationsOptions): UseLiquidationsResult {
