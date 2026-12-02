@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 // klinecharts reads window.navigator at module scope; provide the minimal
 // browser global before vitest evaluates the hook module imports.
 vi.hoisted(() => {
-  Object.defineProperty(globalThis, "window", {
-    value: { navigator: { userAgent: "vitest" } },
-    configurable: true,
-  });
+  if ((globalThis as { window?: unknown }).window === undefined) {
+    Object.defineProperty(globalThis, "window", {
+      value: { navigator: { userAgent: "vitest" } },
+      configurable: true,
+    });
+  }
 });
 import {
   compileScriptSource,

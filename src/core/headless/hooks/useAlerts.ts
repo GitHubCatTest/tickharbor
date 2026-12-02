@@ -43,7 +43,7 @@ export interface AddAlertOptions {
   frequency?: AlertFrequency;
 }
 
-/** Editable alert fields. Price/condition/target edits re-arm the alert. */
+/** Editable alert fields. Price/condition/target/frequency edits re-arm the alert. */
 export interface AlertUpdate {
   price?: number;
   condition?: AlertCondition;
