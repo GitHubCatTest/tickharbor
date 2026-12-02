@@ -25,12 +25,12 @@ export default defineConfig(({ mode }) => {
 
             if (
               moduleId.includes("/src/core/headless/overlays/") ||
-              moduleId.includes("/src/core/headless/indicators/")
+              moduleId.includes("/src/core/headless/indicators/") ||
+              moduleId.includes("/src/core/headless/utils/TA.ts")
             ) {
               return "chart-extensions"
             }
             if (moduleId.includes("/src/features/chart/datafeed/")) return "datafeed"
-            if (moduleId.includes("/src/core/")) return "chart-core"
 
             if (!moduleId.includes("/node_modules/")) return undefined
 
@@ -55,6 +55,34 @@ export default defineConfig(({ mode }) => {
               ].some((dependency) => moduleId.includes(dependency))
             ) {
               return "i18n"
+            }
+
+            const deferredRadixPackages = [
+              "/node_modules/@radix-ui/react-dialog/",
+              "/node_modules/@radix-ui/react-select/",
+              "/node_modules/@radix-ui/react-switch/",
+              "/node_modules/@radix-ui/react-tabs/",
+              "/node_modules/@radix-ui/react-label/",
+            ]
+            if (deferredRadixPackages.some((dependency) => moduleId.includes(dependency))) {
+              return undefined
+            }
+            if (
+              moduleId.includes("/node_modules/@radix-ui/") ||
+              moduleId.includes("/node_modules/@floating-ui/") ||
+              [
+                "/node_modules/aria-hidden/",
+                "/node_modules/react-remove-scroll/",
+                "/node_modules/react-remove-scroll-bar/",
+                "/node_modules/react-style-singleton/",
+                "/node_modules/use-sidecar/",
+                "/node_modules/use-callback-ref/",
+                "/node_modules/class-variance-authority/",
+                "/node_modules/clsx/",
+                "/node_modules/tailwind-merge/",
+              ].some((dependency) => moduleId.includes(dependency))
+            ) {
+              return "ui-core"
             }
 
             return undefined

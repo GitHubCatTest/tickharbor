@@ -36,26 +36,32 @@ export interface PaperTradingPanelProps {
  * on a symbol and mark price, so the central terminal can wire live prices or
  * replay prices without this feature owning chart layout state.
  */
-export function PaperTradingPanel({
-  engine: providedEngine,
+export function PaperTradingPanel(props: PaperTradingPanelProps) {
+  if (props.engine) {
+    return <PaperTradingPanelContent {...props} engine={props.engine} />;
+  }
+  return <OwnedPaperTradingPanel {...props} />;
+}
+
+function OwnedPaperTradingPanel(props: PaperTradingPanelProps) {
+  const [engine] = useState(() =>
+    createPaperTradingEngine({
+      initialCash: props.initialCash ?? 100_000,
+      persistence: props.persist !== false
+        ? createLocalStoragePaperTradingAdapter(props.persistenceKey)
+        : undefined,
+    }),
+  );
+  return <PaperTradingPanelContent {...props} engine={engine} />;
+}
+
+function PaperTradingPanelContent({
+  engine,
   symbol = "BTCUSDT",
   currentPrice,
   className,
-  initialCash = 100_000,
-  persistenceKey,
-  persist = true,
   onReset,
-}: PaperTradingPanelProps) {
-  const [engine] = useState(
-    () =>
-      providedEngine ??
-      createPaperTradingEngine({
-        initialCash,
-        persistence: persist
-          ? createLocalStoragePaperTradingAdapter(persistenceKey)
-          : undefined,
-      }),
-  );
+}: PaperTradingPanelProps & { engine: PaperTradingEngine }) {
   usePaperTradingState(engine);
   const [actionError, setActionError] = useState<string | null>(null);
 

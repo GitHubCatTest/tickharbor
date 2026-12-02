@@ -118,6 +118,10 @@ export class PaperTradingError extends Error {
  * - short sale proceeds are not reused, while `initialMarginRate` of entry
  *   notional is reserved and released pro-rata when the short is covered;
  * - realized PnL is reported net of allocated entry and exit fees;
+ * - positions are netted one-per-symbol rather than carried as overlapping
+ *   long/short lots;
+ * - resting limit orders do not escrow cash. Each trigger is revalidated
+ *   against current free cash and rejected if the account can no longer fund it;
  * - there is no liquidation engine. Orders that would push free cash negative
  *   are rejected by validation.
  */
@@ -131,11 +135,15 @@ export class PaperTradingEngine {
 
   constructor(options: PaperTradingEngineOptions = {}) {
     this.config = {
-      ...DEFAULT_CONFIG,
-      ...Object.fromEntries(
-        Object.entries(options).filter(([, value]) => value !== undefined),
-      ),
-    } as PaperTradingConfig;
+      initialCash: options.initialCash ?? DEFAULT_CONFIG.initialCash,
+      feeRate: options.feeRate ?? DEFAULT_CONFIG.feeRate,
+      slippageRate: options.slippageRate ?? DEFAULT_CONFIG.slippageRate,
+      initialMarginRate: options.initialMarginRate ?? DEFAULT_CONFIG.initialMarginRate,
+      allowShort: options.allowShort ?? DEFAULT_CONFIG.allowShort,
+      minQuantity: options.minQuantity,
+      maxOrderNotional: options.maxOrderNotional,
+      maxPositionNotional: options.maxPositionNotional,
+    };
     const configIssues = validatePaperTradingConfig(this.config);
     if (configIssues.length > 0) throw new PaperTradingError(configIssues);
 
@@ -655,7 +663,7 @@ export class PaperTradingEngine {
           ? closeQuantity * fillPrice
           : marginRelease + grossRealized;
 
-      if (closeQuantity < existing.quantity - PRICE_EPSILON) {
+      if (closeQuantity + PRICE_EPSILON < existing.quantity) {
         const remainingQuantity = existing.quantity - closeQuantity;
         const updated: PaperPosition = {
           ...existing,

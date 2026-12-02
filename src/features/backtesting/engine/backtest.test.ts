@@ -236,6 +236,74 @@ describe("runBacktest", () => {
     expect(result.finalEquity).toBeCloseTo(10_450, 8);
   });
 
+  it("supports fixed-quantity sizing independently of account equity", () => {
+    const candles = [
+      candle(0, 100, 100),
+      candle(1, 100, 105),
+      candle(2, 105, 108),
+      candle(3, 110, 110),
+    ];
+    const result = runBacktest(
+      candles,
+      scriptedStrategy({ 0: "long", 2: "flat" }),
+      {
+        initialCash: 1_000,
+        feeRate: 0,
+        positionSizing: { type: "fixed-quantity", quantity: 2 },
+      },
+    );
+    expect(result.trades[0].quantity).toBe(2);
+    expect(result.trades[0].netPnl).toBeCloseTo(20, 8);
+    expect(result.finalEquity).toBeCloseTo(1_020, 8);
+  });
+
+  it("reports neutral metrics for zero trades and infinite profit factor for only winners", () => {
+    const candles = [candle(0, 100, 100), candle(1, 100, 100)];
+    const flat = runBacktest(candles, scriptedStrategy({}), { feeRate: 0 });
+    expect(flat.metrics).toMatchObject({
+      totalTrades: 0,
+      winRate: 0,
+      profitFactor: 0,
+      expectancy: 0,
+      exposure: 0,
+    });
+
+    const winning = runBacktest(
+      [candle(0, 100, 100), candle(1, 100, 105), candle(2, 105, 110)],
+      scriptedStrategy({ 0: "long" }),
+      {
+        feeRate: 0,
+        positionSizing: { type: "percent-of-equity", fraction: 1 },
+      },
+    );
+    expect(winning.metrics.profitFactor).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it("maps an impermissible short target to flat rather than keeping a long open", () => {
+    const candles = [
+      candle(0, 100, 100),
+      candle(1, 100, 102),
+      candle(2, 95, 97),
+      candle(3, 97, 110),
+    ];
+    const result = runBacktest(
+      candles,
+      scriptedStrategy({ 0: "long", 1: "short" }),
+      {
+        initialCash: 10_000,
+        feeRate: 0,
+        allowShort: false,
+        positionSizing: { type: "percent-of-equity", fraction: 1 },
+      },
+    );
+
+    expect(result.trades).toHaveLength(1);
+    expect(result.trades[0].side).toBe("long");
+    expect(result.trades[0].exitIndex).toBe(2);
+    expect(result.finalEquity).toBeCloseTo(9_500, 8);
+    expect(result.finalPosition).toBeNull();
+  });
+
   it("force-closes at end of data by default or reports an open final position", () => {
     const candles = [candle(0, 100, 100), candle(1, 100, 105), candle(2, 105, 110)];
     const closed = runBacktest(candles, scriptedStrategy({ 0: "long" }), {

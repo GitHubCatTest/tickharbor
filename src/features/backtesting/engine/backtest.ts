@@ -282,7 +282,17 @@ export function runBacktest(
       }
       return;
     }
-    if (decision.target === "short" && !config.allowShort) return;
+    if (decision.target === "short" && !config.allowShort) {
+      if (position) {
+        closePosition(
+          candle.open,
+          candle.timestamp,
+          index,
+          decision.reason ?? "shorting-disabled",
+        );
+      }
+      return;
+    }
     if (position?.side === decision.target) return;
 
     if (position) {

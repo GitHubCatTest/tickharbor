@@ -61,6 +61,75 @@ describe("PaperTradingEngine accounting", () => {
     expect(state.trades[2].positionEffect).toBe("reduce");
   });
 
+  it("applies adverse market-order slippage to fills", () => {
+    const engine = makeEngine({ feeRate: 0, slippageRate: 0.01 });
+
+    const buy = engine.submitOrder(
+      { type: "market", symbol: "BTCUSDT", side: "buy", quantity: 1 },
+      100,
+      1_000,
+    );
+    expect(buy.averageFillPrice).toBeCloseTo(101, 10);
+    expect(engine.getState().cashBalance).toBeCloseTo(9_899, 8);
+
+    const sell = engine.submitOrder(
+      { type: "market", symbol: "BTCUSDT", side: "sell", quantity: 1 },
+      100,
+      1_100,
+    );
+    expect(sell.averageFillPrice).toBeCloseTo(99, 10);
+    expect(engine.getState().cashBalance).toBeCloseTo(9_998, 8);
+    expect(engine.getState().realizedPnl).toBeCloseTo(-2, 8);
+  });
+
+  it("tracks independent positions across multiple symbols", () => {
+    const engine = makeEngine({ initialCash: 1_000, feeRate: 0 });
+    engine.submitOrder(
+      { type: "market", symbol: "BTCUSDT", side: "buy", quantity: 1 },
+      100,
+      1_000,
+    );
+    engine.submitOrder(
+      { type: "market", symbol: "ETHUSDT", side: "sell", quantity: 2 },
+      50,
+      1_100,
+    );
+
+    expect(engine.getState().cashBalance).toBeCloseTo(800, 8);
+    expect(engine.getState().positions).toHaveLength(2);
+    const summary = engine.getAccountSummary({ BTCUSDT: 110, ETHUSDT: 40 });
+    expect(summary.longMarketValue).toBeCloseTo(110, 8);
+    expect(summary.reservedMargin).toBeCloseTo(100, 8);
+    expect(summary.unrealizedPnl).toBeCloseTo(30, 8);
+    expect(summary.equity).toBeCloseTo(1_030, 8);
+  });
+
+  it("keeps average entry on reduction and weights it only on a later increase", () => {
+    const engine = makeEngine({ feeRate: 0 });
+    engine.submitOrder(
+      { type: "market", symbol: "BTCUSDT", side: "buy", quantity: 2 },
+      100,
+      1_000,
+    );
+    engine.submitOrder(
+      { type: "market", symbol: "BTCUSDT", side: "sell", quantity: 1 },
+      110,
+      1_100,
+    );
+    expect(engine.getPosition("BTCUSDT")?.averageEntryPrice).toBe(100);
+
+    engine.submitOrder(
+      { type: "market", symbol: "BTCUSDT", side: "buy", quantity: 1 },
+      120,
+      1_200,
+    );
+    const position = engine.getPosition("BTCUSDT");
+    expect(position?.quantity).toBeCloseTo(2, 10);
+    expect(position?.averageEntryPrice).toBeCloseTo(110, 10);
+    expect(engine.getState().cashBalance).toBeCloseTo(9_790, 8);
+    expect(engine.getAccountSummary({ BTCUSDT: 120 }).equity).toBeCloseTo(10_030, 8);
+  });
+
   it("reserves and releases short margin while covering", () => {
     const engine = makeEngine();
 
