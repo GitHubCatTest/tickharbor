@@ -82,10 +82,12 @@ test("normalizeWorkspaceSyncSettings repairs corrupt or partial persisted values
     crosshair: true,
     range: false,
     zoom: false,
+    symbol: false,
+    interval: false,
   });
   assert.deepEqual(
-    normalizeWorkspaceSyncSettings({ crosshair: false, zoom: true }),
-    { crosshair: false, range: false, zoom: true },
+    normalizeWorkspaceSyncSettings({ crosshair: false, zoom: true, symbol: true }),
+    { crosshair: false, range: false, zoom: true, symbol: true, interval: false },
   );
 });
 

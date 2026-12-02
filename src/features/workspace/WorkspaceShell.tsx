@@ -8,8 +8,10 @@ import {
 } from "react";
 import {
   ArrowLeftRight,
+  Clock3,
   Crosshair,
   LayoutGrid,
+  Link2,
   ZoomIn,
 } from "lucide-react";
 import {
@@ -137,10 +139,8 @@ export function WorkspaceShell({
         crosshair: syncSettings.crosshair,
         scroll: syncSettings.range,
         zoom: syncSettings.zoom,
-        // These two only keep the workspace model informed; they never force
-        // one cell's symbol or timeframe onto another.
-        symbol: true,
-        period: true,
+        symbol: syncSettings.symbol,
+        period: syncSettings.interval,
       }}
     >
       <WorkspaceShellContent
@@ -188,6 +188,37 @@ function WorkspaceShellContent({
       cells: createWorkspaceCells(layout, knownCells, seed),
     });
   }, [layout, dispatch, seed]);
+
+  // When a link channel is enabled, converge once around the active cell's
+  // current workspace value. Thereafter useChartSync applies the most recent
+  // per-cell edit to its siblings. The workspace model is kept current even
+  // while a channel is off, so this canonical value is not stale.
+  useEffect(() => {
+    if (!syncSettings.symbol) return;
+    const canonical = state.cells.find((cell) => cell.id === state.activeCellId) ?? state.cells[0];
+    if (!canonical) return;
+    state.cells.forEach((cell) => {
+      if (cell.id !== canonical.id) {
+        dispatch({ type: "SET_CELL_SYMBOL", id: cell.id, symbol: canonical.symbol });
+      }
+    });
+    // This is an enable-edge reconciliation, not a continuous override.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncSettings.symbol]);
+
+  useEffect(() => {
+    if (!syncSettings.interval) return;
+    const canonical = state.cells.find((cell) => cell.id === state.activeCellId) ?? state.cells[0];
+    if (!canonical) return;
+    state.cells.forEach((cell) => {
+      if (cell.id !== canonical.id) {
+        dispatch({ type: "SET_CELL_PERIOD", id: cell.id, period: canonical.period });
+      }
+    });
+    // This is an enable-edge reconciliation, not a continuous override.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncSettings.interval]);
+
 
   const setCellElement = useCallback((id: string, element: HTMLElement | null) => {
     if (element) {
@@ -263,6 +294,20 @@ function WorkspaceShellContent({
             description="Use the same zoom level on every chart"
             pressed={syncSettings.zoom}
             onPressedChange={(enabled) => onSyncSettingChange("zoom", enabled)}
+          />
+          <SyncToggleButton
+            icon={<Link2 className="size-3.5" />}
+            label="Symbol"
+            description="Apply the last symbol change to every chart"
+            pressed={syncSettings.symbol}
+            onPressedChange={(enabled) => onSyncSettingChange("symbol", enabled)}
+          />
+          <SyncToggleButton
+            icon={<Clock3 className="size-3.5" />}
+            label="Interval"
+            description="Apply the last timeframe change to every chart"
+            pressed={syncSettings.interval}
+            onPressedChange={(enabled) => onSyncSettingChange("interval", enabled)}
           />
         </div>
 

@@ -1,5 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { Chart, Coordinate, Point } from "klinecharts";
+import type { TerminalPeriod } from "../data/periods";
+import type { PartialSymbolInfo } from "../provider/types";
 import { useWorkspace } from "./WorkspaceContext";
 import { useKlinechartsUI } from "../provider/ChartTerminalContext";
 
@@ -10,6 +12,21 @@ export interface UseChartSyncOptions {
 
 /** klinecharts' main pane id (`PaneIdConstants.CANDLE`). */
 const CANDLE_PANE_ID = "candle_pane";
+
+function sameSymbol(a: PartialSymbolInfo, b: PartialSymbolInfo): boolean {
+  return (
+    a.ticker === b.ticker &&
+    Object.is(a.name, b.name) &&
+    Object.is(a.source, b.source) &&
+    Object.is(a.exchange, b.exchange) &&
+    a.pricePrecision === b.pricePrecision &&
+    a.volumePrecision === b.volumePrecision
+  );
+}
+
+function samePeriod(a: TerminalPeriod, b: TerminalPeriod): boolean {
+  return a.span === b.span && a.type === b.type;
+}
 
 /**
  * Pixel → time: the timestamp of the bar under `x` on `chart`'s own scale.
@@ -101,8 +118,16 @@ export function useChartSync({ cellId }: UseChartSyncOptions): void {
     state: workspaceState,
     dispatch: workspaceDispatch,
   } = useWorkspace();
-  const { state } = useKlinechartsUI();
+  const { state, dispatch: terminalDispatch } = useKlinechartsUI();
   const chart = state.chart;
+
+  // A provider change is reported to the workspace in an effect, but the
+  // workspace reducer re-render arrives later. These guards prevent the inward
+  // mirror in that intermediate commit from reverting the user's fresh change.
+  const pendingSymbolReportRef = useRef(false);
+  const pendingPeriodReportRef = useRef(false);
+  const previousSymbolRef = useRef(state.symbol);
+  const previousPeriodRef = useRef(state.period);
 
   // Register/unregister this provider's chart instance with the workspace.
   useEffect(() => {
@@ -243,37 +268,45 @@ export function useChartSync({ cellId }: UseChartSyncOptions): void {
     sync.zoom,
   ]);
 
-  // Keep the workspace's notion of this cell's symbol/period in sync with the
-  // provider. (Symbol/period linking ACROSS cells is the consumer's job — read
-  // `useWorkspace().state.cells` and dispatch `SET_SYMBOL`/`SET_PERIOD` into
-  // the per-cell provider when a cell entry changes. This effect only writes
-  // outward to the workspace, never inward to the provider.)
-  // `sync.symbol` / `sync.period` gate this outward report: with the flag off
-  // the workspace cells are left untouched.
-  // The workspace reducer always builds a new cells array, so dispatching an
-  // unchanged symbol/period still re-renders every workspace consumer. The
-  // mount run is the worst case: every cell reports the symbol/period it was
-  // created with. Skip the dispatch when the cell already holds an equal
-  // value (compared by value — the provider and the cell own distinct
-  // objects, so an identity check would never hit).
+  // Symbol/period linking is last-change-wins. A genuine provider change is
+  // first written into this cell's workspace entry, then copied into sibling
+  // entries; the inward effects below apply those sibling entries to their
+  // providers. `providerChanged` refs distinguish user/local changes from a
+  // workspace-originated mismatch, which is what prevents echo loops while
+  // still letting sibling cells converge.
   useEffect(() => {
-    if (!sync.symbol) return;
-    if (state.symbol) {
-      const cellSymbol = workspaceState.cells.find((c) => c.id === cellId)?.symbol;
-      if (
-        cellSymbol?.ticker !== state.symbol.ticker ||
-        !Object.is(cellSymbol?.name, state.symbol.name) ||
-        !Object.is(cellSymbol?.source, state.symbol.source) ||
-        !Object.is(cellSymbol?.exchange, state.symbol.exchange) ||
-        cellSymbol?.pricePrecision !== state.symbol.pricePrecision ||
-        cellSymbol?.volumePrecision !== state.symbol.volumePrecision
-      ) {
-        workspaceDispatch({
-          type: "SET_CELL_SYMBOL",
-          id: cellId,
-          symbol: state.symbol,
-        });
-      }
+    const previousSymbol = previousSymbolRef.current;
+    previousSymbolRef.current = state.symbol;
+    if (!state.symbol) return;
+    const nextSymbol = state.symbol;
+    const providerChanged =
+      previousSymbol == null || !sameSymbol(previousSymbol, nextSymbol);
+    if (!providerChanged) return;
+
+    const cellSymbol = workspaceState.cells.find((c) => c.id === cellId)?.symbol;
+    if (!cellSymbol || sameSymbol(cellSymbol, nextSymbol)) return;
+
+    pendingSymbolReportRef.current = true;
+    workspaceDispatch({
+      type: "SET_CELL_SYMBOL",
+      id: cellId,
+      symbol: nextSymbol,
+    });
+    // Symbol linking is last-change-wins. Copy the changed value into the
+    // workspace model for sibling cells; their inward mirror below then
+    // applies it to their own providers exactly once. The providerChanged
+    // check is essential: a sibling receiving that workspace update must not
+    // mistake it for a local user edit and suppress its inward mirror.
+    if (sync.symbol) {
+      workspaceState.cells.forEach((cell) => {
+        if (cell.id !== cellId) {
+          workspaceDispatch({
+            type: "SET_CELL_SYMBOL",
+            id: cell.id,
+            symbol: nextSymbol,
+          });
+        }
+      });
     }
     // cellId is a dep on purpose: without it a cell whose id prop changes
     // keeps dispatching symbol updates for the OLD id (workspaceDispatch is
@@ -281,17 +314,66 @@ export function useChartSync({ cellId }: UseChartSyncOptions): void {
   }, [state.symbol, cellId, workspaceDispatch, workspaceState.cells, sync.symbol]);
 
   useEffect(() => {
-    if (!sync.period) return;
+    const previousPeriod = previousPeriodRef.current;
+    previousPeriodRef.current = state.period;
+    const providerChanged = !samePeriod(previousPeriod, state.period);
+    if (!providerChanged) return;
+
     const cellPeriod = workspaceState.cells.find((c) => c.id === cellId)?.period;
-    if (
-      cellPeriod?.span !== state.period.span ||
-      cellPeriod?.type !== state.period.type
-    ) {
-      workspaceDispatch({
-        type: "SET_CELL_PERIOD",
-        id: cellId,
-        period: state.period,
+    if (cellPeriod && samePeriod(cellPeriod, state.period)) return;
+
+    pendingPeriodReportRef.current = true;
+    workspaceDispatch({
+      type: "SET_CELL_PERIOD",
+      id: cellId,
+      period: state.period,
+    });
+    if (sync.period) {
+      workspaceState.cells.forEach((cell) => {
+        if (cell.id !== cellId) {
+          workspaceDispatch({
+            type: "SET_CELL_PERIOD",
+            id: cell.id,
+            period: state.period,
+          });
+        }
       });
     }
   }, [state.period, cellId, workspaceDispatch, workspaceState.cells, sync.period]);
+
+  // Inward mirrors: apply workspace-model symbol/period changes caused by a
+  // sibling cell. The pending-report guards only protect the originating cell
+  // for the one commit in which its own outward dispatch has not rendered yet.
+  useEffect(() => {
+    if (!sync.symbol || !state.symbol) return;
+    const cellSymbol = workspaceState.cells.find((c) => c.id === cellId)?.symbol;
+    if (!cellSymbol) return;
+    const matches =
+      cellSymbol.ticker === state.symbol.ticker &&
+      Object.is(cellSymbol.name, state.symbol.name) &&
+      Object.is(cellSymbol.source, state.symbol.source) &&
+      Object.is(cellSymbol.exchange, state.symbol.exchange) &&
+      cellSymbol.pricePrecision === state.symbol.pricePrecision &&
+      cellSymbol.volumePrecision === state.symbol.volumePrecision;
+    if (matches) {
+      pendingSymbolReportRef.current = false;
+      return;
+    }
+    if (pendingSymbolReportRef.current) return;
+    terminalDispatch({ type: "SET_SYMBOL", symbol: cellSymbol });
+  }, [state.symbol, cellId, terminalDispatch, workspaceState.cells, sync.symbol]);
+
+  useEffect(() => {
+    if (!sync.period) return;
+    const cellPeriod = workspaceState.cells.find((c) => c.id === cellId)?.period;
+    if (!cellPeriod) return;
+    const matches =
+      cellPeriod.span === state.period.span && cellPeriod.type === state.period.type;
+    if (matches) {
+      pendingPeriodReportRef.current = false;
+      return;
+    }
+    if (pendingPeriodReportRef.current) return;
+    terminalDispatch({ type: "SET_PERIOD", period: cellPeriod });
+  }, [state.period, cellId, terminalDispatch, workspaceState.cells, sync.period]);
 }

@@ -160,12 +160,16 @@ export interface WorkspaceSyncSettings {
   crosshair: boolean;
   range: boolean;
   zoom: boolean;
+  symbol: boolean;
+  interval: boolean;
 }
 
 export const DEFAULT_WORKSPACE_SYNC_SETTINGS: WorkspaceSyncSettings = {
   crosshair: true,
   range: false,
   zoom: false,
+  symbol: false,
+  interval: false,
 };
 
 export function normalizeWorkspaceSyncSettings(value: unknown): WorkspaceSyncSettings {
@@ -187,5 +191,13 @@ export function normalizeWorkspaceSyncSettings(value: unknown): WorkspaceSyncSet
       typeof record.zoom === "boolean"
         ? record.zoom
         : DEFAULT_WORKSPACE_SYNC_SETTINGS.zoom,
+    symbol:
+      typeof record.symbol === "boolean"
+        ? record.symbol
+        : DEFAULT_WORKSPACE_SYNC_SETTINGS.symbol,
+    interval:
+      typeof record.interval === "boolean"
+        ? record.interval
+        : DEFAULT_WORKSPACE_SYNC_SETTINGS.interval,
   };
 }
