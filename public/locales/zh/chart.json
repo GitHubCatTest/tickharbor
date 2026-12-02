@@ -52,7 +52,8 @@
     "info": "品种信息",
     "orderbook": "订单簿",
     "closePanels": "关闭面板",
-    "screener": "筛选器"
+    "screener": "筛选器",
+    "objects": "对象树"
   },
   "screener": {
     "title": "市场筛选器",

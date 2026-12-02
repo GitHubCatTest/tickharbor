@@ -1,5 +1,5 @@
 import { Fragment, useRef, useState } from "react";
-import { List, BookOpen, Info, ScanSearch, type LucideIcon } from "lucide-react";
+import { List, BookOpen, Info, ScanSearch, ListTree, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SimpleTooltip as Tooltip } from "@/features/chart/components/ui/simple-tooltip";
 import { ResizeHandle } from "@/components/ui/resize-handle";
@@ -11,6 +11,7 @@ import { WatchlistPanel } from "./WatchlistPanel";
 import { OrderBookPanel } from "./OrderBookPanel";
 import { SymbolInfoPanel } from "./SymbolInfoPanel";
 import { ScreenerPanel } from "@/features/screener";
+import { ChartObjectTreePanel } from "./object-tree";
 
 const MIN_WIDTH = 220;
 const MAX_WIDTH = 600;
@@ -42,6 +43,13 @@ const SECTIONS: SectionDef[] = [
     render: () => <WatchlistPanel />,
   },
   {
+    id: "objects",
+    label: "dock.objects",
+    icon: ListTree,
+    defaultHeight: 240,
+    render: () => <ChartObjectTreePanel />,
+  },
+  {
     id: "info",
     label: "dock.info",
     icon: Info,
@@ -58,6 +66,7 @@ const SECTIONS: SectionDef[] = [
 const DEFAULT_DOCK_OPEN: Record<string, boolean> = {
   screener: true,
   watchlist: true,
+  objects: true,
   info: true,
   orderbook: true,
 };
@@ -65,6 +74,7 @@ const DEFAULT_DOCK_OPEN: Record<string, boolean> = {
 const PHONE_DOCK_OPEN: Record<string, boolean> = {
   screener: false,
   watchlist: false,
+  objects: false,
   info: false,
   orderbook: false,
 };
