@@ -318,6 +318,7 @@ export function useReplay(options?: UseReplayOptions): UseReplayReturn {
 
   const setSpeed = useCallback(
     (newSpeed: ReplaySpeed) => {
+      if (!Number.isFinite(newSpeed) || newSpeed <= 0) return;
       dispatch({ type: "SET_REPLAY", replay: { speed: newSpeed } });
 
       // If currently playing, restart the interval with the new speed

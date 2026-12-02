@@ -46,6 +46,7 @@ import {
 } from "./layouts";
 import {
   applyAlertTrigger,
+  getAlertFrequency,
   getAlertLineExtendData,
   isAlertEnabled,
   isDuplicateAlertTrigger,
@@ -142,7 +143,9 @@ export function reducer(
           // the original boolean-only semantics. The provider poller always
           // supplies them so history, count, and one-shot/repeating state are
           // updated atomically in the reducer (no clobber-prone follow-up write).
-          if (action.triggeredAt == null) return { ...a, triggered: true };
+          if (action.triggeredAt == null) {
+            return { ...a, triggered: getAlertFrequency(a) === "once" };
+          }
           return applyAlertTrigger(a, {
             timestamp: action.triggeredAt,
             value: action.triggerValues?.[a.id] ?? a.price,

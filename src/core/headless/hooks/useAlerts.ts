@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import type { Chart } from "klinecharts";
 import {
   useKlinechartsUI,
   useKlinechartsUIDispatch,
@@ -155,7 +156,12 @@ export function getAlertDefaultText(
   message?: string,
   precision = 2,
 ): string {
-  return message?.trim() || price.toFixed(precision);
+  if (message?.trim()) return message.trim();
+  const digits =
+    Number.isFinite(precision) && precision >= 0
+      ? Math.min(20, Math.floor(precision))
+      : 2;
+  return price.toFixed(digits);
 }
 
 /** Build concise browser-notification content for a fired alert. */
@@ -179,10 +185,7 @@ export function formatAlertNotification(alert: Alert): {
   };
 }
 
-function createAlertOverlay(
-  chart: NonNullable<ReturnType<typeof useKlinechartsUI>["state"]["chart"]>,
-  alert: Alert,
-) {
+function createAlertOverlay(chart: Chart, alert: Alert) {
   ensureAlertLineRegistered();
   chart.createOverlay({
     name: "alertLine",

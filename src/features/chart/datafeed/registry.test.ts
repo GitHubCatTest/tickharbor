@@ -77,4 +77,26 @@ describe("DatafeedRegistry", () => {
     expect(page2.hasMore).toBe(false);
     expect(page2.total).toBe(35);
   });
+
+
+  it("expires lazy browse indexes so listings can refresh", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000);
+      const source = makeSource("a", ["X"]);
+      const listSpy = vi.spyOn(source, "listFilteredSymbols");
+      const reg = new DatafeedRegistry([source]);
+
+      await reg.searchSymbolsPage("", 0, 20);
+      await reg.searchSymbolsPage("", 0, 20);
+      expect(listSpy).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(1_000 + 30 * 60_000 + 1);
+      await reg.searchSymbolsPage("", 0, 20);
+      expect(listSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
 });

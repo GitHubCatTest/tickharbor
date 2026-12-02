@@ -79,8 +79,6 @@ export const DepthLadder = memo(function DepthLadder({
   labels: LadderLabels;
   copy: OrderflowCopy;
 }) {
-  const displayAsks = [...model.asks].reverse();
-
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label={copy.ladder}>
       <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] gap-2 border-b border-border px-2 py-1 text-[10px] uppercase text-muted-foreground">
@@ -93,9 +91,9 @@ export const DepthLadder = memo(function DepthLadder({
         <div
           role="list"
           aria-label={copy.asks}
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto [&::-webkit-scrollbar-thumb]:rounded [&::-webkit-scrollbar-thumb]:bg-muted-foreground/30 [&::-webkit-scrollbar]:w-1.5"
+          className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto [&::-webkit-scrollbar-thumb]:rounded [&::-webkit-scrollbar-thumb]:bg-muted-foreground/30 [&::-webkit-scrollbar]:w-1.5"
         >
-          {displayAsks.map((row) => (
+          {model.asks.map((row) => (
             <RowLine
               key={`ask-${row.price}`}
               row={row}

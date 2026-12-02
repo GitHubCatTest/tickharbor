@@ -73,7 +73,7 @@ export function ScriptEditorDialog({ open, onOpenChange }: ScriptEditorDialogPro
           <span>
             {tt(
               "se.securityWarning",
-              "Scripts execute as JavaScript in this page and are not fully sandboxed. Browser, network, and storage access is restricted only on a best-effort basis; run only code you trust.",
+              "Scripts execute as JavaScript in this page and are not fully sandboxed. Browser, network, and storage access is restricted only on a best-effort basis; run only code you trust; a long-running script can still freeze this tab.",
             )}
           </span>
         </div>

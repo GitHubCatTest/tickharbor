@@ -140,6 +140,7 @@ describe("getAlertDefaultText", () => {
     expect(getAlertDefaultText(12.345, " breakout ", 2)).toBe("breakout");
     expect(getAlertDefaultText(12.345, undefined, 3)).toBe("12.345");
     expect(getAlertDefaultText(12.345, "   ", 2)).toBe("12.35");
+    expect(getAlertDefaultText(12.345, undefined, Number.NaN)).toBe("12.35");
   });
 });
 
