@@ -122,11 +122,31 @@ export function aggregateCandles(
  */
 export class FixedIntervalCandleAggregator {
   private bucket = -1;
+  private bucketComplete = false;
   private readonly parts = new Map<number, KLineData>();
 
   constructor(private readonly intervalMs: number) {
     if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
       throw new Error("FixedIntervalCandleAggregator requires a positive interval");
+    }
+  }
+
+  /**
+   * Seed already-loaded base candles without emitting anything. Live partial
+   * bars replace their seeded counterparts, while completed earlier parts keep
+   * the aggregate's open/high/low/volume correct.
+   */
+  seed(candles: KLineData[]): void {
+    this.reset();
+    for (const candle of sortAndDedupeCandles(candles)) {
+      const timestamp = Number(candle.timestamp);
+      const bucket = Math.floor(timestamp / this.intervalMs) * this.intervalMs;
+      if (bucket !== this.bucket) {
+        this.bucket = bucket;
+        this.parts.clear();
+        this.bucketComplete = timestamp === bucket;
+      }
+      this.parts.set(timestamp, { ...candle, timestamp });
     }
   }
 
@@ -137,13 +157,19 @@ export class FixedIntervalCandleAggregator {
     if (bucket !== this.bucket) {
       this.bucket = bucket;
       this.parts.clear();
+      // A stream that starts mid-aggregate knows only the current base candle.
+      // Suppress that incomplete bucket rather than overwriting a correct REST
+      // candle; the next boundary is guaranteed to be complete.
+      this.bucketComplete = timestamp === bucket;
     }
     this.parts.set(timestamp, { ...candle, timestamp });
+    if (!this.bucketComplete) return null;
     return aggregateParts([...this.parts.values()], bucket);
   }
 
   reset(): void {
     this.bucket = -1;
+    this.bucketComplete = false;
     this.parts.clear();
   }
 }

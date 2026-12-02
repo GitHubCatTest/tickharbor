@@ -93,6 +93,8 @@ export {
 export {
   useLayoutManager,
   type UseLayoutManagerReturn,
+  type LayoutExportOperationResult,
+  type LayoutImportOperationResult,
   type LayoutEntry,
   type ChartLayoutState,
 } from "./hooks/useLayoutManager";

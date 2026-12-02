@@ -98,4 +98,34 @@ describe("FixedIntervalCandleAggregator", () => {
       volume: 4,
     });
   });
+
+
+  it("suppresses an unseeded mid-bucket start instead of emitting partial history", () => {
+    const hour = 3_600_000;
+    const aggregator = new FixedIntervalCandleAggregator(2 * hour);
+
+    // 11:30 belongs to the 10:00-12:00 bucket, but the stream only knows the
+    // 11:00 base candle; emitting it would erase the 10:00 half.
+    expect(aggregator.push(bar(hour))).toBeNull();
+    expect(aggregator.push(bar(2 * hour))).toMatchObject({ timestamp: 2 * hour });
+  });
+
+  it("uses seeded base candles for correct open/high/low and volume", () => {
+    const hour = 3_600_000;
+    const aggregator = new FixedIntervalCandleAggregator(2 * hour);
+    aggregator.seed([
+      bar(0, { open: 100, high: 110, low: 95, close: 105, volume: 2, turnover: 200 }),
+    ]);
+
+    expect(aggregator.push(bar(hour, { open: 105, high: 120, low: 100, close: 118, volume: 3, turnover: 340 }))).toEqual({
+      timestamp: 0,
+      open: 100,
+      high: 120,
+      low: 95,
+      close: 118,
+      volume: 5,
+      turnover: 540,
+    });
+  });
+
 });

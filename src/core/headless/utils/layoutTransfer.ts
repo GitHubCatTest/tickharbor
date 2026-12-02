@@ -43,6 +43,7 @@ const CONTROLLED_DRAWING_KEYS = [
   "mode",
 ];
 
+const VALID_OVERLAY_MODES = new Set(["normal", "weak_magnet", "strong_magnet"]);
 const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "prototype", "constructor"]);
 const SENSITIVE_KEY_PARTS = [
   "apikey",
@@ -346,6 +347,11 @@ function validateDrawings(
         );
       } else {
         validateJsonValue(drawing.points, `${path}.points`, 0, errors, budget);
+        drawing.points.forEach((point, pointIndex) => {
+          if (!isRecord(point)) {
+            addError(errors, `${path}.points[${pointIndex}] must be an object.`);
+          }
+        });
       }
     }
 
@@ -376,7 +382,10 @@ function validateDrawings(
       addError(errors, `${path}.visible must be a boolean when present.`);
     }
     if ("mode" in drawing && drawing.mode !== undefined) {
-      validateBoundedString(drawing.mode, `${path}.mode`, 64, true, errors);
+      const mode = validateBoundedString(drawing.mode, `${path}.mode`, 64, true, errors);
+      if (mode !== null && !VALID_OVERLAY_MODES.has(mode)) {
+        addError(errors, `${path}.mode must be a supported overlay mode.`);
+      }
     }
   });
 }
@@ -386,7 +395,10 @@ export function parseLayoutImport(text: string): LayoutImportParseResult {
   if (typeof text !== "string" || text.trim().length === 0) {
     return { ok: false, errors: ["Layout JSON is empty."] };
   }
-  if (utf8ByteLength(text) > MAX_LAYOUT_FILE_BYTES) {
+  if (
+    text.length > MAX_LAYOUT_FILE_BYTES ||
+    utf8ByteLength(text) > MAX_LAYOUT_FILE_BYTES
+  ) {
     return {
       ok: false,
       errors: [
@@ -559,7 +571,10 @@ export function serializeLayoutEntry(
     };
   }
 
-  if (utf8ByteLength(json) > MAX_LAYOUT_FILE_BYTES) {
+  if (
+    json.length > MAX_LAYOUT_FILE_BYTES ||
+    utf8ByteLength(json) > MAX_LAYOUT_FILE_BYTES
+  ) {
     return {
       ok: false,
       errors: [

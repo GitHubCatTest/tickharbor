@@ -236,6 +236,24 @@ describe("parseLayoutImport", () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
+  it("rejects non-object drawing points and unsupported overlay modes", () => {
+    const invalidPoint = validPayload();
+    invalidPoint.layout.state.drawings[0].points[0] = "not-a-point" as never;
+    const pointResult = importPayload(invalidPoint);
+    expect(pointResult.ok).toBe(false);
+    if (!pointResult.ok) {
+      expect(pointResult.errors.join(" ")).toContain("points[0] must be an object");
+    }
+
+    const invalidMode = validPayload();
+    invalidMode.layout.state.drawings[0].mode = "hardened" as never;
+    const modeResult = importPayload(invalidMode);
+    expect(modeResult.ok).toBe(false);
+    if (!modeResult.ok) {
+      expect(modeResult.errors.join(" ")).toContain("supported overlay mode");
+    }
+  });
+
   it("enforces indicator and drawing count limits", () => {
     const payload = validPayload();
     payload.layout.state.indicators = Array.from(

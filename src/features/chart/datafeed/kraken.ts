@@ -146,6 +146,7 @@ export class KrakenDataSource implements DataSource {
     ttlMs: 30 * 60_000,
   });
   private readonly historyCache = new InFlightCache();
+  private readonly baseCandleCache = new Map<string, KLineData[]>();
   private socket: ManagedSocket | null = null;
   private readonly topics = new Map<string, KrakenTopicState>();
 
@@ -227,6 +228,18 @@ export class KrakenDataSource implements DataSource {
             .map(mapKrakenOhlcRow)
             .filter((bar) => bar.timestamp < to && (from <= 0 || bar.timestamp >= from)),
         );
+        if (plan.aggregateMs && plan.baseMs) {
+          const key = `${symbol.ticker}|${plan.baseMs}`;
+          const factor = Math.ceil(plan.aggregateMs / plan.baseMs);
+          // Keep only the latest few base candles: enough to seed the current
+          // aggregate, without letting forward-pagination responses overwrite
+          // fresher seeds or grow the cache for every scrolled window.
+          const merged = sortAndDedupeCandles([
+            ...(this.baseCandleCache.get(key) ?? []),
+            ...candles,
+          ]);
+          this.baseCandleCache.set(key, merged.slice(-(factor + 1)));
+        }
         const output = plan.aggregateMs
           ? aggregateCandles(candles, plan.aggregateMs)
           : candles;
@@ -297,12 +310,18 @@ export class KrakenDataSource implements DataSource {
       return;
     }
 
+    let aggregator: FixedIntervalCandleAggregator | undefined;
+    if (plan.aggregateMs) {
+      aggregator = new FixedIntervalCandleAggregator(plan.aggregateMs);
+      const seed = plan.baseMs
+        ? this.baseCandleCache.get(`${symbol.ticker}|${plan.baseMs}`)
+        : undefined;
+      if (seed) aggregator.seed(seed);
+    }
     this.topics.set(key, {
       callbacks: new Set([callback]),
       refCount: 1,
-      aggregator: plan.aggregateMs
-        ? new FixedIntervalCandleAggregator(plan.aggregateMs)
-        : undefined,
+      aggregator,
     });
     const socket = this.ensureSocket();
     // History is already loaded by the chart loader, so suppress Kraken's
