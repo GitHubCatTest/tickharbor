@@ -778,8 +778,6 @@ export function KlinechartsUIProvider({
       const triggerValues: Record<string, number> = {};
       const triggeredAt = Date.now();
       for (const alert of alerts) {
-        if (alert.triggered) continue;
-
         const target = alert.target ?? { type: "price" } as const;
         let currentValue: number | null;
         // Range of the last bar. Only price targets have one: a 1s sample of
@@ -801,11 +799,12 @@ export function KlinechartsUIProvider({
         const prevValue = prevValueByAlert.get(alert.id) ?? null;
         prevValueByAlert.set(alert.id, currentValue);
 
-        // Disabled alerts still refresh their baseline while they are off.
-        // That makes re-enable deterministic: the first enabled observation is
-        // compared with the latest disabled-period value instead of a stale
-        // baseline that could fire immediately for a crossing nobody observed.
-        if (!isAlertEnabled(alert)) continue;
+        // Disabled and already-fired alerts still refresh their baseline while
+        // they are inactive. That makes re-enable/reset deterministic: the next
+        // active observation is compared with the latest inactive-period value
+        // instead of a stale baseline that could fire immediately for a
+        // crossing nobody observed.
+        if (!isAlertEnabled(alert) || alert.triggered) continue;
 
         // A forming bar that OPENED before the alert was created carries
         // pre-arming price action: its wick may have touched the level before

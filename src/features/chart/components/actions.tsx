@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   useScreenshot,
   useKlinechartsUITheme,
@@ -7,21 +7,23 @@ import {
   useReplay,
   useMeasure,
 } from "@/core/headless";
-import { SymbolSearchDialog } from "./SymbolSearchDialog";
-import { IndicatorDialog } from "./IndicatorDialog";
-import { SettingsDialog } from "./SettingsDialog";
-import { TimezoneDialog } from "./TimezoneDialog";
-import { ScreenshotDialog } from "./ScreenshotDialog";
-import { OrderLinesDialog } from "./OrderLinesDialog";
-import { LayoutManagerDialog } from "./LayoutManagerDialog";
-import { CompareDialog } from "./CompareDialog";
-import { AlertsDialog } from "./AlertsDialog";
-import { AnnotationsDialog } from "./AnnotationsDialog";
-import { ScriptEditorDialog } from "./ScriptEditorDialog";
 import { AlertSound } from "./AlertSound";
-import { CommandPalette, type Command } from "./CommandPalette";
+import type { Command } from "./CommandPalette";
 import { usePersistentState } from "@/features/chart/hooks/use-persistent-state";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
+
+const SymbolSearchDialog = lazy(() => import("./SymbolSearchDialog").then((m) => ({ default: m.SymbolSearchDialog })));
+const IndicatorDialog = lazy(() => import("./IndicatorDialog").then((m) => ({ default: m.IndicatorDialog })));
+const SettingsDialog = lazy(() => import("./SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
+const TimezoneDialog = lazy(() => import("./TimezoneDialog").then((m) => ({ default: m.TimezoneDialog })));
+const ScreenshotDialog = lazy(() => import("./ScreenshotDialog").then((m) => ({ default: m.ScreenshotDialog })));
+const OrderLinesDialog = lazy(() => import("./OrderLinesDialog").then((m) => ({ default: m.OrderLinesDialog })));
+const LayoutManagerDialog = lazy(() => import("./LayoutManagerDialog").then((m) => ({ default: m.LayoutManagerDialog })));
+const CompareDialog = lazy(() => import("./CompareDialog").then((m) => ({ default: m.CompareDialog })));
+const AlertsDialog = lazy(() => import("./AlertsDialog").then((m) => ({ default: m.AlertsDialog })));
+const AnnotationsDialog = lazy(() => import("./AnnotationsDialog").then((m) => ({ default: m.AnnotationsDialog })));
+const ScriptEditorDialog = lazy(() => import("./ScriptEditorDialog").then((m) => ({ default: m.ScriptEditorDialog })));
+const CommandPalette = lazy(() => import("./CommandPalette").then((m) => ({ default: m.CommandPalette })));
 
 export type ModalKey =
   | "symbol"
@@ -94,6 +96,15 @@ const EMPTY: Record<ModalKey, boolean> = {
   script: false,
   command: false,
 };
+
+
+function LazyMounted({ open, children }: { open: boolean; children: React.ReactNode }) {
+  const [hasOpened, setHasOpened] = useState(open);
+  useEffect(() => {
+    if (open) setHasOpened(true);
+  }, [open]);
+  return hasOpened ? children : null;
+}
 
 export function TerminalActionsProvider({ children }: { children: React.ReactNode }) {
   const { t } = useChartT();
@@ -208,30 +219,38 @@ export function TerminalActionsProvider({ children }: { children: React.ReactNod
     <Ctx.Provider value={actions}>
       {children}
 
-      <SymbolSearchDialog open={state.symbol} onOpenChange={(o) => set("symbol", o)} />
-      <IndicatorDialog open={state.indicators} onOpenChange={(o) => set("indicators", o)} />
-      <SettingsDialog open={state.settings} onOpenChange={(o) => set("settings", o)} />
-      <TimezoneDialog open={state.timezone} onOpenChange={(o) => set("timezone", o)} />
-      <ScreenshotDialog open={state.screenshot} onOpenChange={(o) => set("screenshot", o)} />
-      <OrderLinesDialog
-        open={state.orderLines}
-        onOpenChange={(o) => set("orderLines", o)}
-        initialPrice={pendingPrice}
-      />
-      <LayoutManagerDialog open={state.layouts} onOpenChange={(o) => set("layouts", o)} />
-      <CompareDialog open={state.compare} onOpenChange={(o) => set("compare", o)} />
-      <AlertsDialog
-        open={state.alerts}
-        onOpenChange={(o) => set("alerts", o)}
-        initialPrice={pendingPrice}
-      />
-      <AnnotationsDialog open={state.annotations} onOpenChange={(o) => set("annotations", o)} />
-      <ScriptEditorDialog open={state.script} onOpenChange={(o) => set("script", o)} />
-      <CommandPalette
-        open={state.command}
-        onOpenChange={(o) => set("command", o)}
-        commands={commands}
-      />
+      <Suspense fallback={null}>
+        <LazyMounted open={state.symbol}><SymbolSearchDialog open={state.symbol} onOpenChange={(o) => set("symbol", o)} /></LazyMounted>
+        <LazyMounted open={state.indicators}><IndicatorDialog open={state.indicators} onOpenChange={(o) => set("indicators", o)} /></LazyMounted>
+        <LazyMounted open={state.settings}><SettingsDialog open={state.settings} onOpenChange={(o) => set("settings", o)} /></LazyMounted>
+        <LazyMounted open={state.timezone}><TimezoneDialog open={state.timezone} onOpenChange={(o) => set("timezone", o)} /></LazyMounted>
+        <LazyMounted open={state.screenshot}><ScreenshotDialog open={state.screenshot} onOpenChange={(o) => set("screenshot", o)} /></LazyMounted>
+        <LazyMounted open={state.orderLines}>
+          <OrderLinesDialog
+            open={state.orderLines}
+            onOpenChange={(o) => set("orderLines", o)}
+            initialPrice={pendingPrice}
+          />
+        </LazyMounted>
+        <LazyMounted open={state.layouts}><LayoutManagerDialog open={state.layouts} onOpenChange={(o) => set("layouts", o)} /></LazyMounted>
+        <LazyMounted open={state.compare}><CompareDialog open={state.compare} onOpenChange={(o) => set("compare", o)} /></LazyMounted>
+        <LazyMounted open={state.alerts}>
+          <AlertsDialog
+            open={state.alerts}
+            onOpenChange={(o) => set("alerts", o)}
+            initialPrice={pendingPrice}
+          />
+        </LazyMounted>
+        <LazyMounted open={state.annotations}><AnnotationsDialog open={state.annotations} onOpenChange={(o) => set("annotations", o)} /></LazyMounted>
+        <LazyMounted open={state.script}><ScriptEditorDialog open={state.script} onOpenChange={(o) => set("script", o)} /></LazyMounted>
+        <LazyMounted open={state.command}>
+          <CommandPalette
+            open={state.command}
+            onOpenChange={(o) => set("command", o)}
+            commands={commands}
+          />
+        </LazyMounted>
+      </Suspense>
       <AlertSound />
     </Ctx.Provider>
   );

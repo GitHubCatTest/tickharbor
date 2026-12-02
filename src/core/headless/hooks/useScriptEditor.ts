@@ -119,74 +119,98 @@ export function parseScriptParams(input: string): ParsedScriptParams {
  */
 function maskJsStringsAndComments(source: string): string {
   const chars = source.split("");
-  type State = "code" | "single" | "double" | "template" | "line" | "block";
-  let state: State = "code";
-  let escaped = false;
   const blank = (i: number) => {
     if (chars[i] !== "\n" && chars[i] !== "\r") chars[i] = " ";
   };
-
-  for (let i = 0; i < chars.length; i++) {
-    const ch = chars[i];
-    const next = chars[i + 1];
-
-    if (state === "line") {
-      if (ch === "\n" || ch === "\r") state = "code";
-      else blank(i);
-      continue;
-    }
-    if (state === "block") {
-      blank(i);
-      if (ch === "*" && next === "/") {
-        blank(i + 1);
-        i++;
-        state = "code";
-      }
-      continue;
-    }
-    if (state === "single" || state === "double" || state === "template") {
+  function scanQuoted(index: number, quote: "'" | '"'): number {
+    blank(index);
+    let escaped = false;
+    for (let i = index + 1; i < chars.length; i++) {
       blank(i);
       if (escaped) {
         escaped = false;
-        continue;
-      }
-      if (ch === "\\") {
+      } else if (chars[i] === "\\") {
         escaped = true;
+      } else if (chars[i] === quote) {
+        return i + 1;
+      }
+    }
+    return chars.length;
+  }
+
+  function scanTemplate(index: number): number {
+    blank(index); // opening backtick
+    for (let i = index + 1; i < chars.length; i++) {
+      const ch = chars[i];
+      if (ch === "\\") {
+        blank(i);
+        if (i + 1 < chars.length) blank(i + 1);
+        i++;
         continue;
       }
-      if (
-        (state === "single" && ch === "'") ||
-        (state === "double" && ch === '"') ||
-        (state === "template" && ch === "`")
-      ) {
-        state = "code";
+      if (ch === "`") {
+        blank(i);
+        return i + 1;
       }
-      continue;
+      if (ch === "$" && chars[i + 1] === "{") {
+        blank(i);
+        blank(i + 1);
+        // scanCode returns just after the closing brace; the for-loop update
+        // consumes the following character, so compensate here.
+        i = scanCode(i + 2, true) - 1;
+        continue;
+      }
+      blank(i);
     }
-
-    if (ch === "/" && next === "/") {
-      blank(i);
-      blank(i + 1);
-      i++;
-      state = "line";
-    } else if (ch === "/" && next === "*") {
-      blank(i);
-      blank(i + 1);
-      i++;
-      state = "block";
-    } else if (ch === "'") {
-      blank(i);
-      state = "single";
-    } else if (ch === '"') {
-      blank(i);
-      state = "double";
-    } else if (ch === "`") {
-      blank(i);
-      state = "template";
-    }
+    return chars.length;
   }
+
+  function scanCode(index: number, inTemplateExpression: boolean): number {
+    let braceDepth = 0;
+    for (let i = index; i < chars.length; i++) {
+      const ch = chars[i];
+      const next = chars[i + 1];
+      if (ch === "/" && next === "/") {
+        blank(i);
+        blank(i + 1);
+        i += 2;
+        while (i < chars.length && chars[i] !== "\n" && chars[i] !== "\r") {
+          blank(i);
+          i++;
+        }
+        i--;
+      } else if (ch === "/" && next === "*") {
+        blank(i);
+        blank(i + 1);
+        i += 2;
+        while (i < chars.length) {
+          const closing = chars[i] === "*" && chars[i + 1] === "/";
+          blank(i);
+          if (closing) {
+            blank(i + 1);
+            i++;
+            break;
+          }
+          i++;
+        }
+      } else if (ch === "'" || ch === '"') {
+        i = scanQuoted(i, ch) - 1;
+      } else if (ch === "`") {
+        i = scanTemplate(i) - 1;
+      } else if (ch === "{") {
+        braceDepth++;
+      } else if (ch === "}") {
+        if (inTemplateExpression && braceDepth === 0) return i + 1;
+        braceDepth = Math.max(0, braceDepth - 1);
+      }
+    }
+    return chars.length;
+  }
+
+  scanCode(0, false);
   return chars.join("");
 }
+
 
 /**
  * Validate source before compile/import/export. Checks are intentionally
@@ -626,7 +650,7 @@ export function useScriptEditor(): UseScriptEditorReturn {
         }
         setCode(content);
         if (!scriptName) {
-          setScriptName(file.name.replace(/\.(js|ts|txt)$/i, ""));
+          setScriptName(file.name.replace(/\.(js|txt)$/i, ""));
         }
         setError("");
         setStatus(`Loaded ${file.name}`);

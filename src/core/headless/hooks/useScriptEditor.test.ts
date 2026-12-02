@@ -45,9 +45,16 @@ describe("validateScriptSource", () => {
 
   it("does not mistake strings or comments for blocked syntax", () => {
     const result = validateScriptSource(
-      "// import ignored\nconst text = 'eval( window.fetch export'\nreturn [{ value: 1 }]",
+      "// import ignored\nconst text = 'eval( window.fetch export'\nconst tpl = `import eval(`\nreturn [{ value: 1 }]",
     );
     expect(result.valid).toBe(true);
+  });
+
+  it("still scans code inside template expressions", () => {
+    expect(validateScriptSource("return [`${eval('1')}`]").valid).toBe(false);
+    expect(validateScriptSource("return [`${window.location}`]").valid).toBe(false);
+    expect(validateScriptSource("const x = `${1 + 2}`\nreturn [{ value: x.length }]").valid).toBe(true);
+    expect(validateScriptSource("const x = `${1} window fetch`\nreturn [{ value: 1 }]").valid).toBe(true);
   });
 
   it("rejects empty and oversized scripts with clear errors", () => {
