@@ -18,6 +18,9 @@ interface RowLineProps {
   pricePrecision: number;
   sizePrecision: number;
   sideLabel: string;
+  priceLabel: string;
+  sizeLabel: string;
+  totalLabel: string;
 }
 
 const RowLine = memo(function RowLine({
@@ -27,9 +30,12 @@ const RowLine = memo(function RowLine({
   pricePrecision,
   sizePrecision,
   sideLabel,
+  priceLabel,
+  sizeLabel,
+  totalLabel,
 }: RowLineProps) {
-  const totalWidth = Math.min(100, (row.total / model.maxTotal) * 100);
-  const sizeWidth = Math.min(100, (row.size / model.maxSize) * 100);
+  const totalWidth = model.maxTotal > 0 ? Math.min(100, (row.total / model.maxTotal) * 100) : 0;
+  const sizeWidth = model.maxSize > 0 ? Math.min(100, (row.size / model.maxSize) * 100) : 0;
   const price = formatPrice(row.price, pricePrecision);
   const size = formatOrderflowSize(row.size, sizePrecision);
   const total = formatOrderflowSize(row.total, sizePrecision);
@@ -37,7 +43,7 @@ const RowLine = memo(function RowLine({
   return (
     <div
       role="listitem"
-      aria-label={`${sideLabel} ${price}, ${size}, ${total}`}
+      aria-label={`${sideLabel} ${priceLabel} ${price}, ${sizeLabel} ${size}, ${totalLabel} ${total}`}
       className="relative z-0 grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 overflow-hidden px-2 py-[3px] font-mono text-xs tabular-nums"
     >
       <div
@@ -60,7 +66,6 @@ const RowLine = memo(function RowLine({
   );
 });
 
-/** Dense two-sided price ladder with cumulative depth and per-level size bars. */
 export const DepthLadder = memo(function DepthLadder({
   model,
   pricePrecision,
@@ -74,8 +79,6 @@ export const DepthLadder = memo(function DepthLadder({
   labels: LadderLabels;
   copy: OrderflowCopy;
 }) {
-  // Venue rows are best-first. Reverse asks visually so the best ask rests
-  // directly above the spread while deeper asks scroll upward.
   const displayAsks = [...model.asks].reverse();
 
   return (
@@ -101,6 +104,9 @@ export const DepthLadder = memo(function DepthLadder({
               pricePrecision={pricePrecision}
               sizePrecision={sizePrecision}
               sideLabel={copy.sell}
+              priceLabel={labels.price}
+              sizeLabel={labels.size}
+              totalLabel={labels.total}
             />
           ))}
         </div>
@@ -132,6 +138,9 @@ export const DepthLadder = memo(function DepthLadder({
               pricePrecision={pricePrecision}
               sizePrecision={sizePrecision}
               sideLabel={copy.buy}
+              priceLabel={labels.price}
+              sizeLabel={labels.size}
+              totalLabel={labels.total}
             />
           ))}
         </div>

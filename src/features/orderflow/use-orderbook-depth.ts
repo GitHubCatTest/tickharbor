@@ -15,12 +15,6 @@ function symbolKey(symbol: OrderflowSymbol | null): string {
   return `${source}:${symbol.ticker}`;
 }
 
-/**
- * Subscribe to the depth feed while coalescing bursty venue updates into a
- * bounded React render cadence. The first snapshot is applied immediately;
- * subsequent snapshots are committed at `throttleMs` intervals. Snapshots are
- * keyed by symbol so a symbol switch can never paint the previous book.
- */
 export function useOrderBookDepth(
   symbol: OrderflowSymbol | null,
   enabled: boolean,
@@ -81,9 +75,6 @@ export function useOrderBookDepth(
       clearInterval(flush);
       unsubscribe();
     };
-    // `symbol` is intentionally keyed only by source+ticker; precision/object
-    // identity changes do not require a new market-data socket.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, enabled, attempt, throttleMs]);
 
   const current = snapshot.key === key;

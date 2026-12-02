@@ -25,11 +25,6 @@ function validTrade(trade: TradePrint): boolean {
   );
 }
 
-/**
- * Fold a batch of venue prints into the session tape. Venue batches usually
- * arrive oldest-first; cumulative signed volume is therefore folded in
- * chronological order while the visible tape remains newest-first.
- */
 export function reduceTradeBatch(
   previous: TapeModel,
   batch: readonly TradePrint[],

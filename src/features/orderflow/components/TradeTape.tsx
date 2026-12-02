@@ -21,7 +21,6 @@ function statusLabel(copy: OrderflowCopy, state: TradeTapeState): string {
   return copy.live;
 }
 
-/** Recent trade prints plus a session-scoped signed-volume accumulator. */
 export const TradeTape = memo(function TradeTape({
   state,
   pricePrecision,
@@ -45,7 +44,7 @@ export const TradeTape = memo(function TradeTape({
         <span
           className={cn(
             "inline-flex max-w-[48%] items-center gap-1 truncate uppercase tracking-wide",
-            synthetic ? "text-warning" : state.status.phase === "streaming" ? "text-bull" : "text-muted-foreground",
+            synthetic ? "text-foreground" : state.status.phase === "streaming" ? "text-bull" : "text-muted-foreground",
           )}
           title={detail}
         >

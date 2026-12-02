@@ -12,7 +12,6 @@ function signedPercent(value: number): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(0)}%`;
 }
 
-/** Compact bid/ask liquidity pressure strip shown above every order-flow view. */
 export const ImbalanceMeter = memo(function ImbalanceMeter({
   imbalance,
   copy,
@@ -70,7 +69,7 @@ export const ImbalanceMeter = memo(function ImbalanceMeter({
           </span>
         </span>
         <span className="font-mono tabular-nums">
-          {copy.ratio} {imbalance.volumeRatio == null ? "—" : imbalance.volumeRatio.toFixed(2)}
+          {copy.ratio} {imbalance.volumeRatio == null ? "∞" : imbalance.volumeRatio.toFixed(2)}
         </span>
       </div>
     </section>

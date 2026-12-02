@@ -1,6 +1,5 @@
 import { formatCompact } from "@/lib/utils";
 
-/** Dense size formatting: exact enough at small sizes, compact when large. */
 export function formatOrderflowSize(value: number, precision: number): string {
   if (!Number.isFinite(value)) return "—";
   if (Math.abs(value) >= 1000) return formatCompact(value);

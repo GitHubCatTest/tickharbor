@@ -39,7 +39,7 @@ flowchart TD
         subgraph Feature[src/features/chart]
             TT[TradingTerminal composition]
             CV[ChartView]
-            PANELS[Watchlist / order book / symbol info]
+            PANELS[Watchlist / screener / order book / symbol info]
             SCR[Screener dock panel]
             DLG[Settings / indicators / layouts / alerts]
             URL[URL and local persistence helpers]
@@ -83,7 +83,7 @@ flowchart TD
 
 ### 1. Market-data adapters
 
-`src/features/chart/datafeed` defines the `DataSource` interface and concrete adapters for Binance, Bybit, OKX, Bitget, and synthetic data.
+`src/features/chart/datafeed` defines the `DataSource` interface and concrete adapters for Binance, Bybit, OKX, Bitget, Kraken, Hyperliquid, and synthetic data.
 
 A source is responsible for:
 

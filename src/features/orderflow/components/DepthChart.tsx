@@ -23,11 +23,11 @@ function makeScale(model: DepthCurveModel): Scale {
   const min = rawSpan > 0 ? model.minPrice : model.minPrice - span / 2;
   return {
     x: (price) => PAD_X + ((price - min) / span) * (WIDTH - PAD_X * 2),
-    y: (total) => PAD_TOP + (1 - total / model.maxTotal) * PLOT_HEIGHT,
+    y: (total) =>
+      PAD_TOP + (1 - total / (model.maxTotal > 0 ? model.maxTotal : 1)) * PLOT_HEIGHT,
   };
 }
 
-/** Piecewise-constant liquidity path: horizontal to the next price, then vertical. */
 function steppedLine(points: readonly DepthCurvePoint[], scale: Scale): string {
   if (points.length === 0) return "";
   const first = points[0];
@@ -49,7 +49,6 @@ function steppedArea(points: readonly DepthCurvePoint[], scale: Scale): string {
   return `${line} L ${lastX} ${BASELINE} L ${firstX} ${BASELINE} Z`;
 }
 
-/** Stepped cumulative-liquidity chart with bid and ask depth on one price axis. */
 export const DepthChart = memo(function DepthChart({
   model,
   pricePrecision,

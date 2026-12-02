@@ -51,8 +51,11 @@ export class DatafeedRegistry implements Datafeed {
   /** When set, `searchSymbols` queries only this source id. `null` = all. */
   private scope: string | null = null;
 
-  /** Lazy merged indexes keyed by scope + query. */
-  private searchIndexes = new Map<string, PartialSymbolInfo[][]>();
+  /** Lazy merged indexes keyed by scope + query. Entries age out with source metadata. */
+  private searchIndexes = new Map<
+    string,
+    { createdAt: number; sources: PartialSymbolInfo[][] }
+  >();
 
   constructor(sources: DataSource[]) {
     if (sources.length === 0) {
@@ -126,11 +129,18 @@ export class DatafeedRegistry implements Datafeed {
     signal?: AbortSignal,
   ): Promise<SymbolSearchPage> {
     const key = this.indexKey(search);
-    let merged = this.searchIndexes.get(key);
-    if (!merged) {
-      merged = [];
-      this.searchIndexes.set(key, merged);
+    let entry = this.searchIndexes.get(key);
+    // Match the source universe cache lifetime. Without aging, a browse index
+    // captured once would hide newly listed/delisted symbols forever.
+    if (entry && Date.now() - entry.createdAt > 30 * 60_000) {
+      this.searchIndexes.delete(key);
+      entry = undefined;
     }
+    if (!entry) {
+      entry = { createdAt: Date.now(), sources: [] };
+      this.searchIndexes.set(key, entry);
+    }
+    const merged = entry.sources;
 
     const scoped = this.scopedSources();
     const neededEnd = offset + limit;

@@ -38,12 +38,16 @@ export function okxPeriodToBar(period: TerminalPeriod): string {
         : [...supported].reverse().find((m) => m < span) ?? 1;
       return `${minutes}m`;
     }
-    case "hour":
-      if (span === 6 || span === 12) return `${span}Hutc`;
+    case "hour": {
+      // Documented hour bars are 1H/2H/4H plus UTC-aligned 6Hutc/12Hutc.
       if ([1, 2, 4].includes(span)) return `${span}H`;
-      return span < 4 ? `${Math.max(1, Math.min(4, span))}H` : "4H";
+      if (span === 6 || span === 12) return `${span}Hutc`;
+      if (span > 6) return "12Hutc";
+      if (span > 4) return "6Hutc";
+      return [...[1, 2, 4]].reverse().find((h) => h < span)?.toString().concat("H") ?? "1H";
+    }
     case "day":
-      return [1, 2, 3].includes(span) ? `${span}Dutc` : "1Dutc";
+      return "1Dutc";
     case "week":
       return "1Wutc";
     case "month":

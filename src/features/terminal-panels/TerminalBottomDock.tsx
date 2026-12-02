@@ -1,6 +1,26 @@
+import { lazy, Suspense } from "react"
 import { Activity } from "lucide-react"
-import { LiquidationsPanel } from "@/features/liquidations"
 import { BottomDock, type BottomDockPanel } from "./BottomDock"
+
+const LiquidationsPanel = lazy(() =>
+  import("@/features/liquidations").then((module) => ({
+    default: module.LiquidationsPanel,
+  })),
+)
+
+function LiquidationsTab() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+          Loading liquidation monitor…
+        </div>
+      }
+    >
+      <LiquidationsPanel className="h-full min-h-0 rounded-none border-0" />
+    </Suspense>
+  )
+}
 
 const PANELS: BottomDockPanel[] = [
   {
@@ -8,9 +28,7 @@ const PANELS: BottomDockPanel[] = [
     label: "Liquidations",
     icon: Activity,
     status: "beta",
-    render: () => (
-      <LiquidationsPanel className="h-full min-h-0 rounded-none border-0" />
-    ),
+    render: () => <LiquidationsTab />,
   },
 ]
 

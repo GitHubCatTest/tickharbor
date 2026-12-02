@@ -18,11 +18,6 @@ function validLevel(level: DepthLevel): boolean {
   );
 }
 
-/**
- * Merge duplicate price levels, drop malformed/empty levels, sort best-first,
- * and cap the visible depth. Exchange adapters already sort most books, but
- * normalizing here keeps the panel correct for partial and synthetic feeds.
- */
 export function normalizeDepthLevels(
   levels: readonly DepthLevel[],
   side: OrderBookSide,
@@ -40,7 +35,6 @@ export function normalizeDepthLevels(
     .slice(0, limit);
 }
 
-/** Cumulate sizes from the inside (best price) outward. */
 export function cumulativeRows(levels: readonly DepthLevel[]): LadderRow[] {
   let total = 0;
   return levels.map(([price, size]) => {
@@ -65,7 +59,6 @@ function signedImbalance(bidVolume: number, askVolume: number): number {
   return total > 0 ? (bidVolume - askVolume) / total : 0;
 }
 
-/** Calculate live liquidity imbalance over the visible book and inside levels. */
 export function computeImbalance(
   bids: readonly DepthLevel[],
   asks: readonly DepthLevel[],
@@ -116,7 +109,6 @@ export function computeImbalance(
   };
 }
 
-/** Build the render model for the price ladder, including spread and imbalance. */
 export function buildLadder(depth: DepthSnapshot, levels = 50): LadderModel {
   const bidLevels = normalizeDepthLevels(depth.bids, "bid", levels);
   const askLevels = normalizeDepthLevels(depth.asks, "ask", levels);
@@ -135,12 +127,12 @@ export function buildLadder(depth: DepthSnapshot, levels = 50): LadderModel {
     asks,
     bids,
     maxSize: Math.max(
-      1,
+      0,
       ...bids.map((row) => row.size),
       ...asks.map((row) => row.size),
     ),
     maxTotal: Math.max(
-      1,
+      0,
       bids[bids.length - 1]?.total ?? 0,
       asks[asks.length - 1]?.total ?? 0,
     ),
@@ -153,10 +145,6 @@ export function buildLadder(depth: DepthSnapshot, levels = 50): LadderModel {
   };
 }
 
-/**
- * Build cumulative liquidity curves for the stepped SVG depth chart.
- * Bid points are returned ascending by price so both sides share one x-axis.
- */
 export function buildDepthCurves(depth: DepthSnapshot, levels = 50): DepthCurveModel {
   const bidLevels = normalizeDepthLevels(depth.bids, "bid", levels);
   const askLevels = normalizeDepthLevels(depth.asks, "ask", levels);
@@ -173,7 +161,7 @@ export function buildDepthCurves(depth: DepthSnapshot, levels = 50): DepthCurveM
     bids,
     asks,
     maxTotal: Math.max(
-      1,
+      0,
       bids[0]?.total ?? 0,
       asks[asks.length - 1]?.total ?? 0,
     ),

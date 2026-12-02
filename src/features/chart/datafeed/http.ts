@@ -21,7 +21,7 @@ export function isAbortError(error: unknown): boolean {
   );
 }
 
-function abortReason(signal: AbortSignal): unknown {
+export function abortReason(signal: AbortSignal): unknown {
   return signal.reason ?? new DOMException("The operation was aborted", "AbortError");
 }
 

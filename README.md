@@ -22,15 +22,17 @@ The project is independent community software. It is not affiliated with, endors
 | Capability | Status | Notes |
 | --- | --- | --- |
 | Candlestick charting | Implemented | Powered by the open-source [KLineChart](https://github.com/klinecharts/KLineChart) canvas engine. |
-| Public exchange market data | Implemented | Browser-native REST and WebSocket adapters for Binance, Bybit, OKX, and Bitget. No API key is required for public market data. |
+| Public exchange market data | Implemented | Browser-native REST and WebSocket adapters for Binance, Bybit, OKX, Bitget, Kraken, and Hyperliquid. No API key is required for public market data. |
 | Synthetic demo data | Implemented | Locally generated `SIM:` symbols for offline demonstration and development. Synthetic data is not exchange data. |
 | Drawing tools | Implemented | Twenty-six registered drawing overlays, including lines, channels, geometric shapes, Fibonacci tools, waves, measure, brush, and long/short position tools. |
 | Technical indicators | Implemented | Built-in KLineChart indicators plus additional terminal indicators such as VWAP, SuperTrend, Ichimoku, pivot points, MA ribbon, and volume-profile variants. |
 | Volume profile | Implemented | Visible-range and fixed-range volume-profile calculations with point-of-control and value-area logic. |
 | Market screener | Implemented | A dock panel provides sortable table and heatmap views of public 24h spot tickers, with clearly marked simulated rows if every live venue is unavailable. |
 | Watchlist, symbol info, and order book | Implemented | Right-side market panels use the active symbol's data source where supported. |
+| Order-flow analysis | Implemented | Order-book ladder, depth chart, microprice/imbalance metrics, and a live or clearly-labelled simulated trade tape. |
+| Liquidation monitor | Implemented in beta | Expandable workstation panel for Binance USDⓈ-M public liquidation-order snapshots, aggregation windows, heatmap, tape, and explicit synthetic demo mode. |
 | Alerts, annotations, layouts, and settings | Implemented | Headless state hooks and browser persistence are included; embedders can provide their own storage adapter. |
-| Multi-chart synchronization primitives | Implemented as library primitives | `WorkspaceProvider` and `useChartSync` are exported for consumers composing multi-chart layouts; the standalone app currently presents one primary chart. |
+| Multi-chart workspace | Implemented | The standalone app supports 1×1, 2×1, and 2×2 chart layouts with cell focus navigation and optional crosshair/range/zoom synchronization. |
 | Localization | Implemented | English, Vietnamese, and Simplified Chinese translation resources are included. |
 | Live trading or broker execution | Not included | Buy/sell controls create visual order lines and a local journal-draft dialog only. TickHarbor does not transmit orders to a broker or exchange. |
 | Accounts, authentication, and backend sync | Not included in the standalone app | The application is client-side and uses public market-data endpoints. |
@@ -126,6 +128,11 @@ src/
 │   ├── lib/                # Overlay and volume-profile implementations
 │   └── utils/              # URL, locale, formatting, and persistence helpers
 ├── features/screener/      # Market screener snapshots, table, and heatmap
+├── features/orderflow/       # Depth, ladder, imbalance, and trade-tape models/components
+├── features/liquidations/    # Public liquidation feed aggregation and monitor panel
+├── features/trading/         # Paper-trading engine and account/position/order tables
+├── features/workspace/       # Multi-chart workspace shell and layout state
+├── features/terminal-panels/ # Reusable bottom workstation dock
 ├── hooks/                  # Shared application hooks
 ├── i18n/                   # i18next configuration
 └── styles/                 # Global styles

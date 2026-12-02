@@ -36,7 +36,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** Venue subscription acknowledgements use heterogeneous shapes; any explicit error is fatal. */
 function isVenueError(raw: unknown): boolean {
   const message = asRecord(raw);
   if (!message) return false;
@@ -46,11 +45,6 @@ function isVenueError(raw: unknown): boolean {
   return typeof code === "string" && code !== "" && code !== "0";
 }
 
-/**
- * Small native-websocket helper shared by the public trade adapters. It keeps
- * parsing isolated from transport and never reports a normal intentional close
- * as a feed failure.
- */
 function openJsonSocket(
   config: SocketConfig,
   symbol: OrderflowSymbol,
@@ -106,7 +100,6 @@ function openJsonSocket(
       const trades = config.parse(raw, symbol.ticker);
       if (trades.length > 0) handlers.onTrades(trades);
     } catch {
-      // A malformed venue frame is noise; the next frame may still be valid.
     }
   };
   ws.onerror = notifyFailure;
@@ -123,12 +116,10 @@ function openJsonSocket(
         ws.send(payloadText(config.unsubscribe(symbol)));
       }
     } catch {
-      // Closing below is the authoritative cleanup.
     }
     try {
       ws.close();
     } catch {
-      // Some browsers throw when close races an already-closing socket.
     }
   };
 }
@@ -138,7 +129,6 @@ type LiveTradeAdapter = (
   handlers: TradeSocketHandlers,
 ) => Cleanup;
 
-/** Keyed by the same source ids emitted by the chart datafeed registry. */
 const LIVE_TRADE_ADAPTERS: Record<string, LiveTradeAdapter> = {
   binance: (symbol, handlers) =>
     openJsonSocket(
@@ -207,10 +197,6 @@ function syntheticSeedPrice(ticker: string): number {
   return 100;
 }
 
-/**
- * Clearly-separated synthetic print generator used only when the selected
- * market is itself simulated or the live public tape cannot be reached.
- */
 export function subscribeSyntheticTrades(
   symbol: OrderflowSymbol,
   onTrades: (trades: TradePrint[]) => void,
@@ -255,11 +241,6 @@ export interface OrderflowTradeHandlers {
   referencePrice?: () => number | null;
 }
 
-/**
- * Subscribe to the public trade tape for a routed chart symbol. The adapter is
- * deliberately independent of the candle datafeed; unsupported or failed live
- * tapes fall back to explicitly-labelled synthetic prints.
- */
 export function subscribeOrderflowTrades(
   symbol: OrderflowSymbol,
   handlers: OrderflowTradeHandlers,
@@ -316,9 +297,6 @@ export function subscribeOrderflowTrades(
     stopLive = adapter(symbol, {
       onTrades: (trades) => {
         if (disposed || fallbackStarted) return;
-        // A working stream resets the failure budget: transient network drops
-        // may reconnect indefinitely, while a consistently rejected symbol or
-        // unreachable venue exhausts its retries and degrades transparently.
         failures = 0;
         if (!liveStreaming) {
           liveStreaming = true;

@@ -20,23 +20,15 @@ export interface OrderBookImbalance {
   askVolume: number;
   topBidVolume: number;
   topAskVolume: number;
-  /** Bid share of all visible book volume, 0..1. */
   bidShare: number;
-  /** Ask share of all visible book volume, 0..1. */
   askShare: number;
-  /** Visible bid volume divided by visible ask volume. */
   volumeRatio: number | null;
-  /** Signed total-volume imbalance, -1 (all ask)..1 (all bid). */
   totalImbalance: number;
-  /** Signed imbalance over the inside levels, -1..1. */
   topImbalance: number;
-  /** Blend of total and inside-level imbalance, -1..1. */
   pressure: number;
   weightedBidPrice: number | null;
   weightedAskPrice: number | null;
-  /** Microprice weighted by opposite best-of-book size. */
   microprice: number | null;
-  /** Microprice distance from mid in basis points. */
   micropriceDeltaBps: number | null;
 }
 
@@ -74,16 +66,12 @@ export interface TradePrint {
   price: number;
   size: number;
   side: TradeSide;
-  /** Unix epoch milliseconds. */
   timestamp: number;
 }
 
 export interface TapeModel {
-  /** Newest first, capped by the tape reducer. */
   trades: TradePrint[];
-  /** Bounded id ring used to reject venue snapshot/reconnect duplicates. */
   recentIds: string[];
-  /** Session-scoped cumulative signed volume. Not a venue-wide historical CVD. */
   cvd: number;
   buyVolume: number;
   sellVolume: number;

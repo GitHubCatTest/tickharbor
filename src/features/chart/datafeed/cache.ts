@@ -1,4 +1,4 @@
-import { isAbortError } from "./http";
+import { abortReason, isAbortError } from "./http";
 
 export interface UniverseCacheOptions<T> {
   /** Small curated list used only while the network is unavailable. */
@@ -11,13 +11,42 @@ export interface UniverseCacheOptions<T> {
   maxFailureBackoffMs?: number;
 }
 
+/** Reject the caller-facing promise without cancelling the shared upstream work. */
+function withCallerCancellation<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      cleanup();
+      reject(abortReason(signal));
+    };
+    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        cleanup();
+        if (signal.aborted) reject(abortReason(signal));
+        else resolve(value);
+      },
+      (error) => {
+        cleanup();
+        reject(error);
+      },
+    );
+  });
+}
+
 /**
  * Positive-cache + negative-backoff wrapper for exchange symbol universes.
  *
  * Search input can produce a burst of calls; all of them share one in-flight
  * request and one cached result instead of hitting the exchange per keystroke.
- * Unlike a permanent catch-and-fallback, failures are retried after a short
- * exponential backoff and stale successful data is preferred when available.
+ * Caller cancellation rejects only that caller's view of the shared request:
+ * the upstream fetch is allowed to finish and populate the cache for concurrent
+ * or subsequent consumers. Unlike a permanent catch-and-fallback, failures are
+ * retried after a short exponential backoff and stale successful data is
+ * preferred when available.
  */
 export class UniverseCache<T> {
   private value: T[] | null = null;
@@ -34,14 +63,18 @@ export class UniverseCache<T> {
   ): Promise<T[]> {
     const now = Date.now();
     if (this.value && now < this.expiresAt) return Promise.resolve(this.value);
-    if (this.pending) return this.pending;
+    if (this.pending) return withCallerCancellation(this.pending, signal);
     if (now < this.retryAt) {
       return Promise.resolve(this.value ?? [...this.options.fallback]);
     }
 
+    // Intentionally do not pass one caller's AbortSignal into the shared
+    // loader. Cancellation must not make unrelated consumers of the same
+    // universe fail, and exchange metadata remains useful after an obsolete
+    // search box query is cancelled.
     const pending = (async () => {
       try {
-        const next = await loader(signal);
+        const next = await loader();
         if (next.length === 0) {
           throw new Error("Exchange returned an empty symbol universe");
         }
@@ -51,8 +84,9 @@ export class UniverseCache<T> {
         this.retryAt = 0;
         return next;
       } catch (error) {
-        // Caller cancellation is control flow, not an exchange failure. Do not
-        // put the cache into negative backoff because a search box was typed.
+        // Loader cancellation is control flow, not an exchange failure. This is
+        // uncommon now that caller signals are detached, but keep the semantic
+        // for loaders with their own internal abort behavior.
         if (isAbortError(error)) throw error;
 
         this.failures += 1;
@@ -69,7 +103,7 @@ export class UniverseCache<T> {
     })();
 
     this.pending = pending;
-    return pending;
+    return withCallerCancellation(pending, signal);
   }
 
   clear(): void {

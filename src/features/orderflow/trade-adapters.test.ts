@@ -55,7 +55,7 @@ afterEach(() => {
 });
 
 async function advancePastLiveRetries(): Promise<void> {
-  await Promise.resolve(); // first websocket failure is queued as a microtask
+  await Promise.resolve();
   await vi.advanceTimersByTimeAsync(600);
   await vi.advanceTimersByTimeAsync(1_200);
 }

@@ -8,32 +8,34 @@ import {
 let sharedAudioContext: AudioContext | null = null;
 
 function playAlertBeep() {
-  try {
-    const Ctx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    sharedAudioContext ??= new Ctx();
-    const ctx = sharedAudioContext;
-    if (ctx.state === "suspended") {
-      // Browsers may require a prior user gesture. Failure here is expected and
-      // leaves the visual alert/history as the fallback.
-      void ctx.resume().catch(() => undefined);
+  void (async () => {
+    try {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      sharedAudioContext ??= new Ctx();
+      const ctx = sharedAudioContext;
+      if (ctx.state === "suspended") {
+        // Browsers may require a prior user gesture. Failure here is expected
+        // and leaves the visual alert/history as the fallback.
+        await ctx.resume();
+      }
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.type = "sine";
+      osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.42);
+    } catch {
+      /* audio unavailable */
     }
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = "sine";
-    osc.frequency.value = 880;
-    gain.gain.setValueAtTime(0.001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.42);
-  } catch {
-    /* audio unavailable */
-  }
+  })();
 }
 
 function showBrowserNotification(alert: Parameters<typeof formatAlertNotification>[0]) {

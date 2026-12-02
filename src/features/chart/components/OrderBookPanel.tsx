@@ -45,9 +45,9 @@ function TapeStatusBadge({ tape, copy }: { tape: TradeTapeState; copy: Orderflow
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-sm border px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide",
+        "inline-flex items-center gap-1 rounded-sm border px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
         synthetic
-          ? "border-warning/40 bg-warning/10 text-warning"
+          ? "border-warning/40 bg-warning/10 text-foreground"
           : tape.status.phase === "streaming"
             ? "border-bull/30 bg-bull/10 text-bull"
             : "border-border bg-muted/40 text-muted-foreground",

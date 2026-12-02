@@ -118,11 +118,6 @@ const zh: OrderflowCopy = {
 
 const dictionaries: Record<string, OrderflowCopy> = { en, vi, zh };
 
-/**
- * Order-flow labels live in this feature because the shared locale files are
- * outside the panel's ownership boundary. The lookup still follows the app's
- * active i18n language.
- */
 export function orderflowCopyFor(language: string | undefined): OrderflowCopy {
   const short = (language ?? "en").split("-")[0].toLowerCase();
   return dictionaries[short] ?? en;

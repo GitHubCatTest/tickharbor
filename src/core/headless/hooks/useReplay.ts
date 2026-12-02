@@ -69,7 +69,7 @@ export interface UseReplayReturn {
   isPaused: boolean;
   /** Current playback speed multiplier */
   speed: ReplaySpeed;
-  /** Current bar index in the replay */
+  /** Current replay position: number of leading bars revealed (0..totalBars) */
   barIndex: number;
   /** Total number of bars in the saved data */
   totalBars: number;
@@ -83,7 +83,7 @@ export interface UseReplayReturn {
   stepForward: () => void;
   /** Go back one bar while paused */
   stepBackward: () => void;
-  /** Seek to a specific bar index (0-based). Pauses playback. */
+  /** Seek to a replay position (number of leading bars revealed). Pauses playback. */
   seekTo: (index: number) => void;
   /** Change the playback speed */
   setSpeed: (speed: ReplaySpeed) => void;
@@ -147,7 +147,12 @@ export function useReplay(options?: UseReplayOptions): UseReplayReturn {
 
       replayIndexRef.current = next;
       state.chart.resetData();
-      dispatch({ type: "SET_REPLAY", replay: { barIndex: next } });
+      const reachedEnd = next === data.length;
+      if (reachedEnd) clearInterval_();
+      dispatch({
+        type: "SET_REPLAY",
+        replay: { barIndex: next, ...(reachedEnd ? { isPaused: true } : {}) },
+      });
     },
     [state.chart, clearInterval_, replaySavedDataRef, replayIndexRef, dispatch],
   );

@@ -51,7 +51,6 @@ function sameText(actual: unknown, expected: string): boolean {
   return typeof actual === "string" && actual.toUpperCase() === expected.toUpperCase();
 }
 
-/** Binance spot `<symbol>@aggTrade`. `m=true` means buyer is maker, so the taker sold. */
 export function parseBinanceAggTrade(raw: unknown, ticker: string): TradePrint[] {
   let message = asRecord(raw);
   const nested = asRecord(message?.data);
@@ -70,7 +69,6 @@ export function parseBinanceAggTrade(raw: unknown, ticker: string): TradePrint[]
   return print ? [print] : [];
 }
 
-/** Bybit v5 spot `publicTrade.<symbol>` messages. */
 export function parseBybitPublicTrade(raw: unknown, ticker: string): TradePrint[] {
   const message = asRecord(raw);
   if (!message || !sameText(message.topic, `publicTrade.${ticker}`) || !Array.isArray(message.data)) {
@@ -93,7 +91,6 @@ export function parseBybitPublicTrade(raw: unknown, ticker: string): TradePrint[
   });
 }
 
-/** OKX v5 public `trades` channel messages. */
 export function parseOkxTrade(raw: unknown, ticker: string): TradePrint[] {
   const message = asRecord(raw);
   const arg = asRecord(message?.arg);
@@ -122,7 +119,6 @@ export function parseOkxTrade(raw: unknown, ticker: string): TradePrint[] {
   });
 }
 
-/** Bitget v2 spot public `trade` channel messages. */
 export function parseBitgetTrade(raw: unknown, ticker: string): TradePrint[] {
   const message = asRecord(raw);
   const arg = asRecord(message?.arg);

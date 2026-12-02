@@ -15,7 +15,7 @@ describe("trade tape reducer", () => {
     ]);
 
     expect(result.trades.map((item) => item.id)).toEqual(["c", "b", "a"]);
-    expect(result.cvd).toBeCloseTo(2); // +1 +3 -2
+    expect(result.cvd).toBeCloseTo(2);
     expect(result.buyVolume).toBeCloseTo(4);
     expect(result.sellVolume).toBeCloseTo(2);
     expect(result.lastPrice).toBe(102);
@@ -26,7 +26,7 @@ describe("trade tape reducer", () => {
     const second = reduceTradeBatch(first, [trade("a", 100, "buy", 1), trade("b", 200, "sell", 2)]);
 
     expect(second.trades.map((item) => item.id)).toEqual(["b", "a"]);
-    expect(second.cvd).toBeCloseTo(-1); // original +1, new unique print -2
+    expect(second.cvd).toBeCloseTo(-1);
   });
 
   it("caps retained rows without resetting cumulative session volume", () => {

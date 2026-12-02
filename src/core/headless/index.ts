@@ -98,6 +98,18 @@ export {
 } from "./hooks/useLayoutManager";
 export {
   useScriptEditor,
+  compileScriptSource,
+  parseScriptParams,
+  sanitizeScriptFileBaseName,
+  validateScriptImportFile,
+  validateScriptResult,
+  validateScriptSource,
+  MAX_SCRIPT_FILE_BYTES,
+  MAX_SCRIPT_SOURCE_CHARS,
+  type CompiledScript,
+  type ParsedScriptParams,
+  type ScriptResultValidation,
+  type ScriptSourceValidation,
   type UseScriptEditorReturn,
   type ScriptPlacement,
 } from "./hooks/useScriptEditor";
@@ -108,10 +120,20 @@ export {
 } from "./hooks/useCrosshair";
 export {
   useAlerts,
+  applyAlertTrigger,
   formatAlertNotification,
+  getAlertDefaultText,
   getAlertFrequency,
   getAlertNotificationPermission,
   getAlertStatus,
+  isAlertEnabled,
+  isDuplicateAlertTrigger,
+  isValidAlertCondition,
+  isValidAlertFrequency,
+  isValidAlertTarget,
+  MAX_ALERT_TRIGGER_HISTORY,
+  type AddAlertOptions,
+  type AlertUpdate,
   type UseAlertsReturn,
   type Alert,
   type AlertCondition,
@@ -120,6 +142,7 @@ export {
   type AlertStatus,
   type AlertTarget,
   type AlertTrigger,
+  type AlertTriggerDirection,
   type AlertLineExtendData,
 } from "./hooks/useAlerts";
 export {
@@ -134,6 +157,9 @@ export {
 } from "./hooks/useWatchlist";
 export {
   useReplay,
+  clampReplayIndex,
+  replayBarsPerTick,
+  replayTickIntervalMs,
   type UseReplayReturn,
   type ReplaySpeed,
 } from "./hooks/useReplay";

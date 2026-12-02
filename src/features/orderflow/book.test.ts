@@ -75,7 +75,6 @@ describe("orderflow book math", () => {
     expect(imbalance!.askVolume).toBeCloseTo(7);
     expect(imbalance!.bidShare).toBeCloseTo(0.5);
     expect(imbalance!.volumeRatio).toBeCloseTo(1);
-    // Best bid size (4) outweighs best ask size (2), pulling microprice above mid.
     expect(imbalance!.microprice).toBeCloseTo((100 * 2 + 101 * 4) / 6);
     expect(imbalance!.micropriceDeltaBps).toBeGreaterThan(0);
     expect(computeImbalance(depth.bids, depth.asks, 1)!.topImbalance).toBeGreaterThan(0);

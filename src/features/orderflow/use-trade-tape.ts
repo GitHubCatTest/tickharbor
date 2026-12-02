@@ -23,11 +23,6 @@ function idleState(): TradeTapeState {
   };
 }
 
-/**
- * Buffer high-frequency trade prints and commit them in bounded batches so a
- * busy venue cannot force the terminal to render once per print. Tape state is
- * keyed by symbol to avoid flashing prints from the previously selected market.
- */
 export function useTradeTape(
   symbol: OrderflowSymbol | null,
   enabled: boolean,
@@ -83,9 +78,6 @@ export function useTradeTape(
       clearInterval(timer);
       unsubscribe();
     };
-    // As with depth, source+ticker is the socket identity; other symbol object
-    // metadata is display-only and does not warrant reconnecting the tape.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, enabled]);
 
   return state.key === key ? state.tape : idleState();
