@@ -13,11 +13,11 @@ export const MAX_LAYOUT_PERIOD_CHARS = 32;
 export const MAX_LAYOUT_INDICATORS = 100;
 export const MAX_LAYOUT_DRAWINGS = 200;
 export const MAX_LAYOUT_CALC_PARAMS = 50;
-export const MAX_LAYOUT_POINTS_PER_DRAWING = 100;
+export const MAX_LAYOUT_POINTS_PER_DRAWING = 2_000;
 export const MAX_LAYOUT_JSON_DEPTH = 12;
 export const MAX_LAYOUT_JSON_NODES = 10_000;
 export const MAX_LAYOUT_OBJECT_KEYS = 100;
-export const MAX_LAYOUT_ARRAY_ITEMS = 500;
+export const MAX_LAYOUT_ARRAY_ITEMS = 2_000;
 export const MAX_LAYOUT_STRING_CHARS = 10_000;
 
 const MAX_VALIDATION_ERRORS = 10;
@@ -381,11 +381,6 @@ function validateDrawings(
   });
 }
 
-/**
- * Parse and validate the canonical chart-layout transfer format.
- * Validation is schema-based and data-only: JSON.parse is the only parser used,
- * and no part of the input is evaluated or executed.
- */
 export function parseLayoutImport(text: string): LayoutImportParseResult {
   const errors: string[] = [];
   if (typeof text !== "string" || text.trim().length === 0) {
@@ -531,12 +526,6 @@ export function parseLayoutImport(text: string): LayoutImportParseResult {
   };
 }
 
-/**
- * Serialize a saved layout in the canonical transfer format. The entry id is
- * deliberately omitted so imports always receive a fresh local id. Keys that
- * look credential-like or prototype-affecting are omitted from free-form
- * drawing/indicator data rather than written to disk.
- */
 export function serializeLayoutEntry(
   entry: Pick<LayoutEntry, "name" | "state">,
 ): LayoutExportSerializationResult {
@@ -593,7 +582,6 @@ export function serializeLayoutEntry(
   };
 }
 
-/** Validate a browser File before reading it as a layout import. */
 export function validateLayoutImportFile(
   file: Pick<File, "name" | "size">,
 ): string | null {
@@ -609,7 +597,6 @@ export function validateLayoutImportFile(
   return null;
 }
 
-/** Make a safe, readable base name for exported layout files. */
 export function sanitizeLayoutFileBaseName(name: string): string {
   const cleaned = name
     .trim()

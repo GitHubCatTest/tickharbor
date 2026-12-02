@@ -27,12 +27,57 @@ import {
   type LayoutEntry,
 } from "../provider/layouts";
 import { DRAWING_GROUP_ID } from "../provider/drawingOverlays";
+import {
+  parseLayoutImport,
+  sanitizeLayoutFileBaseName,
+  serializeLayoutEntry,
+} from "../utils/layoutTransfer";
 import type { SharedState } from "../provider/types";
 import type { OverlayMode } from "klinecharts";
 
 // Re-exported: the types moved to the provider layer, the public API of the
 // hook (and of the package) keeps exposing them from here.
 export type { ChartLayoutState, LayoutEntry };
+
+function downloadLayoutJson(json: string, filename: string): string | null {
+  if (
+    typeof document === "undefined" ||
+    typeof Blob === "undefined" ||
+    typeof URL === "undefined" ||
+    typeof URL.createObjectURL !== "function"
+  ) {
+    return "Layout export requires a browser download environment.";
+  }
+
+  const blob = new Blob([json], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return null;
+  } catch {
+    return "The layout export download could not be started.";
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export interface LayoutExportOperationResult {
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+  filename?: string;
+}
+
+export interface LayoutImportOperationResult {
+  ok: boolean;
+  errors: string[];
+  id?: string;
+}
 
 export interface UseLayoutManagerReturn {
   /** List of saved layout entries */
@@ -45,6 +90,8 @@ export interface UseLayoutManagerReturn {
   deleteLayout: (id: string) => void;
   /** Rename a layout */
   renameLayout: (id: string, name: string) => boolean;
+  exportLayout: (id: string) => LayoutExportOperationResult;
+  importLayout: (json: string) => LayoutImportOperationResult;
   /** Refresh the layouts list from localStorage */
   refreshLayouts: () => void;
   /** Whether auto-save is enabled */
@@ -409,12 +456,85 @@ export function useLayoutManager(): UseLayoutManagerReturn {
     [backend, readEntry, upsertLayout],
   );
 
+  const exportLayout = useCallback(
+    (id: string): LayoutExportOperationResult => {
+      const entry = readEntry(id);
+      if (!entry) {
+        return {
+          ok: false,
+          errors: ["The selected layout could not be found or read."],
+          warnings: [],
+        };
+      }
+
+      const serialized = serializeLayoutEntry(entry);
+      if (!serialized.ok) {
+        return { ok: false, errors: serialized.errors, warnings: [] };
+      }
+
+      const filename = `${sanitizeLayoutFileBaseName(entry.name)}.layout.json`;
+      const downloadError = downloadLayoutJson(serialized.json, filename);
+      if (downloadError) {
+        return { ok: false, errors: [downloadError], warnings: [] };
+      }
+
+      return {
+        ok: true,
+        errors: [],
+        warnings: serialized.warnings,
+        filename,
+      };
+    },
+    [readEntry],
+  );
+
+  const importLayout = useCallback(
+    (json: string): LayoutImportOperationResult => {
+      if (!backend) {
+        return {
+          ok: false,
+          errors: ["Layout persistence is disabled for this chart."],
+        };
+      }
+
+      const parsed = parseLayoutImport(json);
+      if (!parsed.ok) {
+        return { ok: false, errors: parsed.errors };
+      }
+
+      const id = generateLayoutId();
+      const importedState = parsed.layout.state;
+      const entry: LayoutEntry = {
+        id,
+        name: parsed.layout.name,
+        symbol: importedState.meta.symbol,
+        period: importedState.meta.period,
+        timestamp: importedState.meta.timestamp,
+        lastModified: importedState.meta.lastModified,
+        state: importedState,
+      };
+
+      writeLayoutEntry(backend, id, entry);
+      const ids = readIds();
+      if (!ids.includes(id)) {
+        ids.push(id);
+        writeLayoutIndex(backend, ids);
+      }
+
+      upsertLayout(entry);
+      return { ok: true, errors: [], id };
+    },
+    [backend, readIds, upsertLayout],
+  );
+
   return {
     layouts,
     saveLayout,
     loadLayout,
     deleteLayout,
     renameLayout,
+    exportLayout,
+    importLayout,
     refreshLayouts,
     autoSaveEnabled,
     setAutoSaveEnabled,

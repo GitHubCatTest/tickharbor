@@ -1,4 +1,4 @@
-import { ManagedSocket, notifyListeners } from "./ws";
+import { ManagedSocket, notifyListeners, removeLatestListener } from "./ws";
 import { OrderBookState } from "./orderbook";
 import { filterSymbolUniverse, precisionFromStep, SEARCH_MATCH_LIMIT } from "./search-utils";
 import { fetchJson } from "./http";
@@ -253,7 +253,10 @@ export class OkxDataSource implements DataSource {
     const state = this.topics.get(key);
     if (!state) return;
     state.refCount -= 1;
-    if (state.refCount > 0) return;
+    if (state.refCount > 0) {
+      removeLatestListener(state.callbacks);
+      return;
+    }
     this.topics.delete(key);
     if (this.socket?.isOpen()) {
       this.socket.send({ op: "unsubscribe", args: [arg] });

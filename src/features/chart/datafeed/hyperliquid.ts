@@ -1,4 +1,4 @@
-import { ManagedSocket, notifyListeners } from "./ws";
+import { ManagedSocket, notifyListeners, removeLatestListener } from "./ws";
 import { filterSymbolUniverse, SEARCH_MATCH_LIMIT } from "./search-utils";
 import { postJson } from "./http";
 import { InFlightCache, UniverseCache } from "./cache";
@@ -333,7 +333,10 @@ export class HyperliquidDataSource implements DataSource {
     const state = this.topics.get(key);
     if (!state) return;
     state.refCount -= 1;
-    if (state.refCount > 0) return;
+    if (state.refCount > 0) {
+      removeLatestListener(state.callbacks);
+      return;
+    }
     this.topics.delete(key);
     if (this.socket?.isOpen()) {
       // Hyperliquid requires the unsubscribe subscription object to match the

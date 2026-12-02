@@ -76,13 +76,30 @@
     "sortBy": "Sort by {{column}}",
     "select": "Open {{ticker}} on {{exchange}}",
     "heatmapTile": "Open {{ticker}} on {{exchange}}. 24 hour change {{change}}, volume {{volume}}.",
+    "columns": "Columns",
+    "resetColumns": "Reset columns",
+    "autoRefresh": "Auto-refresh",
+    "refreshOff": "Off",
+    "refreshSeconds": "{{seconds}}s",
+    "refreshMinute": "1m",
+    "exportCsv": "Export CSV",
+    "exportFiltered": "Export filtered rows",
+    "exportSelected": "Export selected rows ({{count}})",
+    "exported": "Exported {{count}} rows",
+    "exportedSelected": "Exported {{count}} selected rows",
+    "rowsSelected": "{{selected}} selected · {{total}} markets",
+    "selectionHelp": "Use Control or Command plus click or Space to toggle row selection. Use Shift plus click, Space, or arrow keys to select a range. Press Enter or Space without modifiers to open a market.",
     "col": {
       "symbol": "Symbol",
       "price": "Price",
       "change": "24h %",
       "volume": "Volume",
       "high": "High",
-      "low": "Low"
+      "low": "Low",
+      "name": "Name",
+      "source": "Source",
+      "exchange": "Exchange",
+      "updatedAt": "Updated"
     }
   },
   "menu": {
@@ -365,6 +382,7 @@
       "display": "Display"
     },
     "language": "Language",
+    "density": "Interface density",
     "type": "Type",
     "upColor": "Up color",
     "downColor": "Down color",
@@ -566,6 +584,11 @@
   "ypos": {
     "left": "Left",
     "right": "Right"
+  },
+  "density": {
+    "compact": "Compact",
+    "default": "Default",
+    "comfortable": "Comfortable"
   },
   "trule": {
     "always": "Always",

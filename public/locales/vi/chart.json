@@ -76,13 +76,30 @@
     "sortBy": "Sắp xếp theo {{column}}",
     "select": "Mở {{ticker}} trên {{exchange}}",
     "heatmapTile": "Mở {{ticker}} trên {{exchange}}. Biến động 24 giờ {{change}}, khối lượng {{volume}}.",
+    "columns": "Cột",
+    "resetColumns": "Đặt lại cột",
+    "autoRefresh": "Tự động làm mới",
+    "refreshOff": "Tắt",
+    "refreshSeconds": "{{seconds}} giây",
+    "refreshMinute": "1 phút",
+    "exportCsv": "Xuất CSV",
+    "exportFiltered": "Xuất các hàng đã lọc",
+    "exportSelected": "Xuất các hàng đã chọn ({{count}})",
+    "exported": "Đã xuất {{count}} hàng",
+    "exportedSelected": "Đã xuất {{count}} hàng đã chọn",
+    "rowsSelected": "{{selected}} đã chọn · {{total}} thị trường",
+    "selectionHelp": "Dùng Control hoặc Command với nhấp chuột hoặc phím Cách để chọn và bỏ chọn hàng. Dùng Shift với nhấp chuột, phím Cách hoặc phím mũi tên để chọn một dải. Nhấn Enter hoặc phím Cách không kèm phím bổ trợ để mở thị trường.",
     "col": {
       "symbol": "Mã",
       "price": "Giá",
       "change": "24h %",
       "volume": "Khối lượng",
       "high": "Cao",
-      "low": "Thấp"
+      "low": "Thấp",
+      "name": "Tên",
+      "source": "Nguồn",
+      "exchange": "Sàn",
+      "updatedAt": "Cập nhật"
     }
   },
   "menu": {
@@ -365,6 +382,7 @@
       "display": "Hiển thị"
     },
     "language": "Ngôn ngữ",
+    "density": "Mật độ giao diện",
     "type": "Loại",
     "upColor": "Màu tăng",
     "downColor": "Màu giảm",
@@ -566,6 +584,11 @@
   "ypos": {
     "left": "Trái",
     "right": "Phải"
+  },
+  "density": {
+    "compact": "Gọn",
+    "default": "Mặc định",
+    "comfortable": "Rộng rãi"
   },
   "trule": {
     "always": "Luôn luôn",

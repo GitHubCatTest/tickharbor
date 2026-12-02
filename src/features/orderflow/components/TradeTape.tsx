@@ -37,6 +37,11 @@ export const TradeTape = memo(function TradeTape({
   const synthetic = state.status.mode === "synthetic";
   const detail = statusDetail(copy, state);
   const waiting = state.trades.length === 0;
+  const volumeDetail = [
+    `${copy.last} ${state.lastPrice == null ? "—" : formatPrice(state.lastPrice, pricePrecision)}`,
+    `${copy.buy} ${formatOrderflowSize(state.buyVolume, sizePrecision)}`,
+    `${copy.sell} ${formatOrderflowSize(state.sellVolume, sizePrecision)}`,
+  ].join(" · ");
 
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label={copy.tape}>
@@ -57,7 +62,7 @@ export const TradeTape = memo(function TradeTape({
           />
           {statusLabel(copy, state)}
         </span>
-        <span className="truncate text-muted-foreground">
+        <span className="truncate text-muted-foreground" title={volumeDetail}>
           {copy.sessionDelta}{" "}
           <span
             className={cn(

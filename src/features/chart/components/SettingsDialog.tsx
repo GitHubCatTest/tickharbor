@@ -1,3 +1,4 @@
+import { Children, cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from "react";
 import { useKlinechartsUISettings } from "@/core/headless";
 import {
   Dialog,
@@ -12,6 +13,10 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import { useChartCandleTypes } from "@/features/chart/hooks/use-chart-candle-types";
+import {
+  INTERFACE_DENSITIES,
+  useInterfaceDensity,
+} from "@/features/chart/hooks/use-interface-density";
 import { CandleTypeIcon } from "@/features/chart/components/chart-candle-type-icons";
 import { LANGUAGE_OPTIONS } from "@/features/chart/components/ChartLanguageSwitcher";
 import { useLanguage } from "@/hooks/use-language";
@@ -22,11 +27,22 @@ interface SettingsDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+type LabelledControlProps = { "aria-labelledby"?: string };
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  const labelId = useId();
+  const control = Children.only(children);
+
   return (
     <div className="flex items-center justify-between gap-4 py-1.5">
-      <span className="text-sm">{label}</span>
-      {children}
+      <span id={labelId} className="text-sm">
+        {label}
+      </span>
+      {isValidElement(control)
+        ? cloneElement(control as ReactElement<LabelledControlProps>, {
+            "aria-labelledby": labelId,
+          })
+        : children}
     </div>
   );
 }
@@ -35,14 +51,17 @@ function NativeSelect<T extends string>({
   value,
   options,
   onChange,
+  "aria-labelledby": ariaLabelledBy,
 }: {
   value: T;
   options: { key: T; label: string }[];
   onChange: (v: T) => void;
+  "aria-labelledby"?: string;
 }) {
   return (
     <select
       value={value}
+      aria-labelledby={ariaLabelledBy}
       onChange={(e) => onChange(e.target.value as T)}
       className={cn(
         "h-8 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
@@ -62,6 +81,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
   const { selectedType, candleTypes, setChartType } = useChartCandleTypes();
   const { t } = useChartT();
   const { currentLanguage, changeLanguage } = useLanguage();
+  const [density, setDensity] = useInterfaceDensity();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -82,6 +102,16 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                 label: `${l.flag} ${l.label}`,
               }))}
               onChange={(v) => changeLanguage(v as SupportedLanguage)}
+            />
+          </Row>
+          <Row label={t("settings.density")}>
+            <NativeSelect
+              value={density}
+              options={INTERFACE_DENSITIES.map((key) => ({
+                key,
+                label: t(`density.${key}`),
+              }))}
+              onChange={setDensity}
             />
           </Row>
 
@@ -200,7 +230,14 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
         </ScrollArea>
 
         <div className="flex justify-end pt-1">
-          <Button variant="outline" size="sm" onClick={s.resetToDefaults}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              s.resetToDefaults();
+              setDensity("default");
+            }}
+          >
             {t("settings.reset")}
           </Button>
         </div>

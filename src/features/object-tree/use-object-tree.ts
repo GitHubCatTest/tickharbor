@@ -9,7 +9,6 @@ import {
 } from "@/core/headless/utils/overlays";
 import {
   buildObjectTreeGroups,
-  visibleObjectTreeIds,
   writeObjectTreeLabel,
   type ObjectTreeGroup,
 } from "./model";
@@ -138,6 +137,13 @@ export function useObjectTree(
       ),
     [state.chart],
   );
+
+  // The provider poller refreshes on chart creation and then once per second.
+  // Force one scoped read when this consumer mounts/switches chart so the dock
+  // does not render a stale empty tree for the first polling interval.
+  useEffect(() => {
+    refreshDrawingOverlays();
+  }, [state.chart, refreshDrawingOverlays]);
 
   const groups = useMemo(() => {
     void labelRevision;
@@ -269,10 +275,17 @@ export function useObjectTree(
     [state.chart, drawingTools.removeDrawing, refreshDrawingOverlays],
   );
 
-  const clearVisibleObjects = useCallback(
-    (): number => removeObjects(visibleObjectTreeIds(groups)),
-    [groups, removeObjects],
-  );
+  const clearVisibleObjects = useCallback((): number => {
+    const chart = state.chart;
+    if (!chart) return 0;
+    // Read live state at invocation time rather than the last rendered tree:
+    // visibility changes are applied synchronously to klinecharts before React
+    // commits the refreshed snapshot.
+    const ids = (chart.getOverlays({ groupId: DRAWING_GROUP_ID }) ?? [])
+      .filter((overlay) => overlay.visible !== false)
+      .map((overlay) => overlay.id);
+    return removeObjects(ids);
+  }, [state.chart, removeObjects]);
 
   return {
     groups,

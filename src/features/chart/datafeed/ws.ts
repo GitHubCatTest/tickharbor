@@ -36,6 +36,20 @@ export function notifyListeners<T>(
   }
 }
 
+
+/**
+ * Remove the most recently added listener. The Datafeed unsubscribe contract
+ * does not identify which callback is being withdrawn, so LIFO is the least
+ * surprising approximation while still releasing a consumer reference.
+ */
+export function removeLatestListener<T>(
+  listeners: Set<(data: T) => void>,
+): boolean {
+  let latest: ((data: T) => void) | undefined;
+  for (const listener of listeners) latest = listener;
+  return latest !== undefined && listeners.delete(latest);
+}
+
 export class ManagedSocket {
   private ws: WebSocket | null = null;
   private queue: string[] = [];
@@ -81,10 +95,17 @@ export class ManagedSocket {
       if (this.ws !== ws) return;
       this.lastMessageAt = Date.now();
       if (typeof event.data === "string" && event.data === "pong") return;
+      let parsed: unknown;
       try {
-        this.opts.onMessage(JSON.parse(event.data));
+        parsed = JSON.parse(event.data);
       } catch {
-        /* non-JSON keep-alive frames are ignored */
+        // Non-JSON keep-alive frames are expected on several exchange sockets.
+        return;
+      }
+      try {
+        this.opts.onMessage(parsed);
+      } catch (error) {
+        console.error("Datafeed websocket message handler failed", error);
       }
     };
     ws.onclose = () => {

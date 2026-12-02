@@ -172,7 +172,30 @@ describe("trade adapter routing", () => {
       phase: "streaming",
       reason: "live-unavailable",
     });
-    expect(FailingWebSocket.instances[0]?.url).toContain("btcusdt@aggTrade");
+    expect(FailingWebSocket.instances[0]?.url).toBe(
+      "wss://data-stream.binance.vision:443/ws/btcusdt@aggTrade",
+    );
+  });
+
+  it("marks the tape live once the venue socket opens, even before the first print", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", RecordingWebSocket);
+    const statuses: TradeTapeStatus[] = [];
+    const unsubscribe = subscribeOrderflowTrades(
+      { ticker: "BTCUSDT", source: "binance" },
+      {
+        onTrades: () => {},
+        onStatus: (status) => statuses.push(status),
+      },
+    );
+
+    await Promise.resolve();
+    unsubscribe();
+
+    expect(statuses).toEqual([
+      { mode: "live", phase: "connecting" },
+      { mode: "live", phase: "streaming" },
+    ]);
   });
 
   it("treats explicit venue subscription errors as live-feed failure", async () => {
@@ -194,6 +217,24 @@ describe("trade adapter routing", () => {
       mode: "synthetic",
       phase: "streaming",
       reason: "live-unavailable",
+    });
+  });
+
+  it("labels unsupported live sources as a synthetic fallback", () => {
+    const statuses: TradeTapeStatus[] = [];
+    const unsubscribe = subscribeOrderflowTrades(
+      { ticker: "ABC", source: "unknown" },
+      {
+        onTrades: () => {},
+        onStatus: (status) => statuses.push(status),
+      },
+    );
+    unsubscribe();
+
+    expect(statuses[0]).toEqual({
+      mode: "synthetic",
+      phase: "streaming",
+      reason: "no-live-adapter",
     });
   });
 

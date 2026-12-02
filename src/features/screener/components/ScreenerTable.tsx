@@ -121,7 +121,9 @@ export function ScreenerTable({
   };
 
   const selectRangeToRow = (row: ScreenerTicker) => {
-    const anchorId = selectionAnchorRef.current ?? row.id;
+    const anchorId =
+      selectionAnchorRef.current ?? rows[boundedFocusIndex]?.id ?? row.id;
+    if (!selectionAnchorRef.current) selectionAnchorRef.current = anchorId;
     const range = rangeScreenerRowSelection(rows, anchorId, row.id);
     onSelectionChange(range.length > 0 ? range : [row.id]);
     if (range.length === 0) selectionAnchorRef.current = row.id;
@@ -228,7 +230,13 @@ export function ScreenerTable({
         role="grid"
         aria-multiselectable="true"
         aria-describedby={selectionHelpId}
-        className="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-xs"
+        className="w-full table-fixed border-separate border-spacing-0 text-xs"
+        style={{
+          minWidth: `${visibleColumnDefs.reduce(
+            (total, column) => total + (column.key === "symbol" ? 11 : 5),
+            0,
+          )}rem`,
+        }}
       >
         <caption className="sr-only">{t("screener.title")}</caption>
         <colgroup>
@@ -240,13 +248,14 @@ export function ScreenerTable({
           ))}
         </colgroup>
         <thead className="sticky top-0 z-10 bg-card">
-          <tr className="shadow-[inset_0_-1px_0_var(--border)]">
+          <tr role="row" className="shadow-[inset_0_-1px_0_var(--border)]">
             {visibleColumnDefs.map((column) => {
               const active = sort.key === column.key;
               const direction = active ? sort.direction : undefined;
               return (
                 <th
                   key={column.key}
+                  role="columnheader"
                   scope="col"
                   aria-sort={
                     direction === "asc"
@@ -302,6 +311,7 @@ export function ScreenerTable({
             return (
               <tr
                 key={row.id}
+                role="row"
                 ref={(node) => {
                   if (node) rowRefs.current.set(row.id, node);
                   else rowRefs.current.delete(row.id);
@@ -330,6 +340,7 @@ export function ScreenerTable({
                 {visibleColumnDefs.map((column) => (
                   <td
                     key={column.key}
+                    role="gridcell"
                     className={cn(
                       "border-b border-border/45 px-2 py-0",
                       column.align === "right" && "text-right font-mono tabular-nums",

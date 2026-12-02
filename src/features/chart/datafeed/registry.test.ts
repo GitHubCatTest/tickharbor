@@ -116,4 +116,24 @@ describe("DatafeedRegistry", () => {
     expect(listSpy).toHaveBeenCalledTimes(1);
   });
 
+
+
+  it("routes depth subscriptions and reports unsupported sources", () => {
+    const withDepth = makeSource("a", ["X"]);
+    const unsubscribe = vi.fn();
+    withDepth.subscribeDepth = vi.fn(() => unsubscribe);
+    const withoutDepth = makeSource("b", ["Y"]);
+    const reg = new DatafeedRegistry([withDepth, withoutDepth]);
+
+    expect(reg.supportsDepth({ ticker: "X", source: "a" })).toBe(true);
+    expect(reg.supportsDepth({ ticker: "Y", source: "b" })).toBe(false);
+
+    const callback = vi.fn();
+    const stop = reg.subscribeDepth({ ticker: "X", source: "a" }, callback);
+    expect(withDepth.subscribeDepth).toHaveBeenCalledOnce();
+    stop();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(typeof reg.subscribeDepth({ ticker: "Y", source: "b" }, callback)).toBe("function");
+  });
+
 });

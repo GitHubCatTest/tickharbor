@@ -1,4 +1,4 @@
-import { ManagedSocket, notifyListeners } from "./ws";
+import { ManagedSocket, notifyListeners, removeLatestListener } from "./ws";
 import { filterSymbolUniverse, SEARCH_MATCH_LIMIT } from "./search-utils";
 import { fetchJson } from "./http";
 import { InFlightCache, UniverseCache } from "./cache";
@@ -203,9 +203,6 @@ export class BitgetDataSource implements DataSource {
     return this.historyCache.load(
       `${symbol.ticker}|${plan.granularity}|${from}|${to}`,
       async () => {
-        const factor = plan.aggregateMs && plan.baseMs
-          ? Math.ceil(plan.aggregateMs / plan.baseMs)
-          : 1;
         // `/market/candles` is limited to a recent granularity-dependent window;
         // older ranges use the documented history endpoint. Try the richer
         // 1000-row endpoint first and fall back only when it has no rows.
@@ -215,7 +212,7 @@ export class BitgetDataSource implements DataSource {
           plan,
           from,
           to,
-          Math.min(1000, 1000 * factor),
+          1000,
         );
         if (rows.length === 0) {
           rows = await this.fetchCandleRows(
@@ -224,7 +221,7 @@ export class BitgetDataSource implements DataSource {
             plan,
             from,
             to,
-            Math.min(200, 200 * factor),
+            200,
           );
         }
         const candles = sortAndDedupeCandles(
@@ -258,8 +255,7 @@ export class BitgetDataSource implements DataSource {
         pingIntervalMs: 30_000,
         livenessTimeoutMs: 90_000,
         onOpen: () => {
-          for (const [key, state] of this.topics) {
-            state.aggregator?.reset();
+          for (const key of this.topics.keys()) {
             const [instType, channel, instId] = key.split("|");
             this.socket?.send({
               op: "subscribe",
@@ -319,7 +315,10 @@ export class BitgetDataSource implements DataSource {
     const state = this.topics.get(key);
     if (!state) return;
     state.refCount -= 1;
-    if (state.refCount > 0) return;
+    if (state.refCount > 0) {
+      removeLatestListener(state.callbacks);
+      return;
+    }
     this.topics.delete(key);
     if (this.socket?.isOpen()) {
       this.socket.send({ op: "unsubscribe", args: [arg] });

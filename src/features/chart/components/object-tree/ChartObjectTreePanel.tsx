@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useChartInteraction } from "@/features/chart/context/chart-interaction-context";
+import { getChartToolIcon } from "@/features/chart/components/chart-tool-icons";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import { drawToolLabel } from "@/features/chart/utils/draw-tool-label";
 import {
@@ -59,8 +60,14 @@ export function ChartObjectTreePanel({
 
   const tree = useObjectTree({ formatTypeLabel, formatCategoryLabel });
 
+  const renderObjectIcon = useCallback((item: ObjectTreeItem) => {
+    const Icon = getChartToolIcon(item.name);
+    return <Icon className="size-3.5" aria-hidden="true" />;
+  }, []);
+
   const handleSelectObject = useCallback(
     (item: ObjectTreeItem) => {
+      interaction.closeContextMenu();
       interaction.focusTarget({
         kind: "overlay",
         id: item.id,
@@ -71,6 +78,31 @@ export function ChartObjectTreePanel({
     },
     [interaction, onSelectObject],
   );
+
+  const handleDeleteObject = useCallback(
+    (id: string) => {
+      const removed = tree.removeObject(id);
+      if (
+        removed &&
+        interaction.focusedTarget?.kind === "overlay" &&
+        interaction.focusedTarget.id === id
+      ) {
+        interaction.clearFocus();
+      }
+    },
+    [tree, interaction],
+  );
+
+  const handleClearVisibleObjects = useCallback(() => {
+    const focused = interaction.focusedTarget;
+    const focusedVisible =
+      focused?.kind === "overlay" &&
+      tree.groups.some((group) =>
+        group.items.some((item) => item.id === focused.id && item.visible),
+      );
+    const removed = tree.clearVisibleObjects();
+    if (removed > 0 && focusedVisible) interaction.clearFocus();
+  }, [tree, interaction]);
 
   const focusedObjectId =
     interaction.focusedTarget?.kind === "overlay"
@@ -84,13 +116,14 @@ export function ChartObjectTreePanel({
       groups={tree.groups}
       symbolLabel={tree.symbolTicker}
       focusedObjectId={focusedObjectId}
+      renderObjectIcon={renderObjectIcon}
       confirmDestructiveActions={confirmDestructiveActions}
       onSelectObject={handleSelectObject}
       onToggleObjectVisibility={tree.setObjectVisible}
       onToggleObjectLock={tree.setObjectLocked}
       onRenameObject={tree.renameObject}
-      onDeleteObject={tree.removeObject}
-      onClearVisibleObjects={tree.clearVisibleObjects}
+      onDeleteObject={handleDeleteObject}
+      onClearVisibleObjects={handleClearVisibleObjects}
     />
   );
 }

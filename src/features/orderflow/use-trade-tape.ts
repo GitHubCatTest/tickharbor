@@ -13,7 +13,8 @@ interface KeyedTapeState {
 function symbolKey(symbol: OrderflowSymbol | null): string {
   if (!symbol) return "none";
   const source = typeof symbol.source === "string" ? symbol.source : "default";
-  return `${source}:${symbol.ticker}`;
+  const coin = typeof symbol.coin === "string" ? symbol.coin : "";
+  return JSON.stringify([source, symbol.ticker, coin]);
 }
 
 function idleState(): TradeTapeState {

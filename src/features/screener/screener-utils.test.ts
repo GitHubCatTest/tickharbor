@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_VISIBLE_SCREENER_COLUMNS,
+  buildScreenerCsv,
+  escapeCsvCell,
   filterScreenerRows,
+  formatCsvNumber,
+  normalizeScreenerRefreshMs,
+  normalizeVisibleScreenerColumns,
+  pruneScreenerRowSelection,
+  rangeScreenerRowSelection,
+  screenerCsvFilename,
   sortScreenerRows,
   squarifiedTreemap,
+  toggleScreenerColumn,
+  toggleScreenerRowSelection,
   topRowsByVolume,
 } from "./screener-utils";
 import type { ScreenerTicker } from "./types";
@@ -56,6 +67,123 @@ describe("filterScreenerRows", () => {
   it("applies the source filter before text matching", () => {
     expect(filterScreenerRows(ROWS, "usdt", "okx").map((r) => r.source)).toEqual(["okx"]);
     expect(filterScreenerRows(ROWS, "usdt", "bitget")).toEqual([]);
+  });
+});
+
+
+describe("screener CSV export", () => {
+  it("escapes commas, quotes, newlines, and significant whitespace", () => {
+    expect(escapeCsvCell('before,after')).toBe('"before,after"');
+    expect(escapeCsvCell('say "hello"')).toBe('"say ""hello"""');
+    expect(escapeCsvCell("line one\nline two")).toBe('"line one\nline two"');
+    expect(escapeCsvCell(" padded ")).toBe('" padded "');
+    expect(escapeCsvCell("plain")).toBe("plain");
+  });
+
+  it("formats numbers as locale-independent decimal values", () => {
+    expect(formatCsvNumber(1234.56)).toBe("1234.56");
+    expect(formatCsvNumber(1e21)).toBe("1000000000000000000000");
+    expect(formatCsvNumber(1e-7)).toBe("0.0000001");
+    expect(formatCsvNumber(-0)).toBe("0");
+    expect(formatCsvNumber(Number.NaN)).toBe("");
+  });
+
+  it("builds rows in input order with all values escaped and ISO timestamps", () => {
+    const tricky = row({
+      ticker: 'ABC,"X"',
+      source: "binance",
+      name: 'Quoted "name"\nnext line',
+      exchange: "Exchange, One",
+      price: 0.0000001,
+      changePercent: -2.5,
+      volume: 1e21,
+      high: 123.45,
+      low: 0.1,
+      updatedAt: Date.UTC(2026, 0, 2, 3, 4, 5),
+    });
+    const csv = buildScreenerCsv(
+      [tricky, ROWS[1]],
+      [
+        { key: "symbol", label: "Symbol" },
+        { key: "name", label: "Name" },
+        { key: "exchange", label: "Exchange" },
+        { key: "price", label: "Price" },
+        { key: "change", label: "24h %" },
+        { key: "volume", label: "Volume" },
+        { key: "updatedAt", label: "Updated" },
+      ],
+    );
+
+    expect(csv.split("\r\n")).toEqual([
+      "Symbol,Name,Exchange,Price,24h %,Volume,Updated",
+      '"ABC,""X""","Quoted ""name""\nnext line","Exchange, One",0.0000001,-2.5,1000000000000000000000,2026-01-02T03:04:05.000Z',
+      "ETH-USDT,ETH-USDT,okx,4000,-1,800,1970-01-01T00:00:00.000Z",
+    ]);
+  });
+
+  it("creates a filesystem-safe timestamped filename", () => {
+    expect(screenerCsvFilename(new Date("2026-01-02T03:04:05.678Z"))).toBe(
+      "tickharbor-screener-2026-01-02-030405.csv",
+    );
+  });
+});
+
+describe("screener column visibility", () => {
+  it("normalizes persisted values into canonical order and keeps symbol visible", () => {
+    expect(
+      normalizeVisibleScreenerColumns(["low", "price", "invalid", "price"]),
+    ).toEqual(["symbol", "price", "low"]);
+    expect(normalizeVisibleScreenerColumns(null)).toEqual(
+      DEFAULT_VISIBLE_SCREENER_COLUMNS,
+    );
+  });
+
+  it("toggles optional columns without allowing symbol to be hidden", () => {
+    const withoutHigh = toggleScreenerColumn(DEFAULT_VISIBLE_SCREENER_COLUMNS, "high");
+    expect(withoutHigh).toEqual(["symbol", "price", "change", "volume", "low"]);
+    expect(toggleScreenerColumn(withoutHigh, "symbol")).toEqual(withoutHigh);
+    expect(toggleScreenerColumn(withoutHigh, "high")).toEqual(
+      DEFAULT_VISIBLE_SCREENER_COLUMNS,
+    );
+  });
+});
+
+describe("normalizeScreenerRefreshMs", () => {
+  it("accepts only supported refresh intervals", () => {
+    expect(normalizeScreenerRefreshMs(0)).toBe(0);
+    expect(normalizeScreenerRefreshMs(5_000)).toBe(5_000);
+    expect(normalizeScreenerRefreshMs("30000")).toBe(30_000);
+    expect(normalizeScreenerRefreshMs(1_000)).toBe(15_000);
+    expect(normalizeScreenerRefreshMs(null)).toBe(15_000);
+  });
+});
+
+describe("screener row selection", () => {
+  it("toggles row ids without duplicates", () => {
+    expect(toggleScreenerRowSelection([], "binance:BTCUSDT")).toEqual([
+      "binance:BTCUSDT",
+    ]);
+    expect(
+      toggleScreenerRowSelection(["binance:BTCUSDT"], "binance:BTCUSDT"),
+    ).toEqual([]);
+  });
+
+  it("selects ranges in either direction in current row order", () => {
+    expect(
+      rangeScreenerRowSelection(ROWS, "binance:BTCUSDT", "bybit:SOLUSDT"),
+    ).toEqual(["binance:BTCUSDT", "okx:ETH-USDT", "bybit:SOLUSDT"]);
+    expect(
+      rangeScreenerRowSelection(ROWS, "bybit:SOLUSDT", "binance:BTCUSDT"),
+    ).toEqual(["binance:BTCUSDT", "okx:ETH-USDT", "bybit:SOLUSDT"]);
+  });
+
+  it("prunes missing rows and returns ids in current row order", () => {
+    expect(
+      pruneScreenerRowSelection(
+        ["bybit:SOLUSDT", "missing", "binance:BTCUSDT"],
+        ROWS,
+      ),
+    ).toEqual(["binance:BTCUSDT", "bybit:SOLUSDT"]);
   });
 });
 

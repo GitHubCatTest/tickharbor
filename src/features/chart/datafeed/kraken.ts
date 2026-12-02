@@ -1,4 +1,4 @@
-import { ManagedSocket, notifyListeners } from "./ws";
+import { ManagedSocket, notifyListeners, removeLatestListener } from "./ws";
 import { OrderBookState } from "./orderbook";
 import { filterSymbolUniverse, SEARCH_MATCH_LIMIT } from "./search-utils";
 import { fetchJson } from "./http";
@@ -249,8 +249,7 @@ export class KrakenDataSource implements DataSource {
         pingIntervalMs: 50_000,
         livenessTimeoutMs: 120_000,
         onOpen: () => {
-          for (const [key, state] of this.topics) {
-            state.aggregator?.reset();
+          for (const key of this.topics.keys()) {
             const [symbol, interval] = key.split("|");
             this.socket?.send({
               method: "subscribe",
@@ -327,7 +326,10 @@ export class KrakenDataSource implements DataSource {
     const state = this.topics.get(key);
     if (!state) return;
     state.refCount -= 1;
-    if (state.refCount > 0) return;
+    if (state.refCount > 0) {
+      removeLatestListener(state.callbacks);
+      return;
+    }
     this.topics.delete(key);
     if (this.socket?.isOpen()) {
       this.socket.send({

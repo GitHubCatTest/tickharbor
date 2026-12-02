@@ -39,10 +39,12 @@ const symbol: SymbolInfo = {
 } as SymbolInfo;
 const period: TerminalPeriod = { span: 1, type: "hour", label: "1H" };
 
-function topicStates(source: DataSource): Array<{ refCount: number }> {
+function topicStates(
+  source: DataSource,
+): Array<{ refCount: number; callbacks: Set<unknown> }> {
   const internal = source as unknown as {
-    topics?: Map<string, { refCount: number }>;
-    streams?: Map<string, { refCount: number }>;
+    topics?: Map<string, { refCount: number; callbacks: Set<unknown> }>;
+    streams?: Map<string, { refCount: number; callbacks: Set<unknown> }>;
   };
   return [...(internal.topics?.values() ?? []), ...(internal.streams?.values() ?? [])];
 }
@@ -68,8 +70,10 @@ describe("shared kline websocket subscriptions", () => {
       source.subscribe(symbol, period, () => {});
       expect(topicStates(source).map((state) => state.refCount)).toEqual([2]);
 
+      expect(topicStates(source)[0].callbacks.size).toBe(2);
       source.unsubscribe(symbol, period);
       expect(topicStates(source).map((state) => state.refCount)).toEqual([1]);
+      expect(topicStates(source)[0].callbacks.size).toBe(1);
 
       source.unsubscribe(symbol, period);
       expect(topicStates(source)).toEqual([]);

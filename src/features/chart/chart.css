@@ -11,6 +11,48 @@ html:has(.chart-app) {
   font-size: 16px !important;
 }
 
+html[data-th-density="compact"],
+[data-th-density="compact"] {
+  --spacing: 0.21875rem;
+  --text-xs: 0.6875rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.9375rem;
+  --terminal-font-size: 13px;
+  --terminal-control-height: 1.5rem;
+  --terminal-control-height-xs: 1.5rem;
+  --terminal-icon-control-size: 1.5rem;
+  --terminal-control-padding-x: 0.5rem;
+  --terminal-control-font-size: 11.5px;
+}
+
+html[data-th-density="default"],
+[data-th-density="default"] {
+  --spacing: 0.25rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --terminal-font-size: 14px;
+  --terminal-control-height: 1.75rem;
+  --terminal-control-height-xs: 1.5rem;
+  --terminal-icon-control-size: 1.75rem;
+  --terminal-control-padding-x: 0.625rem;
+  --terminal-control-font-size: 12px;
+}
+
+html[data-th-density="comfortable"],
+[data-th-density="comfortable"] {
+  --spacing: 0.28125rem;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9375rem;
+  --text-base: 1.0625rem;
+  --terminal-font-size: 15px;
+  --terminal-control-height: 2rem;
+  --terminal-control-height-xs: 1.75rem;
+  --terminal-icon-control-size: 2rem;
+  --terminal-control-padding-x: 0.75rem;
+  --terminal-control-font-size: 13px;
+}
+
 .chart-app {
   font-family:
     -apple-system,
@@ -21,7 +63,7 @@ html:has(.chart-app) {
     "Be Vietnam Pro",
     "Poppins",
     sans-serif;
-  font-size: 14px;
+  font-size: var(--terminal-font-size, 14px);
   line-height: 1.45;
   letter-spacing: -0.005em;
   -webkit-font-smoothing: antialiased;
@@ -96,20 +138,29 @@ html:has(.chart-app) :where(
 }
 
 /* TickHarbor compact control sizes */
+.chart-app :where([data-slot="button"][data-size="xs"]) {
+  height: var(--terminal-control-height-xs, 1.5rem);
+}
+
+.chart-app :where([data-slot="button"][data-size="icon-xs"]) {
+  width: var(--terminal-control-height-xs, 1.5rem);
+  height: var(--terminal-control-height-xs, 1.5rem);
+}
+
 .chart-app :where([data-slot="button"][data-size="icon-sm"]) {
-  width: 1.75rem;
-  height: 1.75rem;
+  width: var(--terminal-icon-control-size, 1.75rem);
+  height: var(--terminal-icon-control-size, 1.75rem);
 }
 
 .chart-app :where([data-slot="button"][data-size="sm"]) {
-  height: 1.75rem;
-  padding-inline: 0.625rem;
-  font-size: 0.75rem;
+  height: var(--terminal-control-height, 1.75rem);
+  padding-inline: var(--terminal-control-padding-x, 0.625rem);
+  font-size: var(--terminal-control-font-size, 0.75rem);
   line-height: 1rem;
 }
 
 .chart-app :where([data-slot="tooltip-content"]) {
-  font-size: 0.75rem;
+  font-size: var(--terminal-control-font-size, 0.75rem);
   line-height: 1rem;
 }
 
@@ -137,4 +188,56 @@ html:has(.chart-app) :where(
 
 .dark .chart-pane-legend-label {
   color: #929aa5;
+}
+
+html:has(.chart-app) :where(
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="menuitemcheckbox"],
+  [role="menuitemradio"],
+  [role="option"],
+  [role="switch"],
+  [role="checkbox"],
+  [role="radio"],
+  [role="slider"],
+  [tabindex]:not([tabindex="-1"])
+):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+html:has(.chart-app) :where(
+  .font-mono,
+  .tabular-nums,
+  input[type="number"],
+  output,
+  time,
+  th,
+  td,
+  [data-slot="badge"],
+  [data-slot="dropdown-menu-shortcut"]
+) {
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:has(.chart-app) {
+    scroll-behavior: auto !important;
+  }
+
+  html:has(.chart-app) *,
+  html:has(.chart-app) *::before,
+  html:has(.chart-app) *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

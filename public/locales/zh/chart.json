@@ -76,13 +76,30 @@
     "sortBy": "按{{column}}排序",
     "select": "在 {{exchange}} 打开 {{ticker}}",
     "heatmapTile": "在 {{exchange}} 打开 {{ticker}}。24 小时涨跌幅 {{change}}，成交量 {{volume}}。",
+    "columns": "列",
+    "resetColumns": "重置列",
+    "autoRefresh": "自动刷新",
+    "refreshOff": "关闭",
+    "refreshSeconds": "{{seconds}} 秒",
+    "refreshMinute": "1 分钟",
+    "exportCsv": "导出 CSV",
+    "exportFiltered": "导出筛选后的行",
+    "exportSelected": "导出所选行（{{count}}）",
+    "exported": "已导出 {{count}} 行",
+    "exportedSelected": "已导出 {{count}} 行所选内容",
+    "rowsSelected": "已选 {{selected}} 个 · 共 {{total}} 个市场",
+    "selectionHelp": "使用 Control 或 Command 加点击或空格键切换行选择。使用 Shift 加点击、空格键或方向键选择范围。直接按 Enter 或空格键打开市场。",
     "col": {
       "symbol": "代码",
       "price": "价格",
       "change": "24h %",
       "volume": "成交量",
       "high": "最高",
-      "low": "最低"
+      "low": "最低",
+      "name": "名称",
+      "source": "来源",
+      "exchange": "交易所",
+      "updatedAt": "更新时间"
     }
   },
   "menu": {
@@ -365,6 +382,7 @@
       "display": "显示"
     },
     "language": "语言",
+    "density": "界面密度",
     "type": "类型",
     "upColor": "上涨颜色",
     "downColor": "下跌颜色",
@@ -566,6 +584,11 @@
   "ypos": {
     "left": "左侧",
     "right": "右侧"
+  },
+  "density": {
+    "compact": "紧凑",
+    "default": "默认",
+    "comfortable": "宽松"
   },
   "trule": {
     "always": "始终",

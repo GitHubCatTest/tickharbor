@@ -15,7 +15,7 @@ const en = {
   asks: "Asks",
   imbalance: "Visible book imbalance",
   topLevels: "Top 5",
-  ratio: "B/A ratio",
+  ratio: "Bid/ask",
   microprice: "Microprice",
   sessionDelta: "Session CVD",
   time: "Time",

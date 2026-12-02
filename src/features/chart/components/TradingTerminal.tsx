@@ -43,6 +43,7 @@ import {
   savePersisted,
   usePersistentState,
 } from "@/features/chart/hooks/use-persistent-state"
+import { useInterfaceDensity } from "@/features/chart/hooks/use-interface-density"
 import type { WorkspaceLayoutId } from "@/features/workspace/workspace-layout"
 import { Toolbar } from "./Toolbar"
 import { DrawingSidebar } from "./DrawingSidebar"
@@ -197,6 +198,7 @@ export function TradingTerminal({
     [customDatafeed],
   )
   const initialTheme = loadPersisted<string>("theme", "dark")
+  const [interfaceDensity] = useInterfaceDensity()
 
   useEffect(() => {
     if (compact) return
@@ -205,7 +207,7 @@ export function TradingTerminal({
   }, [bootstrap.symbol, compact, setSearchParams])
 
   return (
-    <div className={cn(className)}>
+    <div className={cn(className)} data-th-density={interfaceDensity}>
       <KlinechartsUIProvider
         datafeed={terminalDatafeed}
         defaultSymbol={bootstrap.symbol}

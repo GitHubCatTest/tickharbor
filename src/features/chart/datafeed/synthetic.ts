@@ -1,3 +1,4 @@
+import { notifyListeners, removeLatestListener } from "./ws";
 import type {
   DataSource,
   DepthLevel,
@@ -26,6 +27,7 @@ function periodMs(period: TerminalPeriod): number {
     day: 86_400_000,
     week: 604_800_000,
     month: 2_592_000_000,
+    year: 31_536_000_000,
   };
   return (unit[period.type] ?? 86_400_000) * period.span;
 }
@@ -45,7 +47,14 @@ export class SyntheticDataSource implements DataSource {
   readonly id = "synthetic";
   readonly label = "Simulated";
 
-  private timers = new Map<string, ReturnType<typeof setInterval>>();
+  private streams = new Map<
+    string,
+    {
+      timer: ReturnType<typeof setInterval>;
+      callbacks: Set<(data: KLineData) => void>;
+      refCount: number;
+    }
+  >();
   private last = new Map<string, KLineData>();
 
   async listFilteredSymbols(search: string): Promise<PartialSymbolInfo[]> {
@@ -60,7 +69,7 @@ export class SyntheticDataSource implements DataSource {
   async getHistoryKLineData(
     symbol: SymbolInfo,
     period: TerminalPeriod,
-    _from: number,
+    from: number,
     to: number,
   ): Promise<KLineData[]> {
     const step = periodMs(period);
@@ -82,7 +91,13 @@ export class SyntheticDataSource implements DataSource {
       price = close;
     }
     this.last.set(symbol.ticker, out[out.length - 1]);
-    return out;
+    return out.filter(
+      (bar) => bar.timestamp < to && (from <= 0 || bar.timestamp >= from),
+    );
+  }
+
+  private streamKey(symbol: SymbolInfo, period: TerminalPeriod): string {
+    return `${symbol.ticker}|${periodMs(period)}`;
   }
 
   subscribe(
@@ -90,7 +105,15 @@ export class SyntheticDataSource implements DataSource {
     period: TerminalPeriod,
     callback: (data: KLineData) => void,
   ): void {
-    this.unsubscribe(symbol);
+    const key = this.streamKey(symbol, period);
+    const existing = this.streams.get(key);
+    if (existing) {
+      existing.callbacks.add(callback);
+      existing.refCount += 1;
+      return;
+    }
+
+    const callbacks = new Set<(data: KLineData) => void>([callback]);
     const step = periodMs(period);
     const { vol } = seedFor(symbol.ticker);
 
@@ -120,18 +143,23 @@ export class SyntheticDataSource implements DataSource {
             volume: (prev.volume ?? 0) + Math.random() * 50,
           };
       this.last.set(symbol.ticker, bar);
-      callback(bar);
+      notifyListeners(callbacks, bar);
     }, 1000);
 
-    this.timers.set(symbol.ticker, timer);
+    this.streams.set(key, { timer, callbacks, refCount: 1 });
   }
 
-  unsubscribe(symbol: SymbolInfo): void {
-    const timer = this.timers.get(symbol.ticker);
-    if (timer) {
-      clearInterval(timer);
-      this.timers.delete(symbol.ticker);
+  unsubscribe(symbol: SymbolInfo, period: TerminalPeriod): void {
+    const key = this.streamKey(symbol, period);
+    const stream = this.streams.get(key);
+    if (!stream) return;
+    stream.refCount -= 1;
+    if (stream.refCount > 0) {
+      removeLatestListener(stream.callbacks);
+      return;
     }
+    clearInterval(stream.timer);
+    this.streams.delete(key);
   }
 
   subscribeDepth(

@@ -11,7 +11,7 @@ import { filterSymbolUniverse, precisionFromStep, SEARCH_MATCH_LIMIT } from "./s
 import { fetchJson } from "./http";
 import { InFlightCache, UniverseCache } from "./cache";
 import { filterCandleWindow, sortAndDedupeCandles } from "./candles";
-import { ManagedSocket, notifyListeners } from "./ws";
+import { ManagedSocket, notifyListeners, removeLatestListener } from "./ws";
 
 // Binance documents these hosts for unauthenticated public market data. They
 // also have browser CORS enabled, unlike the geo-restricted trading host.
@@ -238,7 +238,10 @@ export class BinanceDataSource implements DataSource {
     // unsubscribe with every successful subscribe. Refcounting therefore keeps
     // a shared stream alive for other chart cells/watchlist consumers.
     entry.refCount -= 1;
-    if (entry.refCount > 0) return;
+    if (entry.refCount > 0) {
+      removeLatestListener(entry.callbacks);
+      return;
+    }
     entry.socket.close();
     this.streams.delete(stream);
   }

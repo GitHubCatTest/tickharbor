@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import {
   ChevronDown,
@@ -99,6 +100,8 @@ export interface ObjectTreePanelProps {
   symbolLabel?: string;
   /** Chart-focused object id (integration seam; visual only). */
   focusedObjectId?: string;
+  /** Optional type icon renderer (integration seam for host iconography). */
+  renderObjectIcon?: (item: ObjectTreeItem) => ReactNode;
   /** Controlled selected row id. Omit for the panel's internal selection state. */
   selectedObjectId?: string | null;
   className?: string;
@@ -129,6 +132,7 @@ export function ObjectTreePanel({
   groups,
   symbolLabel,
   focusedObjectId,
+  renderObjectIcon,
   selectedObjectId,
   className,
   labels: labelOverrides,
@@ -150,6 +154,7 @@ export function ObjectTreePanel({
   const [editingValue, setEditingValue] = useState("");
   const [pendingAction, setPendingAction] = useState<PendingDestructiveAction | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const renameIntentRef = useRef<"commit" | "cancel" | null>(null);
 
   const allItems = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   const totalCount = allItems.length;
@@ -166,6 +171,21 @@ export function ObjectTreePanel({
       setEditingId(null);
     }
   }, [allItems, effectiveSelectedId, editingId]);
+
+  useEffect(() => {
+    if (!pendingAction) return;
+    // The terminal's chart-level Delete shortcut listens on window and does not
+    // know about this local confirmation dialog. While the dialog is open,
+    // swallow only destructive object keys so a second Delete cannot bypass the
+    // confirmation and remove the still-focused chart object underneath it.
+    const swallowObjectDeleteKeys = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", swallowObjectDeleteKeys, true);
+    return () => window.removeEventListener("keydown", swallowObjectDeleteKeys, true);
+  }, [pendingAction]);
 
   const selectItem = (item: ObjectTreeItem) => {
     if (selectedObjectId === undefined) setInternalSelectedId(item.id);
@@ -209,6 +229,7 @@ export function ObjectTreePanel({
   };
 
   const startRename = (item: ObjectTreeItem) => {
+    renameIntentRef.current = null;
     setEditingId(item.id);
     setEditingValue(item.customLabel ?? "");
   };
@@ -260,6 +281,10 @@ export function ObjectTreePanel({
       moveRowFocus(item.id, "last");
     } else if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
+      // The terminal owns a window-level Delete shortcut for the focused chart
+      // object. Row deletion must go through this panel's confirmation path,
+      // not both paths at once.
+      event.stopPropagation();
       requestDelete(item);
     }
   };
@@ -373,16 +398,31 @@ export function ObjectTreePanel({
                                       autoFocus
                                       value={editingValue}
                                       maxLength={OBJECT_TREE_LABEL_MAX_LENGTH}
-                                      aria-label={labels.renameInput}
+                                      aria-label={`${labels.renameInput}: ${item.displayLabel}`}
                                       className="h-6 rounded-sm px-1.5 text-xs"
                                       onChange={(event) => setEditingValue(event.target.value)}
-                                      onBlur={() => commitRename(item)}
+                                      onBlur={() => {
+                                        // Enter/Escape remove the input in the same keyboard
+                                        // flow that can also produce blur. The intent token
+                                        // prevents that trailing blur from committing after a
+                                        // cancel (or committing the same value twice).
+                                        if (renameIntentRef.current !== null) {
+                                          renameIntentRef.current = null;
+                                          return;
+                                        }
+                                        commitRename(item);
+                                      }}
                                       onKeyDown={(event) => {
                                         if (event.key === "Enter") {
                                           event.preventDefault();
+                                          renameIntentRef.current = "commit";
                                           commitRename(item);
                                         } else if (event.key === "Escape") {
                                           event.preventDefault();
+                                          // Cancelling the inline edit consumes Escape before the
+                                          // terminal's window-level Esc cascade can also run.
+                                          event.stopPropagation();
+                                          renameIntentRef.current = "cancel";
                                           cancelRename();
                                         }
                                       }}
@@ -403,6 +443,11 @@ export function ObjectTreePanel({
                                     onClick={() => selectItem(item)}
                                     onKeyDown={(event) => handleRowKeyDown(event, item)}
                                   >
+                                    {renderObjectIcon && (
+                                      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground" aria-hidden="true">
+                                        {renderObjectIcon(item)}
+                                      </span>
+                                    )}
                                     <span className="min-w-0 flex-1 truncate text-xs text-foreground">
                                       {item.displayLabel}
                                     </span>

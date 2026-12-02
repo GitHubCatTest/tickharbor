@@ -143,7 +143,7 @@ const LIVE_TRADE_ADAPTERS: Record<string, LiveTradeAdapter> = {
   binance: (symbol, handlers) =>
     openJsonSocket(
       {
-        url: `wss://stream.binance.com:9443/ws/${symbol.ticker.toLowerCase()}@aggTrade`,
+        url: `wss://data-stream.binance.vision:443/ws/${symbol.ticker.toLowerCase()}@aggTrade`,
         parse: parseBinanceAggTrade,
       },
       symbol,
@@ -168,7 +168,7 @@ const LIVE_TRADE_ADAPTERS: Record<string, LiveTradeAdapter> = {
     const arg = { channel: "trades", instId: symbol.ticker };
     return openJsonSocket(
       {
-        url: "wss://ws.okx.com:8443/ws/v5/public",
+        url: "wss://ws.okx.com/ws/v5/public",
         subscribe: () => ({ op: "subscribe", args: [arg] }),
         unsubscribe: () => ({ op: "unsubscribe", args: [arg] }),
         ping: "ping",

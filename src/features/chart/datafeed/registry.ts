@@ -10,6 +10,9 @@ import type {
   TerminalPeriod,
 } from "./types";
 
+const SEARCH_INDEX_TTL_MS = 30 * 60_000;
+const MAX_SEARCH_INDEXES = 20;
+
 function paginateMergedSources(
   sources: PartialSymbolInfo[][],
   offset: number,
@@ -152,12 +155,20 @@ export class DatafeedRegistry implements Datafeed {
     let entry = this.searchIndexes.get(key);
     // Match the source universe cache lifetime. Without aging, a browse index
     // captured once would hide newly listed/delisted symbols forever.
-    if (entry && Date.now() - entry.createdAt > 30 * 60_000) {
-      this.searchIndexes.delete(key);
-      entry = undefined;
+    const now = Date.now();
+    for (const [indexKey, index] of this.searchIndexes) {
+      if (now - index.createdAt > SEARCH_INDEX_TTL_MS) {
+        this.searchIndexes.delete(indexKey);
+      }
     }
+    if (entry && !this.searchIndexes.has(key)) entry = undefined;
     if (!entry) {
-      entry = { createdAt: Date.now(), sources: [] };
+      while (this.searchIndexes.size >= MAX_SEARCH_INDEXES) {
+        const oldest = this.searchIndexes.keys().next().value;
+        if (oldest === undefined) break;
+        this.searchIndexes.delete(oldest);
+      }
+      entry = { createdAt: now, sources: [] };
       this.searchIndexes.set(key, entry);
     }
     const merged = entry.sources;
