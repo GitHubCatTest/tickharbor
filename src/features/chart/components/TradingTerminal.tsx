@@ -50,6 +50,7 @@ import { DrawingPanelToggle } from "./DrawingPanelToggle"
 import { ChartView } from "./ChartView"
 import { RightDock } from "./RightDock"
 import { StatusBar } from "./StatusBar"
+import { TerminalBottomDock } from "@/features/terminal-panels/TerminalBottomDock"
 import { KeyboardShortcuts } from "./KeyboardShortcuts"
 import { ReplayControls } from "./ReplayControls"
 import { TerminalActionsProvider } from "./actions"
@@ -142,6 +143,7 @@ function TerminalLayout({
                   <RightDock />
                 </div>
 
+                <TerminalBottomDock />
                 <ReplayControls />
                 <StatusBar />
                 <KeyboardShortcuts />

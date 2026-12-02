@@ -119,6 +119,24 @@ export function isValidAlertFrequency(value: unknown): value is AlertFrequency {
   return value === "once" || value === "repeating";
 }
 
+/** Runtime guard for price/indicator alert targets. */
+export function isValidAlertTarget(value: unknown): value is AlertTarget {
+  if (!value || typeof value !== "object") return false;
+  const target = value as {
+    type?: unknown;
+    indicatorId?: unknown;
+    figureKey?: unknown;
+  };
+  if (target.type === "price") return true;
+  return (
+    target.type === "indicator" &&
+    typeof target.indicatorId === "string" &&
+    target.indicatorId.length > 0 &&
+    typeof target.figureKey === "string" &&
+    target.figureKey.length > 0
+  );
+}
+
 /** Read Notification permission without assuming the browser supports it. */
 export function getAlertNotificationPermission(): AlertNotificationPermission {
   try {
@@ -129,6 +147,15 @@ export function getAlertNotificationPermission(): AlertNotificationPermission {
   } catch {
     return "unsupported";
   }
+}
+
+/** Default overlay text for an alert: explicit message, then formatted price. */
+export function getAlertDefaultText(
+  price: number,
+  message?: string,
+  precision = 2,
+): string {
+  return message?.trim() || price.toFixed(precision);
 }
 
 /** Build concise browser-notification content for a fired alert. */
@@ -202,6 +229,7 @@ export function useAlerts(): UseAlertsReturn {
       ) {
         return "";
       }
+      if (target !== undefined && !isValidAlertTarget(target)) return "";
 
       const id = `alert_${ALERT_ID_SESSION}_${++alertCounter}`;
 
@@ -210,7 +238,7 @@ export function useAlerts(): UseAlertsReturn {
       const precision = state.chart?.getSymbol()?.pricePrecision ?? 2;
       const resolvedExtendData: AlertLineExtendData = {
         ...extendData,
-        text: extendData?.text ?? message ?? price.toFixed(precision),
+        text: extendData?.text ?? getAlertDefaultText(price, message, precision),
       };
 
       const alert: Alert = {
@@ -263,6 +291,12 @@ export function useAlerts(): UseAlertsReturn {
       ) {
         return false;
       }
+      if (updates.enabled !== undefined && typeof updates.enabled !== "boolean") {
+        return false;
+      }
+      if (updates.target !== undefined && !isValidAlertTarget(updates.target)) {
+        return false;
+      }
 
       const patch: Partial<Omit<Alert, "id">> = {};
       if (updates.price !== undefined) patch.price = updates.price;
@@ -271,6 +305,31 @@ export function useAlerts(): UseAlertsReturn {
       if (updates.enabled !== undefined) patch.enabled = updates.enabled;
       if (updates.frequency !== undefined) patch.frequency = updates.frequency;
       if ("extendData" in updates) patch.extendData = updates.extendData;
+
+      // Keep the overlay label in sync when editing the auto-generated inputs.
+      // A custom extendData.text is preserved unless it exactly matches the old
+      // generated value (the shape addAlert itself writes).
+      if (
+        !("extendData" in updates) &&
+        (updates.price !== undefined || "message" in updates)
+      ) {
+        const precision = state.chart?.getSymbol()?.pricePrecision ?? 2;
+        const oldGenerated = getAlertDefaultText(
+          current.price,
+          current.message,
+          precision,
+        );
+        if (!current.extendData?.text || current.extendData.text === oldGenerated) {
+          patch.extendData = {
+            ...current.extendData,
+            text: getAlertDefaultText(
+              updates.price ?? current.price,
+              "message" in updates ? updates.message : current.message,
+              precision,
+            ),
+          };
+        }
+      }
       if ("target" in updates) {
         patch.target =
           updates.target && updates.target.type === "indicator"

@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type { LiquidationHeatBucket } from "../aggregation";
 import { formatUsdFull } from "../format";
 
@@ -16,6 +17,8 @@ function opacityFor(notional: number, maxNotional: number): number {
  * (forced sells); lower lane is liquidated shorts (forced buys).
  */
 export function LiquidationHeatmap({ buckets, windowLabel }: LiquidationHeatmapProps) {
+  const titleId = useId();
+  const descriptionId = useId();
   const width = 640;
   const left = 42;
   const right = 12;
@@ -43,10 +46,10 @@ export function LiquidationHeatmap({ buckets, windowLabel }: LiquidationHeatmapP
         className="liquidation-heatmap block h-auto w-full"
         viewBox="0 0 640 116"
         role="img"
-        aria-labelledby="liquidation-heatmap-title liquidation-heatmap-desc"
+        aria-labelledby={`${titleId} ${descriptionId}`}
       >
-        <title id="liquidation-heatmap-title">Rolling long and short liquidation heat map</title>
-        <desc id="liquidation-heatmap-desc">
+        <title id={titleId}>Rolling long and short liquidation heat map</title>
+        <desc id={descriptionId}>
           Rectangles become more opaque as reported liquidation notional rises in each time bucket.
         </desc>
 

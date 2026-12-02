@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { formatClock, formatRelativeTime, formatUsdCompact, formatUsdFull } from "../format";
 import type { LiquidationEvent } from "../types";
 
@@ -8,13 +9,14 @@ interface LiquidationTapeProps {
 }
 
 export function LiquidationTape({ events, now, emptyMessage }: LiquidationTapeProps) {
+  const headingId = useId();
   const latest = events.slice(0, 8);
   const maxNotional = Math.max(0, ...latest.map((event) => event.notional));
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col" aria-labelledby="liquidation-tape-heading">
+    <section className="flex min-h-0 flex-1 flex-col" aria-labelledby={headingId}>
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
-        <h3 id="liquidation-tape-heading" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <h3 id={headingId} className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           Latest tape
         </h3>
         <span className="text-[10px] text-muted-foreground">newest first</span>

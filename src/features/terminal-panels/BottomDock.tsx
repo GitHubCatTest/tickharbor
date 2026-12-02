@@ -29,11 +29,13 @@ export function BottomDock({
   panels,
   storageKey = "bottomdock",
   defaultPanel,
+  defaultHeight = 260,
   className,
 }: {
   panels: BottomDockPanel[]
   storageKey?: string
   defaultPanel?: string
+  defaultHeight?: number
   className?: string
 }) {
   const firstPanel = panels[0]?.id ?? ""
@@ -42,7 +44,7 @@ export function BottomDock({
     defaultPanel ?? firstPanel,
   )
   const [collapsed, setCollapsed] = usePersistentState(`${storageKey}.collapsed`, true)
-  const [height, setHeight] = usePersistentState(`${storageKey}.height`, 260)
+  const [height, setHeight] = usePersistentState(`${storageKey}.height`, defaultHeight)
 
   const active = useMemo(() => {
     const found = panels.find((panel) => panel.id === activePanel)

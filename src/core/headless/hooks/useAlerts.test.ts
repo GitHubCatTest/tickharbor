@@ -11,11 +11,13 @@ vi.hoisted(() => {
 import {
   applyAlertTrigger,
   formatAlertNotification,
+  getAlertDefaultText,
   getAlertFrequency,
   getAlertStatus,
   isValidAlertCondition,
   isDuplicateAlertTrigger,
   isValidAlertFrequency,
+  isValidAlertTarget,
   MAX_ALERT_TRIGGER_HISTORY,
   type Alert,
 } from "./useAlerts";
@@ -53,6 +55,11 @@ describe("alert status and frequency", () => {
     expect(isValidAlertCondition("up")).toBe(false);
     expect(isValidAlertFrequency("once")).toBe(true);
     expect(isValidAlertFrequency("always")).toBe(false);
+    expect(isValidAlertTarget({ type: "price" })).toBe(true);
+    expect(
+      isValidAlertTarget({ type: "indicator", indicatorId: "RSI", figureKey: "rsi" }),
+    ).toBe(true);
+    expect(isValidAlertTarget({ type: "indicator", indicatorId: "RSI" })).toBe(false);
   });
 });
 
@@ -125,6 +132,14 @@ describe("applyAlertTrigger", () => {
     expect(next.triggerHistory).toHaveLength(MAX_ALERT_TRIGGER_HISTORY);
     expect(next.triggerHistory?.at(-1)).toEqual({ timestamp: 999, value: 101 });
     expect(next.triggerHistory?.[0]).toEqual({ timestamp: 1, value: 1 });
+  });
+});
+
+describe("getAlertDefaultText", () => {
+  it("prefers a trimmed message and falls back to precision-formatted price", () => {
+    expect(getAlertDefaultText(12.345, " breakout ", 2)).toBe("breakout");
+    expect(getAlertDefaultText(12.345, undefined, 3)).toBe("12.345");
+    expect(getAlertDefaultText(12.345, "   ", 2)).toBe("12.35");
   });
 });
 

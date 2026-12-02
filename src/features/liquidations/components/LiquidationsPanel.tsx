@@ -1,5 +1,5 @@
 import "../liquidations.css";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -39,6 +39,7 @@ export function LiquidationsPanel({
   enabled = true,
   defaultWindowMs = 15 * 60_000,
 }: LiquidationsPanelProps) {
+  const titleId = useId();
   const [mode, setMode] = useState<LiquidationsMode>(initialMode);
   const [windowMs, setWindowMs] = useState(defaultWindowMs);
   const [now, setNow] = useState(() => Date.now());
@@ -98,14 +99,14 @@ export function LiquidationsPanel({
         "liquidations-module flex min-h-[560px] w-full flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground",
         className,
       )}
-      aria-labelledby="liquidations-panel-title"
+      aria-labelledby={titleId}
     >
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
         <div className="min-w-0 flex-1">
           <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
             Market intelligence
           </p>
-          <h2 id="liquidations-panel-title" className="text-base font-semibold tracking-tight">
+          <h2 id={titleId} className="text-base font-semibold tracking-tight">
             Liquidation monitor
           </h2>
         </div>
@@ -196,7 +197,7 @@ export function LiquidationsPanel({
 
       <footer className="border-t border-border px-3 py-2 text-[11px] leading-4 text-muted-foreground">
         <p>
-          Source in live mode: Binance USDⓈ-M Futures public forceOrder stream. Binance publishes at most the largest liquidation order per symbol in each 1000ms snapshot, so these are reported-order totals and a lower-bound sample—not complete market-wide liquidation volume.
+          Source in live mode: Binance USDⓈ-M Futures public forceOrder stream. Binance publishes at most the largest liquidation order per symbol in each 1000ms snapshot, so these are reported-order totals and a lower-bound sample—not complete market-wide liquidation volume. Notional is contract quote-currency notional, predominantly USDT, shown as approximate dollar-denominated size.
         </p>
         {diagnostics.unsupportedEvents > 0 ? (
           <p className="mt-1">

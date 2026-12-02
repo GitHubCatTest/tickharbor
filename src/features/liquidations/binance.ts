@@ -34,6 +34,7 @@ export interface BinanceForceOrderPayload {
     st?: number;
   };
   st?: number;
+  ps?: string;
 }
 
 export type BinanceNormalizationResult =
@@ -97,7 +98,7 @@ export function normalizeBinanceForceOrder(payload: unknown): BinanceNormalizati
     id: `binance:${symbol}:${tradeTime}:${orderSide}:${filledQuantity}:${averagePrice}`,
     source: "binance",
     symbol,
-    pair: typeof order.ps === "string" ? order.ps : undefined,
+    pair: typeof order.ps === "string" ? order.ps : typeof payload.ps === "string" ? payload.ps : undefined,
     orderSide,
     positionSide: inferPositionSide(orderSide),
     status: typeof order.X === "string" ? order.X : "UNKNOWN",
@@ -181,12 +182,17 @@ export class BinanceLiquidationsClient {
     this.socket = socket;
 
     socket.onopen = () => {
+      if (this.manuallyClosed || this.socket !== socket) {
+        socket.close();
+        return;
+      }
       this.reconnectAttempt = 0;
       this.lastError = null;
       this.setStatus("live");
     };
 
     socket.onmessage = (message) => {
+      if (this.manuallyClosed || this.socket !== socket) return;
       if (typeof message.data !== "string") {
         this.options.onMalformedMessage?.("received a non-text WebSocket frame");
         return;
@@ -207,14 +213,16 @@ export class BinanceLiquidationsClient {
     };
 
     socket.onerror = () => {
+      if (this.manuallyClosed || this.socket !== socket) return;
       this.lastError = "Binance WebSocket transport error";
       this.options.onError?.(this.lastError);
       this.setStatus("error");
     };
 
     socket.onclose = (event) => {
-      this.socket = null;
-      if (this.manuallyClosed) return;
+      const isCurrentSocket = this.socket === socket;
+      if (isCurrentSocket) this.socket = null;
+      if (this.manuallyClosed || !isCurrentSocket) return;
       const reason = event.reason || this.lastError || `connection closed (${event.code})`;
       this.scheduleReconnect(reason);
     };

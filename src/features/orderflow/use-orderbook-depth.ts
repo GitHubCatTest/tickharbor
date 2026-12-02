@@ -4,6 +4,11 @@ import type { DepthSnapshot, OrderflowSymbol } from "./types";
 
 export type OrderBookDepthStatus = "idle" | "loading" | "ready" | "timeout" | "error";
 
+interface DepthState {
+  key: string;
+  depth: DepthSnapshot | null;
+}
+
 function symbolKey(symbol: OrderflowSymbol | null): string {
   if (!symbol) return "none";
   const source = typeof symbol.source === "string" ? symbol.source : "default";
@@ -13,22 +18,25 @@ function symbolKey(symbol: OrderflowSymbol | null): string {
 /**
  * Subscribe to the depth feed while coalescing bursty venue updates into a
  * bounded React render cadence. The first snapshot is applied immediately;
- * subsequent snapshots are committed at `throttleMs` intervals.
+ * subsequent snapshots are committed at `throttleMs` intervals. Snapshots are
+ * keyed by symbol so a symbol switch can never paint the previous book.
  */
 export function useOrderBookDepth(
   symbol: OrderflowSymbol | null,
   enabled: boolean,
   throttleMs = 150,
 ) {
-  const [depth, setDepth] = useState<DepthSnapshot | null>(null);
-  const [status, setStatus] = useState<OrderBookDepthStatus>("idle");
-  const [attempt, setAttempt] = useState(0);
   const key = symbolKey(symbol);
+  const [snapshot, setSnapshot] = useState<DepthState>(() => ({ key, depth: null }));
+  const [statusValue, setStatusValue] = useState<OrderBookDepthStatus>(() =>
+    symbol && enabled ? "loading" : "idle",
+  );
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    setDepth(null);
+    setSnapshot({ key, depth: null });
     if (!symbol || !enabled) {
-      setStatus("idle");
+      setStatusValue("idle");
       return;
     }
 
@@ -38,14 +46,14 @@ export function useOrderBookDepth(
     let latest: DepthSnapshot | null = null;
     let unsubscribe: () => void = () => {};
 
-    setStatus("loading");
+    setStatusValue("loading");
     const timeout = setTimeout(() => {
-      if (!cancelled && !received) setStatus("timeout");
+      if (!cancelled && !received) setStatusValue("timeout");
     }, 7_000);
     const flush = setInterval(() => {
       if (!cancelled && dirty && latest) {
         dirty = false;
-        setDepth(latest);
+        setSnapshot({ key, depth: latest });
       }
     }, throttleMs);
 
@@ -58,13 +66,13 @@ export function useOrderBookDepth(
           received = true;
           dirty = false;
           clearTimeout(timeout);
-          setDepth(next);
-          setStatus("ready");
+          setSnapshot({ key, depth: next });
+          setStatusValue("ready");
         }
       });
     } catch {
       clearTimeout(timeout);
-      setStatus("error");
+      setStatusValue("error");
     }
 
     return () => {
@@ -73,11 +81,15 @@ export function useOrderBookDepth(
       clearInterval(flush);
       unsubscribe();
     };
-  }, [key, enabled, attempt, throttleMs, symbol]);
+    // `symbol` is intentionally keyed only by source+ticker; precision/object
+    // identity changes do not require a new market-data socket.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, enabled, attempt, throttleMs]);
 
+  const current = snapshot.key === key;
   return {
-    depth,
-    status,
+    depth: current ? snapshot.depth : null,
+    status: !enabled ? "idle" : current ? statusValue : "loading",
     retry: () => setAttempt((value) => value + 1),
   };
 }
