@@ -27,12 +27,14 @@ The project is independent community software. It is not affiliated with, endors
 | Drawing tools | Implemented | Twenty-six registered drawing overlays, including lines, channels, geometric shapes, Fibonacci tools, waves, measure, brush, and long/short position tools. |
 | Technical indicators | Implemented | Built-in KLineChart indicators plus additional terminal indicators such as VWAP, SuperTrend, Ichimoku, pivot points, MA ribbon, and volume-profile variants. |
 | Volume profile | Implemented | Visible-range and fixed-range volume-profile calculations with point-of-control and value-area logic. |
-| Market screener | Implemented | A dock panel provides sortable table and heatmap views of public 24h spot tickers, with clearly marked simulated rows if every live venue is unavailable. |
+| Market screener | Implemented | A dock panel provides sortable/filterable table and heatmap views, persisted column visibility and refresh controls, keyboard multi-select, CSV export, and clearly marked simulated rows if every live venue is unavailable. |
 | Watchlist, symbol info, and order book | Implemented | Right-side market panels use the active symbol's data source where supported. |
 | Order-flow analysis | Implemented | Order-book ladder, depth chart, microprice/imbalance metrics, and a live or clearly-labelled simulated trade tape. |
 | Liquidation monitor | Implemented in beta | Expandable workstation panel for Binance USDⓈ-M public liquidation-order snapshots, aggregation windows, heatmap, tape, and explicit synthetic demo mode. |
 | Paper trading | Implemented in beta | Local persistent paper account with market/limit orders, validation, fees/slippage, positions, orders, trades, and account summary in the bottom workstation dock. |
-| Alerts, annotations, layouts, and settings | Implemented | Headless state hooks and browser persistence are included; embedders can provide their own storage adapter. |
+| Backtesting | Implemented in beta | Bottom-dock example strategies run against loaded chart candles with next-open execution, fees/slippage, equity curve, drawdown, metrics, and trade list. |
+| Object tree | Implemented | Right-dock drawing inventory with grouping, focus, visibility, lock, rename, delete, keyboard navigation, and undo-aware batch clearing. |
+| Alerts, annotations, layouts, and settings | Implemented | Headless state hooks and browser persistence are included; layouts can be exported/imported through validated portable JSON, and interface density is configurable. |
 | Multi-chart workspace | Implemented | The standalone app supports 1×1, 2×1, and 2×2 chart layouts with cell focus navigation and optional crosshair/range/zoom synchronization. |
 | Localization | Implemented | English, Vietnamese, and Simplified Chinese translation resources are included. |
 | Live trading or broker execution | Not included | Buy/sell controls create visual order lines and a local journal-draft dialog only. TickHarbor does not transmit orders to a broker or exchange. |

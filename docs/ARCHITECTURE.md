@@ -131,7 +131,8 @@ Additional feature folders compose around the same chart/provider boundary rathe
 - `features/orderflow/` normalizes depth and trade prints into ladder, depth-curve, imbalance, and tape views;
 - `features/liquidations/` ingests public or explicitly synthetic liquidation snapshots and aggregates tape/table/heatmap views;
 - `features/trading/` contains the local persistent paper-trading account engine, validation/accounting logic, and workstation tables;
-- `features/terminal-panels/` provides the reusable bottom workstation dock that hosts order-flow, liquidation, and paper-trading panels;
+- `features/backtesting/` contains next-open candle backtesting, example strategies, metrics, equity-curve reporting, and trade inspection;
+- `features/terminal-panels/` provides the reusable bottom workstation dock that hosts order-flow, liquidation, paper-trading, and backtesting panels;
 - `features/workspace/` provides the multi-chart shell, layout switching, and chart synchronization bridge used by the standalone app.
 
 These modules are intentionally local-first. They do not introduce a backend account system, exchange credentials, order routing, or a market-data redistribution service.
