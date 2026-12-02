@@ -98,7 +98,10 @@ export class OkxDataSource implements DataSource {
 
   private socket: ManagedSocket | null = null;
   // arg key `candle<bar>|<instId>` -> subscribers
-  private topics = new Map<string, Set<(data: KLineData) => void>>();
+  private topics = new Map<
+    string,
+    { callbacks: Set<(data: KLineData) => void>; refCount: number }
+  >();
 
   private loadUniverse(signal?: AbortSignal): Promise<PartialSymbolInfo[]> {
     return this.universeCache.load(async (fetchSignal) => {
@@ -214,10 +217,10 @@ export class OkxDataSource implements DataSource {
             data?: string[][];
           };
           if (!msg.arg || !msg.data) return;
-          const callbacks = this.topics.get(this.keyOf(msg.arg));
-          if (!callbacks) return;
+          const topic = this.topics.get(this.keyOf(msg.arg));
+          if (!topic) return;
           for (const k of msg.data) {
-            notifyListeners(callbacks, mapOkxKline(k));
+            notifyListeners(topic.callbacks, mapOkxKline(k));
           }
         },
       });
@@ -235,17 +238,23 @@ export class OkxDataSource implements DataSource {
     const key = this.keyOf(arg);
     const existing = this.topics.get(key);
     if (existing) {
-      existing.add(callback);
+      existing.callbacks.add(callback);
+      existing.refCount += 1;
       return;
     }
-    this.topics.set(key, new Set([callback]));
+    this.topics.set(key, { callbacks: new Set([callback]), refCount: 1 });
     const socket = this.ensureSocket();
     if (socket.isOpen()) socket.send({ op: "subscribe", args: [arg] });
   }
 
   unsubscribe(symbol: SymbolInfo, period: TerminalPeriod): void {
     const arg = this.argFor(symbol, period);
-    if (!this.topics.delete(this.keyOf(arg))) return;
+    const key = this.keyOf(arg);
+    const state = this.topics.get(key);
+    if (!state) return;
+    state.refCount -= 1;
+    if (state.refCount > 0) return;
+    this.topics.delete(key);
     if (this.socket?.isOpen()) {
       this.socket.send({ op: "unsubscribe", args: [arg] });
     }

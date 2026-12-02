@@ -113,7 +113,7 @@ export class BinanceDataSource implements DataSource {
    */
   private streams = new Map<
     string,
-    { socket: ManagedSocket; callbacks: Set<(data: KLineData) => void> }
+    { socket: ManagedSocket; callbacks: Set<(data: KLineData) => void>; refCount: number }
   >();
 
   /** Lazily fetch & cache the full tradable symbol universe. */
@@ -198,6 +198,7 @@ export class BinanceDataSource implements DataSource {
     const existing = this.streams.get(stream);
     if (existing) {
       existing.callbacks.add(callback);
+      existing.refCount += 1;
       return;
     }
 
@@ -225,7 +226,7 @@ export class BinanceDataSource implements DataSource {
       },
     });
     socket.open();
-    this.streams.set(stream, { socket, callbacks });
+    this.streams.set(stream, { socket, callbacks, refCount: 1 });
   }
 
   unsubscribe(symbol: SymbolInfo, period: TerminalPeriod): void {
@@ -233,8 +234,11 @@ export class BinanceDataSource implements DataSource {
     const stream = `${symbol.ticker.toLowerCase()}@kline_${interval}`;
     const entry = this.streams.get(stream);
     if (!entry) return;
-    // The Datafeed contract gives no callback to unsubscribe a single consumer,
-    // so tearing down a stream closes it for all of its subscribers.
+    // `unsubscribe` carries no callback identity, but klinecharts pairs one
+    // unsubscribe with every successful subscribe. Refcounting therefore keeps
+    // a shared stream alive for other chart cells/watchlist consumers.
+    entry.refCount -= 1;
+    if (entry.refCount > 0) return;
     entry.socket.close();
     this.streams.delete(stream);
   }

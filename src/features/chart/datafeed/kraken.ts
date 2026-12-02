@@ -132,6 +132,7 @@ export function mapKrakenWsCandle(k: KrakenWsCandle): KLineData {
 
 interface KrakenTopicState {
   callbacks: Set<(data: KLineData) => void>;
+  refCount: number;
   aggregator?: FixedIntervalCandleAggregator;
 }
 
@@ -289,11 +290,13 @@ export class KrakenDataSource implements DataSource {
     const existing = this.topics.get(key);
     if (existing) {
       existing.callbacks.add(callback);
+      existing.refCount += 1;
       return;
     }
 
     this.topics.set(key, {
       callbacks: new Set([callback]),
+      refCount: 1,
       aggregator: plan.aggregateMs
         ? new FixedIntervalCandleAggregator(plan.aggregateMs)
         : undefined,
@@ -317,7 +320,11 @@ export class KrakenDataSource implements DataSource {
   unsubscribe(symbol: SymbolInfo, period: TerminalPeriod): void {
     const plan = krakenPeriodPlan(period);
     const key = this.topicKey(symbol.ticker, plan.interval);
-    if (!this.topics.delete(key)) return;
+    const state = this.topics.get(key);
+    if (!state) return;
+    state.refCount -= 1;
+    if (state.refCount > 0) return;
+    this.topics.delete(key);
     if (this.socket?.isOpen()) {
       this.socket.send({
         method: "unsubscribe",

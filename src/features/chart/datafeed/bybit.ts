@@ -84,7 +84,10 @@ export class BybitDataSource implements DataSource {
   private readonly historyCache = new InFlightCache();
 
   private socket: ManagedSocket | null = null;
-  private topics = new Map<string, Set<(data: KLineData) => void>>();
+  private topics = new Map<
+    string,
+    { callbacks: Set<(data: KLineData) => void>; refCount: number }
+  >();
 
   private loadUniverse(signal?: AbortSignal): Promise<PartialSymbolInfo[]> {
     return this.universeCache.load(async (fetchSignal) => {
@@ -191,10 +194,10 @@ export class BybitDataSource implements DataSource {
             }>;
           };
           if (!msg.topic || !msg.data) return;
-          const callbacks = this.topics.get(msg.topic);
-          if (!callbacks) return;
+          const topic = this.topics.get(msg.topic);
+          if (!topic) return;
           for (const k of msg.data) {
-            notifyListeners(callbacks, {
+            notifyListeners(topic.callbacks, {
               timestamp: Number(k.start),
               open: parseFloat(k.open),
               high: parseFloat(k.high),
@@ -221,17 +224,22 @@ export class BybitDataSource implements DataSource {
     const topic = `kline.${bybitPeriodToInterval(period)}.${symbol.ticker}`;
     const existing = this.topics.get(topic);
     if (existing) {
-      existing.add(callback);
+      existing.callbacks.add(callback);
+      existing.refCount += 1;
       return;
     }
-    this.topics.set(topic, new Set([callback]));
+    this.topics.set(topic, { callbacks: new Set([callback]), refCount: 1 });
     const socket = this.ensureSocket();
     if (socket.isOpen()) socket.send({ op: "subscribe", args: [topic] });
   }
 
   unsubscribe(symbol: SymbolInfo, period: TerminalPeriod): void {
     const topic = `kline.${bybitPeriodToInterval(period)}.${symbol.ticker}`;
-    if (!this.topics.delete(topic)) return;
+    const state = this.topics.get(topic);
+    if (!state) return;
+    state.refCount -= 1;
+    if (state.refCount > 0) return;
+    this.topics.delete(topic);
     if (this.socket?.isOpen()) {
       this.socket.send({ op: "unsubscribe", args: [topic] });
     }

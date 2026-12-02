@@ -46,11 +46,14 @@ export function useMarketScreener(refreshMs = 15_000): UseMarketScreenerResult {
     };
 
     void load(true);
-    const timer = window.setInterval(() => void load(false), refreshMs);
+    const timer =
+      Number.isFinite(refreshMs) && refreshMs > 0
+        ? window.setInterval(() => void load(false), refreshMs)
+        : null;
     return () => {
       cancelled = true;
       controller.abort();
-      window.clearInterval(timer);
+      if (timer != null) window.clearInterval(timer);
     };
   }, [refreshMs, reloadKey]);
 
