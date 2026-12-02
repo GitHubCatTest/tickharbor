@@ -21,12 +21,19 @@ export type AlertFrequency = "once" | "repeating";
 /** Derived user-facing state of an alert. */
 export type AlertStatus = "active" | "triggered" | "disabled";
 
+/** Direction of a threshold crossing. */
+export type AlertTriggerDirection = "up" | "down";
+
 /** One recorded firing of an alert. */
 export interface AlertTrigger {
   /** Wall-clock time of the firing (ms epoch). */
   timestamp: number;
   /** Observed target value at the firing. */
   value: number;
+  /** Timestamp of the chart bar whose observation fired the alert. */
+  barTimestamp?: number;
+  /** Crossing direction, used to suppress duplicate wick signals in one bar. */
+  direction?: AlertTriggerDirection;
 }
 
 /** Maximum stored trigger events per alert; the count itself is unbounded. */
@@ -87,6 +94,10 @@ export interface Alert {
   lastTriggeredAt?: number;
   /** Observed target value at the most recent firing. */
   lastTriggerValue?: number;
+  /** Chart bar whose observation most recently fired the alert. */
+  lastTriggerBarTimestamp?: number;
+  /** Direction of the most recent firing. */
+  lastTriggerDirection?: AlertTriggerDirection;
   /** Most recent trigger events, capped at MAX_ALERT_TRIGGER_HISTORY. */
   triggerHistory?: AlertTrigger[];
   /**
@@ -135,8 +146,28 @@ export function applyAlertTrigger(
     triggerCount: (alert.triggerCount ?? 0) + 1,
     lastTriggeredAt: trigger.timestamp,
     lastTriggerValue: trigger.value,
+    lastTriggerBarTimestamp: trigger.barTimestamp,
+    lastTriggerDirection: trigger.direction,
     triggerHistory,
   };
+}
+
+/**
+ * True when `trigger` repeats the same directional observation on the same
+ * bar. A price wick remains inside the forming bar after the first firing, so
+ * without this guard a repeating alert would fire once per poll for what was
+ * actually one touch.
+ */
+export function isDuplicateAlertTrigger(
+  alert: Alert,
+  trigger: AlertTrigger,
+): boolean {
+  return (
+    trigger.barTimestamp !== undefined &&
+    trigger.direction !== undefined &&
+    alert.lastTriggerBarTimestamp === trigger.barTimestamp &&
+    alert.lastTriggerDirection === trigger.direction
+  );
 }
 
 /** Visual data for an alert overlay, muting disabled alerts without mutating the saved style. */

@@ -262,6 +262,9 @@ export function useChartSync({ cellId }: UseChartSyncOptions): void {
       const cellSymbol = workspaceState.cells.find((c) => c.id === cellId)?.symbol;
       if (
         cellSymbol?.ticker !== state.symbol.ticker ||
+        !Object.is(cellSymbol?.name, state.symbol.name) ||
+        !Object.is(cellSymbol?.source, state.symbol.source) ||
+        !Object.is(cellSymbol?.exchange, state.symbol.exchange) ||
         cellSymbol?.pricePrecision !== state.symbol.pricePrecision ||
         cellSymbol?.volumePrecision !== state.symbol.volumePrecision
       ) {

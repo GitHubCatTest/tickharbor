@@ -10,6 +10,7 @@ import type {
  * endpoint is intentional: Binance's current WebSocket docs route forceOrder
  * streams there rather than on the legacy un-routed `/stream` endpoint.
  * Docs: https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/ws-streams/market
+ * Routing: https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect
  */
 export const BINANCE_USDM_ALL_LIQUIDATIONS_URL =
   "wss://fstream.binance.com/market/stream?streams=!forceOrder@arr";

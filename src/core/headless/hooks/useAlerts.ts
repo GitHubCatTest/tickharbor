@@ -23,9 +23,11 @@ export type {
   AlertStatus,
   AlertTarget,
   AlertTrigger,
+  AlertTriggerDirection,
 } from "../provider/featureTypes";
 export {
   applyAlertTrigger,
+  isDuplicateAlertTrigger,
   getAlertFrequency,
   getAlertStatus,
   isAlertEnabled,
@@ -284,7 +286,13 @@ export function useAlerts(): UseAlertsReturn {
         "target" in updates ||
         (updates.frequency !== undefined &&
           updates.frequency !== getAlertFrequency(current));
-      if (rearm) patch.triggered = false;
+      if (rearm) {
+        patch.triggered = false;
+        // A changed definition must not inherit the previous level's same-bar
+        // duplicate suppression signature.
+        patch.lastTriggerBarTimestamp = undefined;
+        patch.lastTriggerDirection = undefined;
+      }
 
       dispatch({ type: "UPDATE_ALERT", id, updates: patch });
 

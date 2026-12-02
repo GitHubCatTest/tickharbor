@@ -81,6 +81,8 @@ export interface TradePrint {
 export interface TapeModel {
   /** Newest first, capped by the tape reducer. */
   trades: TradePrint[];
+  /** Bounded id ring used to reject venue snapshot/reconnect duplicates. */
+  recentIds: string[];
   /** Session-scoped cumulative signed volume. Not a venue-wide historical CVD. */
   cvd: number;
   buyVolume: number;

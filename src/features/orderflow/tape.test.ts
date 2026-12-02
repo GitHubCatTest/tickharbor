@@ -40,6 +40,16 @@ describe("trade tape reducer", () => {
     expect(result.cvd).toBeCloseTo(8);
   });
 
+  it("rejects duplicate ids even after their rows age out of the visible tape", () => {
+    const first = reduceTradeBatch(emptyTapeModel(), [trade("old", 1, "buy", 2)], 1);
+    const crowded = reduceTradeBatch(first, [trade("new", 2, "buy", 1)], 1);
+    expect(crowded.trades.map((item) => item.id)).toEqual(["new"]);
+
+    const duplicate = reduceTradeBatch(crowded, [trade("old", 1, "buy", 2)], 1);
+    expect(duplicate.cvd).toBeCloseTo(crowded.cvd);
+    expect(duplicate.trades.map((item) => item.id)).toEqual(["new"]);
+  });
+
   it("ignores malformed prints", () => {
     const malformed = trade("bad", 100, "buy", -1);
     const result = reduceTradeBatch(emptyTapeModel(), [malformed]);

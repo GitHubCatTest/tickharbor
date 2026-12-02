@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   getAlertFrequency,
   getAlertStatus,
@@ -77,20 +77,20 @@ export function AlertsDialog({ open, onOpenChange, initialPrice }: AlertsDialogP
   // bundles, keeping this dialog readable in every shipped language.
   const tt = (key: string, fallback: string) => t(key, { defaultValue: fallback });
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setPrice("");
     setMessage("");
     setCondition("crossing_up");
     setFrequency("once");
     setEditingId(null);
     setFormError("");
-  };
+  }, []);
 
   // Prefill the price when opened from a right-click on the chart.
   useEffect(() => {
     if (open && initialPrice != null) setPrice(String(initialPrice));
     if (!open) resetForm();
-  }, [open, initialPrice]);
+  }, [open, initialPrice, resetForm]);
 
   const submit = () => {
     const p = parseFloat(price);

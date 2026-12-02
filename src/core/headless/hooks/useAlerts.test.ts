@@ -14,6 +14,7 @@ import {
   getAlertFrequency,
   getAlertStatus,
   isValidAlertCondition,
+  isDuplicateAlertTrigger,
   isValidAlertFrequency,
   MAX_ALERT_TRIGGER_HISTORY,
   type Alert,
@@ -74,6 +75,41 @@ describe("applyAlertTrigger", () => {
     expect(second.triggered).toBe(false);
     expect(second.triggerCount).toBe(2);
     expect(second.triggerHistory?.map((h) => h.timestamp)).toEqual([10, 20]);
+  });
+
+  it("stores bar/direction signature and detects duplicate wick firings", () => {
+    const next = applyAlertTrigger(alert(), {
+      timestamp: 10,
+      value: 101,
+      barTimestamp: 1000,
+      direction: "up",
+    });
+    expect(next.lastTriggerBarTimestamp).toBe(1000);
+    expect(next.lastTriggerDirection).toBe("up");
+    expect(
+      isDuplicateAlertTrigger(next, {
+        timestamp: 20,
+        value: 102,
+        barTimestamp: 1000,
+        direction: "up",
+      }),
+    ).toBe(true);
+    expect(
+      isDuplicateAlertTrigger(next, {
+        timestamp: 20,
+        value: 99,
+        barTimestamp: 1000,
+        direction: "down",
+      }),
+    ).toBe(false);
+    expect(
+      isDuplicateAlertTrigger(next, {
+        timestamp: 20,
+        value: 102,
+        barTimestamp: 2000,
+        direction: "up",
+      }),
+    ).toBe(false);
   });
 
   it("caps stored trigger events without capping the total count", () => {

@@ -13,6 +13,7 @@ This document is project guidance, not legal advice.
 | [React](https://react.dev/) | MIT | UI runtime. |
 | [Radix UI](https://www.radix-ui.com/) | MIT | Accessible primitive behaviors used by the component layer. |
 | [Tailwind CSS](https://tailwindcss.com/) | MIT | Utility-first styling pipeline. |
+| [shadcn/ui](https://github.com/shadcn/ui) | MIT | Vendored Tailwind CSS preset used by the component system. |
 | [i18next](https://www.i18next.com/) | MIT | Translation runtime and language detection. |
 | [Lucide](https://lucide.dev/) | ISC | General UI iconography. |
 | Be Vietnam Pro and Poppins | SIL Open Font License 1.1 | Bundled font families; their `OFL.txt` files are distributed with the fonts. |

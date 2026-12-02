@@ -49,9 +49,16 @@ class FailingWebSocket {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   FailingWebSocket.instances = [];
 });
+
+async function advancePastLiveRetries(): Promise<void> {
+  await Promise.resolve(); // first websocket failure is queued as a microtask
+  await vi.advanceTimersByTimeAsync(600);
+  await vi.advanceTimersByTimeAsync(1_200);
+}
 
 describe("trade adapter routing", () => {
   it("uses Binance as the backwards-compatible default for untagged symbols", () => {
@@ -61,6 +68,7 @@ describe("trade adapter routing", () => {
   });
 
   it("falls back to clearly-labelled synthetic tape when live connection fails", async () => {
+    vi.useFakeTimers();
     vi.stubGlobal("WebSocket", FailingWebSocket);
     const statuses: TradeTapeStatus[] = [];
     const unsubscribe = subscribeOrderflowTrades(
@@ -71,7 +79,7 @@ describe("trade adapter routing", () => {
       },
     );
 
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await advancePastLiveRetries();
     unsubscribe();
 
     expect(statuses[0]).toEqual({ mode: "live", phase: "connecting" });
@@ -84,6 +92,7 @@ describe("trade adapter routing", () => {
   });
 
   it("treats explicit venue subscription errors as live-feed failure", async () => {
+    vi.useFakeTimers();
     vi.stubGlobal("WebSocket", VenueErrorWebSocket);
     const statuses: TradeTapeStatus[] = [];
     const unsubscribe = subscribeOrderflowTrades(
@@ -94,7 +103,7 @@ describe("trade adapter routing", () => {
       },
     );
 
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await advancePastLiveRetries();
     unsubscribe();
 
     expect(statuses.at(-1)).toEqual({

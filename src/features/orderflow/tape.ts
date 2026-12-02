@@ -1,10 +1,12 @@
 import type { TapeModel, TradePrint } from "./types";
 
 export const MAX_TAPE_ROWS = 60;
+export const MAX_TAPE_IDS = 500;
 
 export function emptyTapeModel(): TapeModel {
   return {
     trades: [],
+    recentIds: [],
     cvd: 0,
     buyVolume: 0,
     sellVolume: 0,
@@ -36,7 +38,7 @@ export function reduceTradeBatch(
   const valid = batch.filter(validTrade);
   if (valid.length === 0) return previous;
 
-  const seen = new Set(previous.trades.map((trade) => trade.id));
+  const seen = new Set(previous.recentIds);
   const chronological = [...valid].sort((a, b) => a.timestamp - b.timestamp);
   const fresh: TradePrint[] = [];
   let cvd = previous.cvd;
@@ -58,8 +60,10 @@ export function reduceTradeBatch(
 
   if (fresh.length === 0) return previous;
   const newestFirst = [...fresh].reverse();
+  const recentIds = [...previous.recentIds, ...fresh.map((trade) => trade.id)].slice(-MAX_TAPE_IDS);
   return {
     trades: [...newestFirst, ...previous.trades].slice(0, maxRows),
+    recentIds,
     cvd,
     buyVolume,
     sellVolume,

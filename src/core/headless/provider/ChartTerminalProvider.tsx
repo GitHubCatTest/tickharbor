@@ -48,7 +48,9 @@ import {
   applyAlertTrigger,
   getAlertLineExtendData,
   isAlertEnabled,
+  isDuplicateAlertTrigger,
   type Alert,
+  type AlertTriggerDirection,
 } from "./featureTypes";
 import {
   applyWatchlistTick,
@@ -843,20 +845,35 @@ export function KlinechartsUIProvider({
           baseline < alert.price && (currentValue >= alert.price || touched);
         const crossedDown =
           baseline > alert.price && (currentValue <= alert.price || touched);
+        const direction: AlertTriggerDirection | null = crossedUp
+          ? "up"
+          : crossedDown
+            ? "down"
+            : null;
         const shouldTrigger =
-          alert.condition === "crossing_up"
-            ? crossedUp
+          direction !== null &&
+          (alert.condition === "crossing_up"
+            ? direction === "up"
             : alert.condition === "crossing_down"
-              ? crossedDown
-              : crossedUp || crossedDown;
+              ? direction === "down"
+              : true);
+        const trigger = direction
+          ? {
+              timestamp: triggeredAt,
+              value: currentValue,
+              barTimestamp: formingBar.timestamp,
+              direction,
+            }
+          : null;
 
-        if (shouldTrigger) {
+        if (
+          shouldTrigger &&
+          trigger &&
+          !isDuplicateAlertTrigger(alert, trigger)
+        ) {
           triggeredIds.push(alert.id);
           triggerValues[alert.id] = currentValue;
-          const recorded = applyAlertTrigger(alert, {
-            timestamp: triggeredAt,
-            value: currentValue,
-          });
+          const recorded = applyAlertTrigger(alert, trigger);
           // Listeners historically receive `triggered: true` for the firing
           // even when a repeating alert immediately re-arms in the store.
           const fired = { ...recorded, triggered: true };
