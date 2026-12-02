@@ -5,6 +5,7 @@ import { fetchJson } from "./http";
 import { InFlightCache, UniverseCache } from "./cache";
 import {
   aggregateCandles,
+  filterCandleWindow,
   FixedIntervalCandleAggregator,
   sortAndDedupeCandles,
 } from "./candles";
@@ -226,7 +227,10 @@ export class KrakenDataSource implements DataSource {
             .map(mapKrakenOhlcRow)
             .filter((bar) => bar.timestamp < to && (from <= 0 || bar.timestamp >= from)),
         );
-        return plan.aggregateMs ? aggregateCandles(candles, plan.aggregateMs) : candles;
+        const output = plan.aggregateMs
+          ? aggregateCandles(candles, plan.aggregateMs)
+          : candles;
+        return filterCandleWindow(output, from, to);
       },
     );
   }

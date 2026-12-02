@@ -23,6 +23,18 @@ function finiteCandle(candle: KLineData): boolean {
   );
 }
 
+
+/** Apply the Datafeed time window: inclusive `from` (when positive), exclusive `to`. */
+export function filterCandleWindow(
+  candles: KLineData[],
+  from: number,
+  to: number,
+): KLineData[] {
+  return candles.filter(
+    (bar) => bar.timestamp < to && (from <= 0 || bar.timestamp >= from),
+  );
+}
+
 /**
  * Enforce the Datafeed loader contract: ascending timestamps with at most one
  * bar per timestamp. Later duplicates win because exchange websocket/retry

@@ -1,11 +1,14 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
+  Columns3,
+  FileDown,
   FlaskConical,
   LayoutGrid,
   RefreshCw,
   Search,
   Table2,
+  Timer,
   TriangleAlert,
   WifiOff,
 } from "lucide-react";
@@ -15,13 +18,36 @@ import { usePersistentState } from "@/features/chart/hooks/use-persistent-state"
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { SimpleTooltip as Tooltip } from "@/features/chart/components/ui/simple-tooltip";
 import { cn } from "@/lib/utils";
 import { LIVE_SOURCE_META } from "../market-data";
-import { filterScreenerRows, sortScreenerRows } from "../screener-utils";
+import {
+  DEFAULT_VISIBLE_SCREENER_COLUMNS,
+  SCREENER_COLUMNS,
+  SCREENER_EXPORT_COLUMNS,
+  SCREENER_REFRESH_OPTIONS_MS,
+  buildScreenerCsv,
+  filterScreenerRows,
+  normalizeScreenerRefreshMs,
+  normalizeVisibleScreenerColumns,
+  pruneScreenerRowSelection,
+  screenerCsvFilename,
+  sortScreenerRows,
+  toggleScreenerColumn,
+} from "../screener-utils";
 import { useMarketScreener } from "../use-market-screener";
 import type {
   ScreenerSort,
+  ScreenerSortKey,
   ScreenerSymbolSelection,
   ScreenerTicker,
 } from "../types";
@@ -65,6 +91,20 @@ function CenteredState({
   );
 }
 
+function downloadCsvFile(filename: string, csv: string) {
+  const blob = new Blob([`\uFEFF${csv}`], {
+    type: "text/csv;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
+
 /**
  * Market screener integration seam: inside TickHarbor the default path uses
  * the existing terminal provider (`useSymbolSearch().selectSymbol`) to switch
@@ -79,15 +119,30 @@ export function ScreenerPanel({
   const { t } = useChartT();
   const { state } = useKlinechartsUI();
   const { selectSymbol } = useSymbolSearch();
-  const { snapshot, isLoading, isRefreshing, fatalError, reload } = useMarketScreener();
+  const [storedRefreshMs, setStoredRefreshMs] = usePersistentState(
+    "screener.refreshMs",
+    15_000,
+  );
+  const refreshMs = normalizeScreenerRefreshMs(storedRefreshMs);
+  const { snapshot, isLoading, isRefreshing, fatalError, reload } =
+    useMarketScreener(refreshMs);
 
   const [query, setQuery] = useState("");
   const [source, setSource] = usePersistentState("screener.source", "all");
   const [storedView, setStoredView] = usePersistentState("screener.view", "table");
+  const [storedVisibleColumns, setStoredVisibleColumns] = usePersistentState<
+    ScreenerSortKey[]
+  >("screener.columns", DEFAULT_VISIBLE_SCREENER_COLUMNS);
   const [sort, setSort] = useState<ScreenerSort>(DEFAULT_SORT);
+  const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const rows = useMemo(() => snapshot?.rows ?? [], [snapshot]);
   const view = storedView === "heatmap" ? "heatmap" : "table";
+  const visibleColumns = useMemo(
+    () => normalizeVisibleScreenerColumns(storedVisibleColumns),
+    [storedVisibleColumns],
+  );
   const syntheticAvailable = rows.some((row) => row.source === "synthetic");
   const effectiveSource =
     source === "all" ||
@@ -105,6 +160,27 @@ export function ScreenerPanel({
     [filteredRows, sort],
   );
 
+  useEffect(() => {
+    setSelectedRowIds((current) => {
+      const next = pruneScreenerRowSelection(current, sortedRows);
+      const unchanged =
+        next.length === current.length &&
+        next.every((id) => current.includes(id));
+      return unchanged ? current : next;
+    });
+  }, [sortedRows]);
+
+  useEffect(() => {
+    if (!exportNotice) return;
+    const timer = window.setTimeout(() => setExportNotice(null), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [exportNotice]);
+
+  const selectedRows = useMemo(() => {
+    const selected = new Set(selectedRowIds);
+    return sortedRows.filter((row) => selected.has(row.id));
+  }, [sortedRows, selectedRowIds]);
+
   const selectRow = useCallback(
     (row: ScreenerTicker) => {
       const selection: ScreenerSymbolSelection = {
@@ -116,6 +192,26 @@ export function ScreenerPanel({
       else selectSymbol(selection);
     },
     [onSelectSymbol, selectSymbol],
+  );
+
+  const exportRows = useCallback(
+    (rowsToExport: readonly ScreenerTicker[], selectedOnly: boolean) => {
+      if (rowsToExport.length === 0) return;
+      const columns = SCREENER_EXPORT_COLUMNS.map((column) => ({
+        key: column.key,
+        label: t(column.labelKey),
+      }));
+      downloadCsvFile(
+        screenerCsvFilename(),
+        buildScreenerCsv(rowsToExport, columns),
+      );
+      setExportNotice(
+        t(selectedOnly ? "screener.exportedSelected" : "screener.exported", {
+          count: rowsToExport.length,
+        }),
+      );
+    },
+    [t],
   );
 
   const failedSources = LIVE_SOURCE_META.filter((item) => snapshot?.errors[item.id]).map(
@@ -131,6 +227,13 @@ export function ScreenerPanel({
 
   const showInitialLoading = isLoading && rows.length === 0;
   const showFatalError = !showInitialLoading && fatalError != null && rows.length === 0;
+  const rowSummary =
+    selectedRows.length > 0
+      ? t("screener.rowsSelected", {
+          selected: selectedRows.length,
+          total: filteredRows.length,
+        })
+      : t("screener.rows", { count: filteredRows.length });
 
   return (
     <aside className="flex h-full w-full flex-col bg-card" aria-label={t("screener.title")}>
@@ -138,17 +241,91 @@ export function ScreenerPanel({
         <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           {t("screener.title")}
         </span>
-        <Tooltip content={t("screener.refresh")} side="left">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t("screener.refresh")}
-            onClick={reload}
-          >
-            <RefreshCw className={cn("size-3.5", isRefreshing && "animate-spin")} />
-          </Button>
-        </Tooltip>
+        <div className="flex items-center gap-0.5">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("screener.exportCsv")}
+                title={t("screener.exportCsv")}
+                disabled={sortedRows.length === 0}
+              >
+                <FileDown className="size-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuItem
+                className="text-xs"
+                onSelect={() => exportRows(sortedRows, false)}
+              >
+                {t("screener.exportFiltered")}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="text-xs"
+                disabled={selectedRows.length === 0}
+                onSelect={() => exportRows(selectedRows, true)}
+              >
+                {t("screener.exportSelected", { count: selectedRows.length })}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("screener.columns")}
+                title={t("screener.columns")}
+              >
+                <Columns3 className="size-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuLabel>{t("screener.columns")}</DropdownMenuLabel>
+              {SCREENER_COLUMNS.map((column) => (
+                <DropdownMenuCheckboxItem
+                  key={column.key}
+                  className="text-xs"
+                  checked={visibleColumns.includes(column.key)}
+                  disabled={column.key === "symbol"}
+                  onSelect={(event) => event.preventDefault()}
+                  onCheckedChange={() =>
+                    setStoredVisibleColumns(
+                      toggleScreenerColumn(visibleColumns, column.key),
+                    )
+                  }
+                >
+                  {t(column.labelKey)}
+                </DropdownMenuCheckboxItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="text-xs"
+                onSelect={() =>
+                  setStoredVisibleColumns([...DEFAULT_VISIBLE_SCREENER_COLUMNS])
+                }
+              >
+                {t("screener.resetColumns")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <Tooltip content={t("screener.refresh")} side="left">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("screener.refresh")}
+              onClick={reload}
+            >
+              <RefreshCw className={cn("size-3.5", isRefreshing && "animate-spin")} />
+            </Button>
+          </Tooltip>
+        </div>
       </div>
 
       <div className="shrink-0 space-y-2 border-b border-border p-2">
@@ -182,6 +359,30 @@ export function ScreenerPanel({
               )}
             </select>
             <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          </label>
+
+          <label className="relative w-[4.9rem] shrink-0">
+            <span className="sr-only">{t("screener.autoRefresh")}</span>
+            <Timer className="pointer-events-none absolute left-1.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
+            <select
+              value={refreshMs}
+              onChange={(event) => setStoredRefreshMs(Number(event.target.value))}
+              aria-label={t("screener.autoRefresh")}
+              className="h-7 w-full appearance-none rounded-md border border-input bg-transparent pl-5 pr-5 text-xs text-foreground outline-none transition-colors hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+            >
+              {SCREENER_REFRESH_OPTIONS_MS.map((milliseconds) => (
+                <option key={milliseconds} value={milliseconds}>
+                  {milliseconds === 0
+                    ? t("screener.refreshOff")
+                    : milliseconds < 60_000
+                      ? t("screener.refreshSeconds", {
+                          seconds: milliseconds / 1_000,
+                        })
+                      : t("screener.refreshMinute")}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
           </label>
 
           <div className="flex shrink-0 overflow-hidden rounded-md border border-border" role="group" aria-label={t("screener.view")}>
@@ -258,15 +459,20 @@ export function ScreenerPanel({
           rows={sortedRows}
           activeSymbol={state.symbol}
           sort={sort}
+          visibleColumns={visibleColumns}
+          selectedRowIds={selectedRowIds}
           onSortChange={setSort}
           onSelect={selectRow}
+          onSelectionChange={setSelectedRowIds}
           t={t}
         />
       )}
 
-      <div className="flex h-7 shrink-0 items-center justify-between border-t border-border px-3 text-[10px] text-muted-foreground">
-        <span>{t("screener.rows", { count: filteredRows.length })}</span>
-        <span className="tabular-nums">
+      <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-border px-3 text-[10px] text-muted-foreground">
+        <span className="min-w-0 truncate" aria-live="polite">
+          {exportNotice ?? rowSummary}
+        </span>
+        <span className="shrink-0 tabular-nums">
           {updatedTime ? t("screener.updated", { time: updatedTime }) : ""}
         </span>
       </div>

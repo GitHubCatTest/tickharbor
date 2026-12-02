@@ -245,6 +245,14 @@ describe("runDataSourceConformance", () => {
     expect(issueCodes(report)).toContain("history/forward-overlap");
   });
 
+  it("catches candles at or after the exclusive history upper bound", async () => {
+    const candles = [...makeCandles(), candle(NOW, 999)];
+    const report = await runFixture({ candles, ignoreTo: true });
+
+    expect(report.ok).toBe(false);
+    expect(issueCodes(report)).toContain("history/window-violation");
+  });
+
   it("catches history responses below the requested lower bound", async () => {
     const report = await runFixture({ ignoreFrom: true });
 

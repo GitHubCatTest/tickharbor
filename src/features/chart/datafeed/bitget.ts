@@ -4,6 +4,7 @@ import { fetchJson } from "./http";
 import { InFlightCache, UniverseCache } from "./cache";
 import {
   aggregateCandles,
+  filterCandleWindow,
   FixedIntervalCandleAggregator,
   sortAndDedupeCandles,
 } from "./candles";
@@ -229,7 +230,10 @@ export class BitgetDataSource implements DataSource {
         const candles = sortAndDedupeCandles(
           rows.map(mapBitgetKline).filter((bar) => bar.timestamp < to),
         );
-        return plan.aggregateMs ? aggregateCandles(candles, plan.aggregateMs) : candles;
+        const output = plan.aggregateMs
+          ? aggregateCandles(candles, plan.aggregateMs)
+          : candles;
+        return filterCandleWindow(output, from, to);
       },
     );
   }

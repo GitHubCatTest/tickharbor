@@ -88,6 +88,7 @@ export const DepthLadder = memo(function DepthLadder({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col">
+        {/* Asks: best ask sits just above the spread row; scroll up for depth. */}
         <div
           role="list"
           aria-label={copy.asks}

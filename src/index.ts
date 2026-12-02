@@ -12,6 +12,23 @@ export { SymbolInfoPanel } from "./features/chart/components/SymbolInfoPanel"
 export { ChartBuySell } from "./features/chart/components/ChartBuySell"
 export { ChartRRTool } from "./features/chart/components/ChartRRTool"
 export {
+  ChartObjectTreePanel,
+  ObjectTreePanel,
+  type ChartObjectTreePanelProps,
+  type ObjectTreePanelLabels,
+  type ObjectTreePanelProps,
+} from "./features/chart/components/object-tree"
+export {
+  useObjectTree,
+  buildObjectTreeGroups,
+  readObjectTreeLabel,
+  writeObjectTreeLabel,
+  type ObjectTreeGroup,
+  type ObjectTreeItem,
+  type UseObjectTreeOptions,
+  type UseObjectTreeReturn,
+} from "./features/object-tree"
+export {
   ChartJournalTradeDialog,
   type ChartJournalTradeDraft,
   type ChartAccountOption,

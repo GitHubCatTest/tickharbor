@@ -1,9 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useId } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import type { PartialSymbolInfo } from "@/features/chart/datafeed";
 import { isSameChartSymbol } from "@/features/chart/utils/chart-symbol-url";
 import { CoinIcon } from "@/lib/market-icons";
 import { cn, formatCompact, formatPercent, formatPrice } from "@/lib/utils";
+import {
+  SCREENER_COLUMNS,
+  rangeScreenerRowSelection,
+  toggleScreenerRowSelection,
+} from "../screener-utils";
 import { useElementSize } from "../use-element-size";
 import type {
   ScreenerSort,
@@ -13,36 +18,28 @@ import type {
 
 const ROW_HEIGHT = 28;
 const OVERSCAN = 8;
-const COLUMN_COUNT = 6;
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
-
-const COLUMNS: Array<{
-  key: ScreenerSortKey;
-  labelKey: string;
-  align: "left" | "right";
-}> = [
-  { key: "symbol", labelKey: "screener.col.symbol", align: "left" },
-  { key: "price", labelKey: "screener.col.price", align: "right" },
-  { key: "change", labelKey: "screener.col.change", align: "right" },
-  { key: "volume", labelKey: "screener.col.volume", align: "right" },
-  { key: "high", labelKey: "screener.col.high", align: "right" },
-  { key: "low", labelKey: "screener.col.low", align: "right" },
-];
 
 export function ScreenerTable({
   rows,
   activeSymbol,
   sort,
+  visibleColumns,
+  selectedRowIds,
   onSortChange,
   onSelect,
+  onSelectionChange,
   t,
 }: {
   rows: ScreenerTicker[];
   activeSymbol: PartialSymbolInfo | null;
   sort: ScreenerSort;
+  visibleColumns: readonly ScreenerSortKey[];
+  selectedRowIds: readonly string[];
   onSortChange: (sort: ScreenerSort) => void;
   onSelect: (row: ScreenerTicker) => void;
+  onSelectionChange: (rowIds: string[]) => void;
   t: Translate;
 }) {
   const [viewportRef, viewportSize] = useElementSize<HTMLDivElement>();
@@ -50,6 +47,8 @@ export function ScreenerTable({
   const [focusIndex, setFocusIndex] = useState(0);
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
   const pendingFocusRef = useRef<number | null>(null);
+  const selectionAnchorRef = useRef<string | null>(null);
+  const selectionHelpId = useId();
 
   const viewportHeight = viewportSize.height || 260;
   const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
@@ -60,6 +59,15 @@ export function ScreenerTable({
   const visibleRows = useMemo(
     () => rows.slice(startIndex, endIndex),
     [rows, startIndex, endIndex],
+  );
+  const visibleColumnDefs = useMemo(() => {
+    const visible = new Set(visibleColumns);
+    return SCREENER_COLUMNS.filter((column) => visible.has(column.key));
+  }, [visibleColumns]);
+  const selectedIdSet = useMemo(() => new Set(selectedRowIds), [selectedRowIds]);
+  const totalColumnWidth = visibleColumnDefs.reduce(
+    (total, column) => total + column.width,
+    0,
   );
   const topSpacer = startIndex * ROW_HEIGHT;
   const bottomSpacer = Math.max(0, (rows.length - endIndex) * ROW_HEIGHT);
@@ -107,6 +115,48 @@ export function ScreenerTable({
     }
   };
 
+  const toggleRowSelection = (row: ScreenerTicker) => {
+    onSelectionChange(toggleScreenerRowSelection(selectedRowIds, row.id));
+    selectionAnchorRef.current = row.id;
+  };
+
+  const selectRangeToRow = (row: ScreenerTicker) => {
+    const anchorId = selectionAnchorRef.current ?? row.id;
+    const range = rangeScreenerRowSelection(rows, anchorId, row.id);
+    onSelectionChange(range.length > 0 ? range : [row.id]);
+    if (range.length === 0) selectionAnchorRef.current = row.id;
+  };
+
+  const activateRow = (row: ScreenerTicker) => {
+    selectionAnchorRef.current = row.id;
+    if (selectedRowIds.length > 0) onSelectionChange([]);
+    onSelect(row);
+  };
+
+  const moveRowFocus = (index: number, extendSelection: boolean) => {
+    if (rows.length === 0) return;
+    const target = Math.max(0, Math.min(index, rows.length - 1));
+    focusRow(target);
+    if (extendSelection) selectRangeToRow(rows[target]);
+  };
+
+  const handleRowClick = (
+    event: React.MouseEvent<HTMLTableRowElement>,
+    index: number,
+    row: ScreenerTicker,
+  ) => {
+    setFocusIndex(index);
+    if (event.metaKey || event.ctrlKey) {
+      event.preventDefault();
+      toggleRowSelection(row);
+    } else if (event.shiftKey) {
+      event.preventDefault();
+      selectRangeToRow(row);
+    } else {
+      activateRow(row);
+    }
+  };
+
   const handleRowKeyDown = (
     event: React.KeyboardEvent<HTMLTableRowElement>,
     index: number,
@@ -114,19 +164,54 @@ export function ScreenerTable({
   ) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      onSelect(row);
+      if (event.metaKey || event.ctrlKey) {
+        toggleRowSelection(row);
+      } else if (event.shiftKey && event.key === " ") {
+        selectRangeToRow(row);
+      } else {
+        activateRow(row);
+      }
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
-      focusRow(index + 1);
+      moveRowFocus(index + 1, event.shiftKey);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      focusRow(index - 1);
+      moveRowFocus(index - 1, event.shiftKey);
     } else if (event.key === "Home") {
       event.preventDefault();
-      focusRow(0);
+      moveRowFocus(0, event.shiftKey);
     } else if (event.key === "End") {
       event.preventDefault();
-      focusRow(rows.length - 1);
+      moveRowFocus(rows.length - 1, event.shiftKey);
+    }
+  };
+
+  const renderCell = (row: ScreenerTicker, key: ScreenerSortKey) => {
+    switch (key) {
+      case "symbol":
+        return (
+          <div className="flex min-w-0 items-center gap-2">
+            <CoinIcon ticker={row.ticker} className="size-4" />
+            <div className="min-w-0 leading-tight">
+              <div className="truncate font-medium text-foreground">
+                {row.ticker}
+              </div>
+              <div className="truncate text-[10px] text-muted-foreground">
+                {row.exchange}
+              </div>
+            </div>
+          </div>
+        );
+      case "price":
+        return formatPrice(row.price);
+      case "change":
+        return formatPercent(row.changePercent);
+      case "volume":
+        return formatCompact(row.volume);
+      case "high":
+        return formatPrice(row.high);
+      case "low":
+        return formatPrice(row.low);
     }
   };
 
@@ -136,19 +221,27 @@ export function ScreenerTable({
       className="min-h-0 flex-1 overflow-auto outline-none"
       onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
     >
-      <table className="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-xs">
+      <span id={selectionHelpId} className="sr-only">
+        {t("screener.selectionHelp")}
+      </span>
+      <table
+        role="grid"
+        aria-multiselectable="true"
+        aria-describedby={selectionHelpId}
+        className="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-xs"
+      >
         <caption className="sr-only">{t("screener.title")}</caption>
         <colgroup>
-          <col className="w-[28%]" />
-          <col className="w-[14%]" />
-          <col className="w-[13%]" />
-          <col className="w-[15%]" />
-          <col className="w-[15%]" />
-          <col className="w-[15%]" />
+          {visibleColumnDefs.map((column) => (
+            <col
+              key={column.key}
+              style={{ width: `${(column.width / totalColumnWidth) * 100}%` }}
+            />
+          ))}
         </colgroup>
         <thead className="sticky top-0 z-10 bg-card">
           <tr className="shadow-[inset_0_-1px_0_var(--border)]">
-            {COLUMNS.map((column) => {
+            {visibleColumnDefs.map((column) => {
               const active = sort.key === column.key;
               const direction = active ? sort.direction : undefined;
               return (
@@ -198,12 +291,13 @@ export function ScreenerTable({
         <tbody>
           {topSpacer > 0 && (
             <tr aria-hidden="true">
-              <td colSpan={COLUMN_COUNT} style={{ height: topSpacer }} className="p-0" />
+              <td colSpan={visibleColumnDefs.length} style={{ height: topSpacer }} className="p-0" />
             </tr>
           )}
           {visibleRows.map((row, offset) => {
             const index = startIndex + offset;
             const active = isSameChartSymbol(activeSymbol, row);
+            const selected = selectedIdSet.has(row.id);
             const up = row.changePercent >= 0;
             return (
               <tr
@@ -214,60 +308,47 @@ export function ScreenerTable({
                 }}
                 tabIndex={index === boundedFocusIndex ? 0 : -1}
                 aria-current={active ? "true" : undefined}
+                aria-selected={selected}
                 aria-label={t("screener.select", {
                   ticker: row.ticker,
                   exchange: row.exchange,
                 })}
                 className={cn(
                   "h-7 cursor-pointer transition-colors outline-none hover:bg-accent/70 focus-visible:bg-accent focus-visible:shadow-[inset_2px_0_0_var(--ring)]",
-                  active && "bg-primary/10 hover:bg-primary/15",
+                  active && selected
+                    ? "bg-primary/20 hover:bg-primary/25"
+                    : active
+                      ? "bg-primary/10 hover:bg-primary/15"
+                      : selected
+                        ? "bg-accent/80 hover:bg-accent"
+                        : undefined,
                 )}
-                onClick={() => {
-                  setFocusIndex(index);
-                  onSelect(row);
-                }}
+                onClick={(event) => handleRowClick(event, index, row)}
                 onFocus={() => setFocusIndex(index)}
                 onKeyDown={(event) => handleRowKeyDown(event, index, row)}
               >
-                <td className="border-b border-border/45 px-2 py-0">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <CoinIcon ticker={row.ticker} className="size-4" />
-                    <div className="min-w-0 leading-tight">
-                      <div className="truncate font-medium text-foreground">
-                        {row.ticker}
-                      </div>
-                      <div className="truncate text-[10px] text-muted-foreground">
-                        {row.exchange}
-                      </div>
-                    </div>
-                  </div>
-                </td>
-                <td className="border-b border-border/45 px-2 py-0 text-right font-mono tabular-nums">
-                  {formatPrice(row.price)}
-                </td>
-                <td
-                  className={cn(
-                    "border-b border-border/45 px-2 py-0 text-right font-mono tabular-nums",
-                    up ? "text-bull" : "text-bear",
-                  )}
-                >
-                  {formatPercent(row.changePercent)}
-                </td>
-                <td className="border-b border-border/45 px-2 py-0 text-right font-mono tabular-nums text-muted-foreground">
-                  {formatCompact(row.volume)}
-                </td>
-                <td className="border-b border-border/45 px-2 py-0 text-right font-mono tabular-nums text-muted-foreground">
-                  {formatPrice(row.high)}
-                </td>
-                <td className="border-b border-border/45 px-2 py-0 text-right font-mono tabular-nums text-muted-foreground">
-                  {formatPrice(row.low)}
-                </td>
+                {visibleColumnDefs.map((column) => (
+                  <td
+                    key={column.key}
+                    className={cn(
+                      "border-b border-border/45 px-2 py-0",
+                      column.align === "right" && "text-right font-mono tabular-nums",
+                      column.key === "change" && (up ? "text-bull" : "text-bear"),
+                      (column.key === "volume" ||
+                        column.key === "high" ||
+                        column.key === "low") &&
+                        "text-muted-foreground",
+                    )}
+                  >
+                    {renderCell(row, column.key)}
+                  </td>
+                ))}
               </tr>
             );
           })}
           {bottomSpacer > 0 && (
             <tr aria-hidden="true">
-              <td colSpan={COLUMN_COUNT} style={{ height: bottomSpacer }} className="p-0" />
+              <td colSpan={visibleColumnDefs.length} style={{ height: bottomSpacer }} className="p-0" />
             </tr>
           )}
         </tbody>

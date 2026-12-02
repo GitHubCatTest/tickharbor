@@ -62,10 +62,15 @@ export class UniverseCache<T> {
     signal?: AbortSignal,
   ): Promise<T[]> {
     const now = Date.now();
-    if (this.value && now < this.expiresAt) return Promise.resolve(this.value);
+    if (this.value && now < this.expiresAt) {
+      return withCallerCancellation(Promise.resolve(this.value), signal);
+    }
     if (this.pending) return withCallerCancellation(this.pending, signal);
     if (now < this.retryAt) {
-      return Promise.resolve(this.value ?? [...this.options.fallback]);
+      return withCallerCancellation(
+        Promise.resolve(this.value ?? [...this.options.fallback]),
+        signal,
+      );
     }
 
     // Intentionally do not pass one caller's AbortSignal into the shared

@@ -303,7 +303,6 @@ export function subscribeOrderflowTrades(
   const retryDelaysMs = [600, 1_200];
   let disposed = false;
   let fallbackStarted = false;
-  let liveStreaming = false;
   let failures = 0;
   let stopLive: Cleanup | null = null;
   let stopSynthetic: Cleanup | null = null;
@@ -334,16 +333,15 @@ export function subscribeOrderflowTrades(
 
   const connectLive = () => {
     if (disposed || fallbackStarted) return;
-    liveStreaming = false;
     handlers.onStatus({ mode: "live", phase: "connecting" });
     stopLive = adapter(symbol, {
+      onOpen: () => {
+        if (disposed || fallbackStarted) return;
+        handlers.onStatus({ mode: "live", phase: "streaming" });
+      },
       onTrades: (trades) => {
         if (disposed || fallbackStarted) return;
         failures = 0;
-        if (!liveStreaming) {
-          liveStreaming = true;
-          handlers.onStatus({ mode: "live", phase: "streaming" });
-        }
         handlers.onTrades(trades);
       },
       onFailure: () => {

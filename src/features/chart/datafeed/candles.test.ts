@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   aggregateCandles,
+  filterCandleWindow,
   FixedIntervalCandleAggregator,
   sortAndDedupeCandles,
 } from "./candles";
@@ -18,6 +19,19 @@ function bar(timestamp: number, overrides: Partial<KLineData> = {}): KLineData {
     ...overrides,
   };
 }
+
+
+describe("filterCandleWindow", () => {
+  it("uses an inclusive lower bound and exclusive upper bound", () => {
+    expect(filterCandleWindow([bar(1_000), bar(2_000), bar(3_000)], 1_000, 3_000)
+      .map((candle) => candle.timestamp)).toEqual([1_000, 2_000]);
+  });
+
+  it("treats from=0 as unbounded", () => {
+    expect(filterCandleWindow([bar(1_000), bar(4_000)], 0, 3_000)
+      .map((candle) => candle.timestamp)).toEqual([1_000]);
+  });
+});
 
 describe("sortAndDedupeCandles", () => {
   it("sorts ascending, drops malformed bars, and lets later duplicates win", () => {

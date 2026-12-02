@@ -41,6 +41,19 @@ describe("UniverseCache", () => {
     await expect(cache.load(loader)).resolves.toEqual(["fallback"]);
     expect(loader).toHaveBeenCalledTimes(1);
   });
+
+
+  it("honors an already-aborted caller even when cached data is available", async () => {
+    const cache = new UniverseCache<string>({ fallback: ["fallback"] });
+    await cache.load(async () => ["BTC"]);
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(cache.load(async () => ["BTC"], controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+
 });
 
 describe("InFlightCache", () => {

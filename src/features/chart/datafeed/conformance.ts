@@ -47,7 +47,10 @@ export interface DataSourceConformanceOptions {
   period?: TerminalPeriod;
   /** Preferred symbol fixture. When omitted, the first valid listed symbol is used. */
   symbolTicker?: string;
-  /** Query passed to searchSymbols. Defaults to the selected symbol's exact ticker. */
+  /**
+   * Query passed to searchSymbols. Defaults to the selected symbol's exact
+   * ticker. A custom probe is still expected to match that fixture symbol.
+   */
   searchProbe?: string;
   /** Upper bound for the initial history request. Defaults to Date.now(). */
   nowMs?: number;
@@ -76,6 +79,12 @@ export interface DataSourceConformanceOptions {
   postUnsubscribeMs?: number;
   /** How long to wait for the first depth snapshot. */
   depthObservationMs?: number;
+  /**
+   * Whether an implemented depth feed must produce a snapshot during
+   * `depthObservationMs`. Enabled by default because order-book subscriptions
+   * are expected to seed their initial snapshot; disable for very slow fixtures.
+   */
+  requireDepthSnapshot?: boolean;
 }
 
 const DEFAULT_PERIOD: TerminalPeriod = { span: 1, type: "minute", label: "1m" };
@@ -194,7 +203,7 @@ function metadataProblems(
       issues,
       check,
       "symbols/invalid-precision",
-      `${context} contains non-negative-integer precision violations at indexes ${examples(invalidPrecision)}`,
+      `${context} contains invalid pricePrecision/volumePrecision values at indexes ${examples(invalidPrecision)}; precision must be a non-negative integer`,
     );
   }
   if (invalidText.length > 0) {
@@ -811,7 +820,7 @@ export async function runDataSourceConformance(
       await sleep(depthObservationMs);
       const beforeUnsubscribe = depthSnapshots.length;
       observations.depthSnapshotsBeforeUnsubscribe = beforeUnsubscribe;
-      if (beforeUnsubscribe === 0) {
+      if ((options.requireDepthSnapshot ?? true) && beforeUnsubscribe === 0) {
         pushIssue(
           issues,
           "depth",

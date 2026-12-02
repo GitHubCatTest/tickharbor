@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Chart } from "klinecharts";
 import { useDrawingTools, useKlinechartsUI } from "@/core/headless";
 import { DRAWING_GROUP_ID } from "@/core/headless/provider/drawingOverlays";
 import {
@@ -12,6 +13,33 @@ import {
   writeObjectTreeLabel,
   type ObjectTreeGroup,
 } from "./model";
+
+
+// Object-tree metadata does not affect visibility/lock and therefore cannot be
+// diffed by the provider's drawing snapshot without making the core aware of a
+// feature-specific extendData namespace. This tiny per-chart notification bus
+// keeps simultaneous useObjectTree instances synchronized while remaining
+// scoped to this feature.
+type ObjectTreeLabelListener = (chart: Chart) => void;
+const objectTreeLabelListeners = new Set<ObjectTreeLabelListener>();
+
+function publishObjectTreeLabelChange(chart: Chart): void {
+  for (const listener of objectTreeLabelListeners) listener(chart);
+}
+
+function subscribeObjectTreeLabelChanges(
+  chart: Chart | null,
+  listener: () => void,
+): () => void {
+  if (!chart) return () => {};
+  const wrapped: ObjectTreeLabelListener = (changedChart) => {
+    if (changedChart === chart) listener();
+  };
+  objectTreeLabelListeners.add(wrapped);
+  return () => {
+    objectTreeLabelListeners.delete(wrapped);
+  };
+}
 
 export interface UseObjectTreeOptions {
   /** Optional localized/custom overlay type formatter (integration seam). */
@@ -98,9 +126,18 @@ export function useObjectTree(
   } = useKlinechartsUI();
   const drawingTools = useDrawingTools();
   // Labels live inside extendData, which the provider snapshot deliberately does
-  // not diff. Renames made through this hook bump this local revision; structural
-  // and visibility/lock changes still arrive through the shared snapshot.
+  // not diff. Renames made through any instance of this hook publish a feature-
+  // scoped revision; structural and visibility/lock changes still arrive through
+  // the shared snapshot.
   const [labelRevision, setLabelRevision] = useState(0);
+
+  useEffect(
+    () =>
+      subscribeObjectTreeLabelChanges(state.chart, () =>
+        setLabelRevision((revision) => revision + 1),
+      ),
+    [state.chart],
+  );
 
   const groups = useMemo(() => {
     void labelRevision;
@@ -165,7 +202,7 @@ export function useObjectTree(
         });
       }
       refreshDrawingOverlays();
-      setLabelRevision((revision) => revision + 1);
+      publishObjectTreeLabelChange(chart);
       return true;
     },
     [state.chart, refreshDrawingOverlays],
@@ -214,8 +251,22 @@ export function useObjectTree(
   );
 
   const removeObject = useCallback(
-    (id: string): boolean => removeObjects([id]) > 0,
-    [removeObjects],
+    (id: string): boolean => {
+      const chart = state.chart;
+      if (!chart) return false;
+      const exists =
+        getOverlaysScoped(chart, { id, groupId: DRAWING_GROUP_ID }).length > 0;
+      if (!exists) {
+        refreshDrawingOverlays();
+        return false;
+      }
+      // Single-row deletes use the drawing hook's canonical undo-aware removal
+      // path. The batch implementation below exists only because clear-visible
+      // must restore as one undo step.
+      drawingTools.removeDrawing(id);
+      return true;
+    },
+    [state.chart, drawingTools.removeDrawing, refreshDrawingOverlays],
   );
 
   const clearVisibleObjects = useCallback(

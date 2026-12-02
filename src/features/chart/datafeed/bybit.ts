@@ -3,7 +3,7 @@ import { OrderBookState } from "./orderbook";
 import { filterSymbolUniverse, precisionFromStep, SEARCH_MATCH_LIMIT } from "./search-utils";
 import { fetchJson } from "./http";
 import { InFlightCache, UniverseCache } from "./cache";
-import { sortAndDedupeCandles } from "./candles";
+import { filterCandleWindow, sortAndDedupeCandles } from "./candles";
 import type {
   DataSource,
   DepthSnapshot,
@@ -161,7 +161,7 @@ export class BybitDataSource implements DataSource {
           throw new Error(`Bybit kline failed: ${data.retMsg ?? data.retCode}`);
         }
         // Bybit returns newest-first; the chart expects oldest-first.
-        return sortAndDedupeCandles((data.result?.list ?? []).map(mapBybitKline));
+        return filterCandleWindow(sortAndDedupeCandles((data.result?.list ?? []).map(mapBybitKline)), from, to);
       },
     );
   }

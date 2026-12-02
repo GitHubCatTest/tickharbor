@@ -3,7 +3,7 @@ import { OrderBookState } from "./orderbook";
 import { filterSymbolUniverse, precisionFromStep, SEARCH_MATCH_LIMIT } from "./search-utils";
 import { fetchJson } from "./http";
 import { InFlightCache, UniverseCache } from "./cache";
-import { sortAndDedupeCandles } from "./candles";
+import { filterCandleWindow, sortAndDedupeCandles } from "./candles";
 import type {
   DataSource,
   DepthSnapshot,
@@ -158,7 +158,7 @@ export class OkxDataSource implements DataSource {
     // timestamp and `before` means newer than it; neither bound is included.
     // Source: https://www.okx.com/docs-v5/en/ (pagination and candlesticks)
     url.searchParams.set("after", String(to));
-    if (from > 0) url.searchParams.set("before", String(from));
+    if (from > 0) url.searchParams.set("before", String(Math.max(0, from - 1)));
     url.searchParams.set("limit", String(limit));
 
     const data = await fetchJson<{ code?: string; msg?: string; data?: string[][] }>(url);
@@ -186,7 +186,7 @@ export class OkxDataSource implements DataSource {
           rows = await this.fetchCandleRows("history-candles", symbol, bar, from, to, 100);
         }
         // OKX returns newest-first; the chart expects oldest-first.
-        return sortAndDedupeCandles(rows.map(mapOkxKline));
+        return filterCandleWindow(sortAndDedupeCandles(rows.map(mapOkxKline)), from, to);
       },
     );
   }

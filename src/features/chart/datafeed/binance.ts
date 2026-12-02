@@ -10,7 +10,7 @@ import type {
 import { filterSymbolUniverse, precisionFromStep, SEARCH_MATCH_LIMIT } from "./search-utils";
 import { fetchJson } from "./http";
 import { InFlightCache, UniverseCache } from "./cache";
-import { sortAndDedupeCandles } from "./candles";
+import { filterCandleWindow, sortAndDedupeCandles } from "./candles";
 import { ManagedSocket, notifyListeners } from "./ws";
 
 // Binance documents these hosts for unauthenticated public market data. They
@@ -182,7 +182,7 @@ export class BinanceDataSource implements DataSource {
 
         const data = await fetchJson<unknown[][]>(url);
         if (!Array.isArray(data)) throw new Error("Unexpected Binance kline response");
-        return sortAndDedupeCandles(data.map(mapBinanceKline));
+        return filterCandleWindow(sortAndDedupeCandles(data.map(mapBinanceKline)), from, to);
       },
     );
   }

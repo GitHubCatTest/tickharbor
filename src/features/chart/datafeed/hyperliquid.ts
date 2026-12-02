@@ -2,7 +2,7 @@ import { ManagedSocket, notifyListeners } from "./ws";
 import { filterSymbolUniverse, SEARCH_MATCH_LIMIT } from "./search-utils";
 import { postJson } from "./http";
 import { InFlightCache, UniverseCache } from "./cache";
-import { approximatePeriodMs, sortAndDedupeCandles } from "./candles";
+import { approximatePeriodMs, filterCandleWindow, sortAndDedupeCandles } from "./candles";
 import type {
   DataSource,
   DepthLevel,
@@ -121,7 +121,10 @@ export class HyperliquidDataSource implements DataSource {
   });
   private readonly historyCache = new InFlightCache();
   private socket: ManagedSocket | null = null;
-  private readonly topics = new Map<string, Set<(data: KLineData) => void>>();
+  private readonly topics = new Map<
+    string,
+    { callbacks: Set<(data: KLineData) => void>; refCount: number }
+  >();
   /** Display ticker -> exchange subscription coin, populated by the cached universe. */
   private readonly coinsByTicker = new Map<string, string>();
 
@@ -253,8 +256,10 @@ export class HyperliquidDataSource implements DataSource {
         if (!Array.isArray(rows)) {
           throw new Error("Unexpected Hyperliquid candleSnapshot response");
         }
-        return sortAndDedupeCandles(
-          rows.map(mapHyperliquidCandle).filter((bar) => bar.timestamp < to),
+        return filterCandleWindow(
+          sortAndDedupeCandles(rows.map(mapHyperliquidCandle)),
+          from,
+          to,
         );
       },
     );
@@ -286,9 +291,9 @@ export class HyperliquidDataSource implements DataSource {
           if (msg.channel !== "candle" || !msg.data) return;
           const candles = Array.isArray(msg.data) ? msg.data : [msg.data];
           for (const candle of candles) {
-            const callbacks = this.topics.get(subscriptionKey(candle.s, candle.i));
-            if (!callbacks) continue;
-            notifyListeners(callbacks, mapHyperliquidCandle(candle));
+            const topic = this.topics.get(subscriptionKey(candle.s, candle.i));
+            if (!topic) continue;
+            notifyListeners(topic.callbacks, mapHyperliquidCandle(candle));
           }
         },
       });
@@ -307,10 +312,11 @@ export class HyperliquidDataSource implements DataSource {
     const key = subscriptionKey(coin, interval);
     const existing = this.topics.get(key);
     if (existing) {
-      existing.add(callback);
+      existing.callbacks.add(callback);
+      existing.refCount += 1;
       return;
     }
-    this.topics.set(key, new Set([callback]));
+    this.topics.set(key, { callbacks: new Set([callback]), refCount: 1 });
     const socket = this.ensureSocket();
     if (socket.isOpen()) {
       socket.send({
@@ -324,7 +330,11 @@ export class HyperliquidDataSource implements DataSource {
     const coin = this.knownCoinForSymbol(symbol);
     const interval = hyperliquidPeriodToInterval(period);
     const key = subscriptionKey(coin, interval);
-    if (!this.topics.delete(key)) return;
+    const state = this.topics.get(key);
+    if (!state) return;
+    state.refCount -= 1;
+    if (state.refCount > 0) return;
+    this.topics.delete(key);
     if (this.socket?.isOpen()) {
       // Hyperliquid requires the unsubscribe subscription object to match the
       // original subscribe object exactly.
