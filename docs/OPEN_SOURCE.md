@@ -87,6 +87,18 @@ Contributors should:
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for workflow guidance.
 
+## Evaluated reuse opportunities
+
+A 2026-12-02 survey of open-source trading infrastructure found no permissively licensed full terminal that should replace TickHarbor's current KLineChart/React foundation. The most relevant future reuse candidates are:
+
+- [CCXT](https://github.com/ccxt/ccxt) (MIT) for optional server-side exchange connectivity, never for embedding private credentials in the browser;
+- [trading-signals](https://github.com/bennycode/trading-signals) (MIT) for streaming indicator calculations if the current built-in indicator layer needs expansion;
+- [dockview](https://github.com/dockview/dockview) (MIT) or [FlexLayout](https://github.com/caplin/FlexLayout) (MIT) if the workspace evolves into user-rearranged docking;
+- [FerroChart](https://github.com/0x0077/ferrochart) (Apache-2.0) only as an experimental order-flow rendering reference because the project is very young;
+- [QuantConnect LEAN](https://github.com/QuantConnect/Lean) (Apache-2.0) or [Hummingbot](https://github.com/hummingbot/hummingbot) (Apache-2.0) as optional separate backend services for sophisticated backtesting or execution workflows.
+
+Copyleft terminals such as `tradoor` and `Flowsurface` may be useful UX references, but their AGPL/GPL code should not be copied or vendored into TickHarbor's Apache-2.0 codebase.
+
 ## Roadmap
 
 The roadmap is directional rather than a commitment or release schedule.

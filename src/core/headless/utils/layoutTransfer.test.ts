@@ -90,11 +90,12 @@ describe("layout transfer serialization", () => {
     const entry = validEntry();
     entry.state.drawings[0].extendData = {
       apiKey: "redacted-a",
-      nested: { password: "redacted-b" },
+      secretKey: "redacted-b",
+      nested: { password: "redacted-c" },
       safeNote: "kept",
     };
     entry.state.indicators[0].styles = {
-      token: "redacted-c",
+      token: "redacted-d",
       color: "#ffffff",
     };
 
@@ -105,6 +106,7 @@ describe("layout transfer serialization", () => {
     expect(result.json).not.toContain("redacted-a");
     expect(result.json).not.toContain("redacted-b");
     expect(result.json).not.toContain("redacted-c");
+    expect(result.json).not.toContain("redacted-d");
 
     const imported = parseLayoutImport(result.json);
     expect(imported.ok).toBe(true);

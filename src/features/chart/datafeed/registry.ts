@@ -1,3 +1,4 @@
+import { abortReason } from "./http";
 import type {
   Datafeed,
   DataSource,
@@ -128,6 +129,7 @@ export class DatafeedRegistry implements Datafeed {
     const settled = await Promise.allSettled(
       scoped.map((s) => s.searchSymbols(search, signal)),
     );
+    if (signal?.aborted) throw abortReason(signal);
 
     const out: PartialSymbolInfo[] = [];
     settled.forEach((res, i) => {

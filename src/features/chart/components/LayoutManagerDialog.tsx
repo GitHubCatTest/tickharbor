@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import {
   useLayoutManager,
   validateLayoutImportFile,
+  MAX_LAYOUT_FILE_BYTES,
   type LayoutEntry,
 } from "@/core/headless";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
@@ -297,7 +298,7 @@ export function LayoutManagerDialog({ open, onOpenChange }: LayoutManagerDialogP
             <p className="text-xs text-muted-foreground">
               {tt(
                 "lm.importHint",
-                "Layout files are validated before import and limited to 512 KB.",
+                `Layout files are validated before import and limited to ${Math.round(MAX_LAYOUT_FILE_BYTES / 1024)} KB.`,
               )}
             </p>
           </TabsContent>

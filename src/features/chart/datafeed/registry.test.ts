@@ -136,4 +136,13 @@ describe("DatafeedRegistry", () => {
     expect(typeof reg.subscribeDepth({ ticker: "Y", source: "b" }, callback)).toBe("function");
   });
 
+
+  it("propagates caller cancellation from fanned-out search", async () => {
+    const reg = new DatafeedRegistry([makeSource("a", ["X"])]);
+    const controller = new AbortController();
+    const pending = reg.searchSymbols("", controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
 });
