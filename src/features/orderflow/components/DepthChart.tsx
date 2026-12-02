@@ -66,12 +66,13 @@ export const DepthChart = memo(function DepthChart({
   const bidArea = steppedArea(model.bids, scale);
   const askArea = steppedArea(model.asks, scale);
   const midX = model.mid == null ? null : scale.x(model.mid);
+  const midPct = midX == null ? null : ((midX - PAD_X) / (WIDTH - PAD_X * 2)) * 100;
   const bidTotal = model.bids[0]?.total ?? 0;
   const askTotal = model.asks[model.asks.length - 1]?.total ?? 0;
 
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label={copy.depthChartLabel}>
-      <div className="min-h-0 flex-1 px-1 pt-1">
+      <div className="relative min-h-0 flex-1 px-1 pt-1">
         <svg
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           preserveAspectRatio="none"
@@ -144,38 +145,19 @@ export const DepthChart = memo(function DepthChart({
             />
           )}
 
-          <text
-            x={PAD_X}
-            y={HEIGHT - 7}
-            fontSize="9"
-            fill="var(--muted-foreground)"
-            className="font-mono tabular-nums"
-          >
-            {formatPrice(model.minPrice, pricePrecision)}
-          </text>
-          {model.mid != null && (
-            <text
-              x={WIDTH / 2}
-              y={HEIGHT - 7}
-              textAnchor="middle"
-              fontSize="9"
-              fill="var(--foreground)"
-              className="font-mono tabular-nums"
+        </svg>
+        <div className="pointer-events-none absolute inset-x-2 bottom-1 flex justify-between font-mono text-[9px] leading-none text-muted-foreground tabular-nums">
+          <span>{formatPrice(model.minPrice, pricePrecision)}</span>
+          {midPct != null && model.mid != null && (
+            <span
+              className="absolute -translate-x-1/2 text-foreground"
+              style={{ left: `${Math.max(0, Math.min(100, midPct))}%` }}
             >
               {formatPrice(model.mid, pricePrecision)}
-            </text>
+            </span>
           )}
-          <text
-            x={WIDTH - PAD_X}
-            y={HEIGHT - 7}
-            textAnchor="end"
-            fontSize="9"
-            fill="var(--muted-foreground)"
-            className="font-mono tabular-nums"
-          >
-            {formatPrice(model.maxPrice, pricePrecision)}
-          </text>
-        </svg>
+          <span>{formatPrice(model.maxPrice, pricePrecision)}</span>
+        </div>
       </div>
 
       <div className="grid shrink-0 grid-cols-3 border-t border-border px-2 py-1 text-[10px]">

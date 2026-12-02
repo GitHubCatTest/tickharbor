@@ -176,7 +176,7 @@ export function TradingTerminal({
   initialPeriod,
   compact = false,
   datafeed: customDatafeed,
-  appName = "KlineChart",
+  appName = "TickHarbor",
   workspaceCellId,
   workspaceLayout,
   onWorkspaceLayoutChange,
@@ -196,7 +196,7 @@ export function TradingTerminal({
     () => customDatafeed ?? defaultDatafeedRegistry,
     [customDatafeed],
   )
-  const initialTheme = loadPersisted<string>("theme", "light")
+  const initialTheme = loadPersisted<string>("theme", "dark")
 
   useEffect(() => {
     if (compact) return
