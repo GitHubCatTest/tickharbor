@@ -1,0 +1,14 @@
+TickHarbor
+Copyright 2026 TickHarbor contributors
+
+This product includes software derived from klinechart-ui-core
+(https://github.com/aztharion/klinechart-ui-core), upstream commit
+189261ed52ba1798907aad2bdba93bf4d4dbf26c, licensed under the Apache License,
+Version 2.0.
+
+This product also uses KLineChart (https://github.com/klinecharts/KLineChart),
+licensed under the Apache License, Version 2.0.
+
+TickHarbor is an original open-source trading terminal integration. It does not
+copy or redistribute proprietary TradingView application code, artwork, icons,
+brand assets, or private market data.
