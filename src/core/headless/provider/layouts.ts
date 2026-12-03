@@ -3,6 +3,7 @@ import { DRAWING_GROUP_ID } from "./drawingOverlays";
 import { isChartTypeRendererIndicator } from "../data/candle-types";
 import { isCompareIndicatorName } from "../utils/compareSeries";
 import type { CompareSeriesSnapshot } from "../utils/compareState";
+import type { PortableDrawingEntry } from "../utils/drawingState";
 import type { ResolvedStorage } from "../storage";
 
 export const STORAGE_KEY_PREFIX = "klinecharts_layout:";
@@ -227,6 +228,46 @@ export function generateLayoutId(): string {
   });
 }
 
+/** Snapshot user-owned drawing overlays exactly as portable declarative state. */
+export function serializeChartDrawings(chart: Chart | null): PortableDrawingEntry[] {
+  if (!chart) return [];
+  const drawings: PortableDrawingEntry[] = [];
+  const allOverlays = chart.getOverlays({ groupId: DRAWING_GROUP_ID });
+  if (!allOverlays) return drawings;
+  for (const overlay of allOverlays) {
+    const points = (overlay.points ?? []).flatMap((point) => {
+      if (typeof point.value !== "number" || !Number.isFinite(point.value)) return [];
+      const output: { timestamp?: number; dataIndex?: number; value: number } = {
+        value: point.value,
+      };
+      if (typeof point.timestamp === "number" && Number.isFinite(point.timestamp)) {
+        output.timestamp = point.timestamp;
+      }
+      if (typeof point.dataIndex === "number" && Number.isFinite(point.dataIndex)) {
+        output.dataIndex = point.dataIndex;
+      }
+      return output.timestamp !== undefined || output.dataIndex !== undefined ? [output] : [];
+    });
+    if (points.length === 0) continue;
+    drawings.push({
+      name: overlay.name,
+      points,
+      ...(overlay.styles !== undefined ? { styles: overlay.styles } : {}),
+      ...(overlay.extendData !== undefined ? { extendData: overlay.extendData } : {}),
+      ...(overlay.lock != null ? { lock: overlay.lock } : {}),
+      ...(overlay.visible != null ? { visible: overlay.visible } : {}),
+      ...(overlay.mode != null ? { mode: overlay.mode } : {}),
+      ...(typeof overlay.paneId === "string" && overlay.paneId.length > 0
+        ? { paneId: overlay.paneId }
+        : {}),
+      ...(typeof overlay.zLevel === "number" && Number.isFinite(overlay.zLevel)
+        ? { zLevel: overlay.zLevel }
+        : {}),
+    });
+  }
+  return drawings;
+}
+
 export interface SerializeChartLayoutParams {
   chart: Chart | null;
   symbol: string;
@@ -280,10 +321,9 @@ export function serializeChartLayout({
   }
 
   const drawings: ChartLayoutState["drawings"] = [];
-  // Only drawing-tools overlays. Serializing everything here previously
-  // captured alert/order lines too, and loadLayout then recreated them
-  // without id/groupId/lock — breaking the alert line↔state pairing and
-  // duplicating them as plain drawings on every save.
+  // Only drawing-tools overlays. Layouts preserve klinecharts' partial point
+  // shape exactly for backward compatibility; the stricter portable drawing
+  // serializer above is used only by share-state handoff.
   const allOverlays = chart.getOverlays({ groupId: DRAWING_GROUP_ID });
   if (allOverlays) {
     for (const overlay of allOverlays) {
@@ -292,15 +332,9 @@ export function serializeChartLayout({
         points: overlay.points,
         styles: overlay.styles,
         extendData: overlay.extendData,
-        // Undo/redo payloads already carry these; layouts must too — a locked
-        // or hidden drawing used to reload unlocked and visible.
         ...(overlay.lock != null ? { lock: overlay.lock } : {}),
         ...(overlay.visible != null ? { visible: overlay.visible } : {}),
         ...(overlay.mode != null ? { mode: overlay.mode } : {}),
-        // Pane + stacking order. Without these a drawing created in a sub-pane
-        // (or re-ordered via the object tree) reloaded into the candle pane
-        // with the default zLevel, scrambling cross-pane placement and the
-        // bring-to-front/send-to-back ordering.
         ...(typeof overlay.paneId === "string" && overlay.paneId.length > 0
           ? { paneId: overlay.paneId }
           : {}),

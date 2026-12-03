@@ -61,6 +61,7 @@ import { useChartTypeDataLoader } from "@/features/chart/hooks/use-chart-type-da
 import { ensureChartTypeRendererIndicator } from "@/features/chart/lib/chart-types/time-series-controller"
 import { ChartInteractionProvider } from "@/features/chart/context/chart-interaction-context"
 import { ChartDrawingToolsProvider } from "@/features/chart/context/chart-drawing-tools-context"
+import { useSharedDrawingHandoff } from "@/features/share/use-shared-drawing-handoff"
 
 function ChartDocumentTitle({ appName }: { appName?: string }) {
   useChartDocumentTitle(appName)
@@ -101,6 +102,7 @@ function TerminalLayout({
   const { dispatch } = useKlinechartsUI()
   const { theme } = useKlinechartsUITheme()
   const { isLoading } = useKlinechartsUILoading()
+  useSharedDrawingHandoff()
   const [showDrawing, setShowDrawing] = usePersistentState(
     "panel.drawing",
     true

@@ -7,6 +7,7 @@ import {
 } from "./share-state";
 import { DEFAULT_ADVANCED_CHART_TYPE_CONFIGS } from "@/features/chart/lib/chart-types";
 import { DEFAULT_WORKSPACE_SYNC_SETTINGS } from "@/features/workspace/workspace-layout";
+import { registerLiveDrawingCollector } from "@/core/headless/utils/liveDrawingRegistry";
 
 const PREFIX = "tickharbor:chart:";
 
@@ -209,4 +210,50 @@ describe("share link persistence", () => {
     expect(storage.getItem(`${PREFIX}symbol`)).toBeNull();
     expect(storage.getItem(`${PREFIX}workspace.layout`)).toBeNull();
   });
+
+  it("collects exact registered live drawings into the share state", () => {
+    const state = fixture();
+    shareLink.applyShareState(state);
+    const drawings = [
+      {
+        name: "segment",
+        points: [
+          { timestamp: 1_700_000_000_000, dataIndex: 10, value: 100 },
+          { timestamp: 1_700_000_600_000, dataIndex: 20, value: 120 },
+        ],
+        styles: { line: { color: "#fff", size: 2 } },
+        visible: true,
+      },
+    ];
+    const unregister = registerLiveDrawingCollector(
+      { ticker: "ETHUSDT", source: "bybit", period: { label: "1H" } },
+      () => drawings,
+    );
+    try {
+      expect(shareLink.collectShareState()?.chart.drawings).toEqual(drawings);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("writes a context-bound one-shot drawing handoff when applying a share", () => {
+    const state = fixture();
+    state.chart.drawings = [
+      {
+        name: "horizontalRayLine",
+        points: [{ timestamp: 1_700_000_000_000, dataIndex: 10, value: 100 }],
+        lock: true,
+      },
+    ];
+    shareLink.applyShareState(state);
+    const handoff = JSON.parse(storage.getItem(`${PREFIX}share.drawings`) ?? "null");
+    expect(handoff).toMatchObject({
+      version: 1,
+      ticker: "ETHUSDT",
+      source: "bybit",
+      period: "1H",
+      drawings: state.chart.drawings,
+    });
+  });
+
 });

@@ -504,4 +504,40 @@ describe("share compare-series tuples", () => {
     expect(validateShareState(state).ok).toBe(false);
     expect(() => encodeShareState(state)).toThrow(/invalid share state/);
   });
+
+  it("round-trips exact portable drawing state in v2 links", () => {
+    const state = fixture();
+    const drawings = [
+      {
+        name: "segment",
+        points: [
+          { timestamp: 1_700_000_000_000, value: 100 },
+          { timestamp: 1_700_000_600_000, value: 120 },
+        ],
+        styles: { line: { color: "#fff", size: 2 } },
+        lock: true,
+        visible: false,
+        paneId: "candle_pane",
+        zLevel: 4,
+      },
+    ];
+    state.chart.drawings = drawings;
+    const decoded = decodeShareState(encodeShareState(state));
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) expect(decoded.state.chart.drawings).toEqual(drawings);
+    expect(decodeCompactPayload(encodeShareState(state)).dr).toEqual(drawings);
+  });
+
+  it("rejects malformed drawing slices and keeps v1 frozen for drawings", () => {
+    const payload = decodeCompactPayload(encodeShareState(fixture()));
+    payload.dr = [{ name: "segment", points: [{ timestamp: Number.NaN, value: 1 }] }];
+    expect(decodeShareState(encodeCompactPayload(payload)).ok).toBe(false);
+
+    const legacy = decodeCompactPayload(encodeShareState(fixture()));
+    legacy.v = 1;
+    delete legacy.cs;
+    legacy.dr = [];
+    expect(decodeShareState(encodeCompactPayload(legacy)).ok).toBe(false);
+  });
+
 });

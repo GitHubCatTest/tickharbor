@@ -30,6 +30,10 @@ import {
   normalizeCompareSeriesEntries,
   type CompareSeriesEntry,
 } from "@/core/headless/utils/compareState";
+import {
+  normalizePortableDrawingEntries,
+  type PortableDrawingEntry,
+} from "@/core/headless/utils/drawingState";
 
 /**
  * Current wire version. Version 1 payloads are still accepted and migrated:
@@ -119,6 +123,11 @@ export interface ShareChartState {
    * array is an explicit "no comparisons" snapshot.
    */
   compareSeries?: CompareSeriesEntry[];
+  /**
+   * Optional exact declarative drawing snapshot. Undefined means the link does
+   * not represent drawings; an empty array explicitly means no drawings.
+   */
+  drawings?: PortableDrawingEntry[];
   /**
    * Version-2 extension. Undefined means "not represented by this link" (in
    * particular every migrated v1 link), so application must leave the receiving
@@ -508,6 +517,7 @@ function encodeCompactState(state: ShareState): Record<string, unknown> {
   if (visibilityIds.length > 0) payload.iv = visibilityIds;
   if (state.chart.settings !== undefined) payload.cs = encodeChartSettings(state.chart.settings);
   if (state.chart.compareSeries !== undefined) payload.cmp = encodeCompareSeriesEntries(state.chart.compareSeries);
+  if (state.chart.drawings !== undefined) payload.dr = state.chart.drawings;
   if (state.workspace) {
     const ratios: Record<string, unknown> = {};
     for (const [layoutId, ratio] of Object.entries(state.workspace.ratios)) {
@@ -534,9 +544,9 @@ function validateCompactPayload(input: unknown): ShareValidationResult {
   if (wireVersion !== SHARE_STATE_LEGACY_VERSION && wireVersion !== SHARE_STATE_VERSION) {
     return fail(["share.unsupportedVersion"]);
   }
-  // v1 is intentionally frozen: a `cs`/`cmp` key in a v1 payload is malformed
-  // input, not an extension to strip. v2 adds the optional settings tuple and
-  // declarative compare tuples.
+  // v1 is intentionally frozen: a `cs`/`cmp`/`dr` key in a v1 payload is
+  // malformed input, not an extension to strip. v2 adds settings, compare and
+  // drawing slices.
   const allowedKeys = [
     "v",
     "c",
@@ -544,7 +554,7 @@ function validateCompactPayload(input: unknown): ShareValidationResult {
     "cc",
     "w",
     "iv",
-    ...(wireVersion === SHARE_STATE_VERSION ? ["cs", "cmp"] : []),
+    ...(wireVersion === SHARE_STATE_VERSION ? ["cs", "cmp", "dr"] : []),
   ];
   if (!hasOnlyKeys(input, allowedKeys)) return fail(["share.rootInvalid"]);
 
@@ -584,6 +594,13 @@ function validateCompactPayload(input: unknown): ShareValidationResult {
     compareSeries = decoded;
   }
 
+  let drawings: PortableDrawingEntry[] | undefined;
+  if (wireVersion === SHARE_STATE_VERSION && input.dr !== undefined) {
+    const decoded = normalizePortableDrawingEntries(input.dr);
+    if (!decoded) return fail(["share.drawingsInvalid"]);
+    drawings = decoded;
+  }
+
   const chartTypeConfigs = parseStrictAdvancedChartTypeConfigs(input.cc);
   if (!chartTypeConfigs) return fail(["share.chartTypeConfigInvalid"]);
 
@@ -610,6 +627,7 @@ function validateCompactPayload(input: unknown): ShareValidationResult {
         indicators: { main, sub, params, ...(visibility ? { visibility } : {}) },
         ...(settings ? { settings } : {}),
         ...(compareSeries !== undefined ? { compareSeries } : {}),
+        ...(drawings !== undefined ? { drawings } : {}),
       },
       ...(workspace ? { workspace } : {}),
     },

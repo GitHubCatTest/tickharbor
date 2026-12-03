@@ -22,6 +22,10 @@ import {
   normalizeCompareSeriesSnapshot,
 } from "@/core/headless/utils/compareState";
 import {
+  collectLiveDrawings,
+  writePendingSharedDrawings,
+} from "./live-drawings";
+import {
   DEFAULT_WORKSPACE_SYNC_SETTINGS,
   normalizeWorkspaceCellSnapshot,
   normalizeWorkspaceLayoutId,
@@ -112,6 +116,7 @@ export function collectShareState(): ShareState | null {
     )
       ? persistedCompare.series
       : [];
+  const drawings = collectLiveDrawings({ source, ticker, period: terminalPeriod });
   const candidate: ShareState = {
     version: SHARE_STATE_VERSION,
     chart: {
@@ -124,6 +129,7 @@ export function collectShareState(): ShareState | null {
       indicators,
       settings,
       compareSeries,
+      ...(drawings !== null ? { drawings } : {}),
     },
     workspace: {
       layout: normalizeWorkspaceLayoutId(loadPersisted("workspace.layout", "1x1")),
@@ -175,6 +181,16 @@ export function applyShareState(state: ShareState): void {
         DEFAULT_PERIODS.find((candidate) => candidate.label === state.chart.period) ?? null,
         state.chart.compareSeries,
       ),
+    );
+  }
+  if (state.chart.drawings !== undefined) {
+    writePendingSharedDrawings(
+      {
+        source: state.chart.symbol.source,
+        ticker: state.chart.symbol.ticker,
+        period: DEFAULT_PERIODS.find((candidate) => candidate.label === state.chart.period) ?? null,
+      },
+      state.chart.drawings,
     );
   }
 
