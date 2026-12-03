@@ -5,6 +5,7 @@ import { OkxDataSource } from "./okx";
 import { BitgetDataSource } from "./bitget";
 import { KrakenDataSource } from "./kraken";
 import { HyperliquidDataSource } from "./hyperliquid";
+import { YahooFinanceDataSource } from "./yahoo";
 import { SyntheticDataSource } from "./synthetic";
 import type { PartialSymbolInfo } from "./types";
 
@@ -17,6 +18,7 @@ export { OkxDataSource } from "./okx";
 export { BitgetDataSource } from "./bitget";
 export { KrakenDataSource } from "./kraken";
 export { HyperliquidDataSource } from "./hyperliquid";
+export { YahooFinanceDataSource } from "./yahoo";
 export { SyntheticDataSource } from "./synthetic";
 
 /**
@@ -31,6 +33,7 @@ export const datafeed = createDatafeed([
   new BitgetDataSource(),
   new KrakenDataSource(),
   new HyperliquidDataSource(),
+  new YahooFinanceDataSource(),
   new SyntheticDataSource(),
 ]);
 
