@@ -1,4 +1,4 @@
-import { DEFAULT_PERIODS } from "@/core/headless";
+import { DEFAULT_PERIODS, parseTerminalPeriodLabel } from "@/core/headless";
 import type { TerminalPeriod } from "@/core/headless";
 import type { PartialSymbolInfo } from "@/features/chart/datafeed";
 import { defaultSymbol } from "@/features/chart/datafeed";
@@ -15,7 +15,7 @@ export const DEFAULT_CHART_PERIOD_LABEL = "15m";
 export function resolveChartPeriod(): TerminalPeriod {
   const saved = loadPersisted<string | null>("period", null);
   if (saved) {
-    const match = DEFAULT_PERIODS.find((p) => p.label === saved);
+    const match = parseTerminalPeriodLabel(saved);
     if (match) return match;
   }
   return (

@@ -23,6 +23,7 @@ import {
 } from "./candles";
 import {
   fixedBucket,
+  multiWeekBucket,
   type NativePeriodPlan,
   pickFixedBase,
   planCalendarTarget,
@@ -81,7 +82,12 @@ export function bybitPeriodPlan(period: TerminalPeriod): NativePeriodPlan<string
     };
   }
   if (target.kind === "week") {
-    return { rest: "W", ws: "W", baseMs: 7 * 86_400_000 };
+    return {
+      rest: "W",
+      ws: "W",
+      baseMs: 7 * 86_400_000,
+      bucket: multiWeekBucket(target.step),
+    };
   }
   const calendar = planCalendarTarget(target, { month: true });
   return {

@@ -23,9 +23,9 @@ export class UnsupportedPeriodError extends Error {
 /** What a period fundamentally needs, independent of any venue. */
 export type PeriodTarget =
   | { kind: "fixed"; minutes: number }
-  | { kind: "week" }
-  | { kind: "month" }
-  | { kind: "year" };
+  | { kind: "week"; step: number }
+  | { kind: "month"; step: number }
+  | { kind: "year"; step: number };
 
 function assertPositiveInteger(value: number, period: TerminalPeriod): void {
   if (!Number.isFinite(value) || value <= 0 || !Number.isInteger(value)) {
@@ -34,9 +34,10 @@ function assertPositiveInteger(value: number, period: TerminalPeriod): void {
 }
 
 /**
- * Reduce a period to its target shape. Multi-week/month/year spans and
- * non-integer spans are rejected: they have no venue-native representation and
- * calendar buckets do not compose into exact fixed-width grids.
+ * Reduce a period to its target shape. Positive integer calendar spans are
+ * preserved as grouped calendar targets; non-integer/zero spans are rejected.
+ * Grouped months/years are aggregated on true UTC calendar boundaries rather
+ * than being approximated as fixed-width buckets.
  */
 export function resolvePeriodTarget(period: TerminalPeriod): PeriodTarget {
   const { span, type } = period;
@@ -50,14 +51,14 @@ export function resolvePeriodTarget(period: TerminalPeriod): PeriodTarget {
       return { kind: "fixed", minutes };
     }
     case "week":
-      if (span !== 1) throw new UnsupportedPeriodError(period, "terminal");
-      return { kind: "week" };
+      assertPositiveInteger(span, period);
+      return { kind: "week", step: span };
     case "month":
-      if (span !== 1) throw new UnsupportedPeriodError(period, "terminal");
-      return { kind: "month" };
+      assertPositiveInteger(span, period);
+      return { kind: "month", step: span };
     case "year":
-      if (span !== 1) throw new UnsupportedPeriodError(period, "terminal");
-      return { kind: "year" };
+      assertPositiveInteger(span, period);
+      return { kind: "year", step: span };
     default:
       throw new UnsupportedPeriodError(period, "terminal");
   }
@@ -139,32 +140,49 @@ export interface CalendarSupport {
  * week identifier separately), so this helper only handles month/year.
  */
 export function planCalendarTarget(
-  target: { kind: "month" | "year" },
+  target: { kind: "month" | "year"; step: number },
   support: CalendarSupport,
 ): { baseMinutes: number | "month"; baseMs: number; bucket?: CandleBucket } {
+  const bucket = (unit: "month" | "year"): CandleBucket =>
+    target.step === 1
+      ? { kind: "calendar", unit }
+      : { kind: "calendar", unit, step: target.step };
+
   if (target.kind === "month") {
-    if (support.month) {
+    if (support.month && target.step === 1) {
       return { baseMinutes: "month", baseMs: MONTH_BASE_MS };
     }
-    // No native month: build exact UTC calendar months from daily candles.
+    if (support.month) {
+      return {
+        baseMinutes: "month",
+        baseMs: MONTH_BASE_MS,
+        bucket: bucket("month"),
+      };
+    }
+    // No native month: build exact UTC calendar month groups from daily candles.
     return {
       baseMinutes: 1440,
       baseMs: DAY_MS,
-      bucket: { kind: "calendar", unit: "month" },
+      bucket: bucket("month"),
     };
   }
   // Years are native nowhere: aggregate the venue's monthly candles when it
-  // has them, otherwise daily candles, into exact UTC calendar years.
+  // has them, otherwise daily candles, into exact UTC calendar-year groups.
   if (support.month) {
     return {
       baseMinutes: "month",
       baseMs: MONTH_BASE_MS,
-      bucket: { kind: "calendar", unit: "year" },
+      bucket: bucket("year"),
     };
   }
   return {
     baseMinutes: 1440,
     baseMs: DAY_MS,
-    bucket: { kind: "calendar", unit: "year" },
+    bucket: bucket("year"),
   };
+}
+
+/** Calendar bucket used to construct grouped weeks from a native 1-week base. */
+export function multiWeekBucket(step: number): CandleBucket | undefined {
+  return step === 1 ? undefined : { kind: "calendar", unit: "week", step };
 }

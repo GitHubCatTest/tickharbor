@@ -24,6 +24,7 @@ import {
 } from "./candles";
 import {
   fixedBucket,
+  multiWeekBucket,
   type NativePeriodPlan,
   pickFixedBase,
   planCalendarTarget,
@@ -98,7 +99,7 @@ export function okxPeriodPlan(period: TerminalPeriod): NativePeriodPlan<string> 
     );
   }
   if (target.kind === "week") {
-    return planForBar("1Wutc", 7 * 86_400_000);
+    return planForBar("1Wutc", 7 * 86_400_000, multiWeekBucket(target.step));
   }
   const calendar = planCalendarTarget(target, { month: true });
   return planForBar("1Mutc", calendar.baseMs, calendar.bucket);

@@ -1,4 +1,4 @@
-import { DEFAULT_PERIODS } from "../../core/headless/data/periods";
+import { DEFAULT_PERIODS, normalizeTerminalPeriod } from "../../core/headless/data/periods";
 import type { ChartCell } from "../../core/headless/workspace/types";
 
 export type WorkspaceLayoutId =
@@ -9,7 +9,10 @@ export type WorkspaceLayoutId =
   | "3x1"
   | "1x3"
   | "3x2"
-  | "2x3";
+  | "2x3"
+  | "4x2"
+  | "2x4"
+  | "4x4";
 export type WorkspaceNavigationDirection = "left" | "right" | "up" | "down";
 
 export interface WorkspaceLayoutDefinition {
@@ -20,6 +23,11 @@ export interface WorkspaceLayoutDefinition {
   rows: number;
   columns: number;
   cellIds: readonly string[];
+}
+
+
+function chartCellIds(count: number): readonly string[] {
+  return Array.from({ length: count }, (_, index) => `chart-${index + 1}`);
 }
 
 export const WORKSPACE_LAYOUTS: readonly WorkspaceLayoutDefinition[] = [
@@ -108,6 +116,33 @@ export const WORKSPACE_LAYOUTS: readonly WorkspaceLayoutDefinition[] = [
       "chart-5",
       "chart-6",
     ],
+  },
+  {
+    id: "4x2",
+    label: "4 × 2 grid",
+    shortLabel: "4 × 2",
+    description: "Eight charts in a wide grid",
+    rows: 2,
+    columns: 4,
+    cellIds: chartCellIds(8),
+  },
+  {
+    id: "2x4",
+    label: "2 × 4 grid",
+    shortLabel: "2 × 4",
+    description: "Eight charts in a tall grid",
+    rows: 4,
+    columns: 2,
+    cellIds: chartCellIds(8),
+  },
+  {
+    id: "4x4",
+    label: "4 × 4 grid",
+    shortLabel: "4 × 4",
+    description: "Sixteen charts in a professional grid",
+    rows: 4,
+    columns: 4,
+    cellIds: chartCellIds(16),
   },
 ];
 
@@ -442,14 +477,7 @@ function normalizedPersistedSymbol(value: unknown): ChartCell["symbol"] | null {
 }
 
 function normalizedPersistedPeriod(value: unknown): ChartCell["period"] | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  const byLabel = DEFAULT_PERIODS.find((period) => period.label === record.label);
-  if (byLabel) return { ...byLabel };
-  const byShape = DEFAULT_PERIODS.find(
-    (period) => period.span === record.span && period.type === record.type,
-  );
-  return byShape ? { ...byShape } : null;
+  return normalizeTerminalPeriod(value);
 }
 
 /**

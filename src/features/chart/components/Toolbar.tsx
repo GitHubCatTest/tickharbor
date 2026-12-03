@@ -12,6 +12,7 @@ import {
   useIndicators,
   useAlerts,
   isAlertEnabled,
+  type TerminalPeriod,
 } from "@/core/headless";
 import {
   Sun,
@@ -76,6 +77,7 @@ import {
   getHorizontalOverflowEdges,
   selectQuickPeriods,
 } from "./toolbar-model";
+import { CustomIntervalDialog } from "./CustomIntervalDialog";
 
 const SymbolSearchDialog = lazy(() =>
   import("./SymbolSearchDialog").then((m) => ({ default: m.SymbolSearchDialog })),
@@ -165,6 +167,52 @@ function useHorizontalOverflow() {
   return { scrollRef, edges, scrollByDirection };
 }
 
+function TimeframeMenuItems({
+  periods,
+  activePeriod,
+  onSelect,
+  onCustom,
+}: {
+  periods: readonly TerminalPeriod[];
+  activePeriod: TerminalPeriod;
+  onSelect: (period: TerminalPeriod) => void;
+  onCustom: () => void;
+}) {
+  const { t } = useChartT();
+  const activeIsListed = periods.some(
+    (period) => period.span === activePeriod.span && period.type === activePeriod.type,
+  );
+
+  return (
+    <>
+      <DropdownMenuLabel>{t("toolbar.timeframe")}</DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={activePeriod.label}
+        onValueChange={(label) => {
+          if (label === activePeriod.label && !activeIsListed) return;
+          const period = periods.find((candidate) => candidate.label === label);
+          if (period) onSelect(period);
+        }}
+      >
+        {!activeIsListed && (
+          <DropdownMenuRadioItem value={activePeriod.label}>
+            {activePeriod.label}
+          </DropdownMenuRadioItem>
+        )}
+        {periods.map((period) => (
+          <DropdownMenuRadioItem key={period.label} value={period.label}>
+            {period.label}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onSelect={onCustom}>
+        {t("toolbar.customInterval")}
+      </DropdownMenuItem>
+    </>
+  );
+}
+
 function CompactToolbar() {
   const { t } = useChartT();
   const { state } = useKlinechartsUI();
@@ -172,6 +220,7 @@ function CompactToolbar() {
   const { activeSymbol } = useSymbolSearch();
   const { selectedType, candleTypes, setChartType } = useChartCandleTypes();
   const [symbolOpen, setSymbolOpen] = useState(false);
+  const [customIntervalOpen, setCustomIntervalOpen] = useState(false);
 
   const source =
     (state.symbol as RoutedSymbolInfo | null)?.source ??
@@ -221,20 +270,12 @@ function CompactToolbar() {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
-            <DropdownMenuLabel>{t("toolbar.timeframe")}</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
-              value={activePeriod.label}
-              onValueChange={(label) => {
-                const period = periods.find((p) => p.label === label);
-                if (period) setPeriod(period);
-              }}
-            >
-              {periods.map((period) => (
-                <DropdownMenuRadioItem key={period.label} value={period.label}>
-                  {period.label}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
+            <TimeframeMenuItems
+              periods={periods}
+              activePeriod={activePeriod}
+              onSelect={setPeriod}
+              onCustom={() => setCustomIntervalOpen(true)}
+            />
           </DropdownMenuContent>
         </DropdownMenu>
 
@@ -270,6 +311,12 @@ function CompactToolbar() {
       <Suspense fallback={null}>
         {symbolOpen && <SymbolSearchDialog open={symbolOpen} onOpenChange={setSymbolOpen} />}
       </Suspense>
+      <CustomIntervalDialog
+        open={customIntervalOpen}
+        onOpenChange={setCustomIntervalOpen}
+        activePeriod={activePeriod}
+        onApply={setPeriod}
+      />
     </>
   );
 }
@@ -282,6 +329,7 @@ function FullToolbar({ workspaceLayout, onWorkspaceLayoutChange }: Omit<ToolbarP
   const { selectedType, candleTypes, setChartType } = useChartCandleTypes();
   const { isFullscreen, toggle: toggleFullscreen } = useFullscreen();
   const { activeSymbol } = useSymbolSearch();
+  const [customIntervalOpen, setCustomIntervalOpen] = useState(false);
   const { canUndo, canRedo, undo, redo } = useUndoRedo();
   const { isReplaying, startReplay, stopReplay } = useReplay();
   const { isActive: measuring, startMeasure } = useMeasure();
@@ -541,20 +589,12 @@ function FullToolbar({ workspaceLayout, onWorkspaceLayoutChange }: Omit<ToolbarP
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
-              <DropdownMenuLabel>{t("toolbar.timeframe")}</DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={activePeriod.label}
-                onValueChange={(label) => {
-                  const period = periods.find((p) => p.label === label);
-                  if (period) setPeriod(period);
-                }}
-              >
-                {periods.map((period) => (
-                  <DropdownMenuRadioItem key={period.label} value={period.label}>
-                    {period.label}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
+              <TimeframeMenuItems
+                periods={periods}
+                activePeriod={activePeriod}
+                onSelect={setPeriod}
+                onCustom={() => setCustomIntervalOpen(true)}
+              />
             </DropdownMenuContent>
           </DropdownMenu>
 
@@ -913,6 +953,12 @@ function FullToolbar({ workspaceLayout, onWorkspaceLayoutChange }: Omit<ToolbarP
         {tradeButton}
         {mobileMoreMenu}
       </div>
+      <CustomIntervalDialog
+        open={customIntervalOpen}
+        onOpenChange={setCustomIntervalOpen}
+        activePeriod={activePeriod}
+        onApply={setPeriod}
+      />
     </div>
   );
 }

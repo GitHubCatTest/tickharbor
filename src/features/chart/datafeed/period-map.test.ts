@@ -318,3 +318,34 @@ describe("exchange candle row mappings", () => {
     });
   });
 });
+
+describe("custom exact timeframe planning", () => {
+  it("uses exact native intervals when a custom label matches one", () => {
+    const plan = binancePeriodPlan({ span: 4, type: "hour", label: "4H" });
+    expect(plan).toMatchObject({ rest: "4h", ws: "4h" });
+    expect(plan.bucket).toBeUndefined();
+  });
+
+  it("aggregates nonstandard fixed intervals from an exact divisor base", () => {
+    const sevenMinutes = binancePeriodPlan({ span: 7, type: "minute", label: "7m" });
+    expect(sevenMinutes).toMatchObject({ rest: "1m", ws: "1m" });
+    expect(sevenMinutes.bucket).toEqual({ kind: "fixed", intervalMs: 7 * 60_000 });
+
+    const thirteenHours = krakenPeriodPlan({ span: 13, type: "hour", label: "13H" });
+    expect(thirteenHours.rest).toBe(60);
+    expect(thirteenHours.bucket).toEqual({ kind: "fixed", intervalMs: 13 * 3_600_000 });
+  });
+
+  it("constructs multi-week and multi-month targets through calendar grouping", () => {
+    const twoWeeks = binancePeriodPlan({ span: 2, type: "week", label: "2W" });
+    expect(twoWeeks).toMatchObject({ rest: "1w", ws: "1w" });
+    expect(twoWeeks.bucket).toEqual({ kind: "calendar", unit: "week", step: 2 });
+
+    const quarter = binancePeriodPlan({ span: 3, type: "month", label: "3M" });
+    expect(quarter).toMatchObject({ rest: "1M", ws: "1M" });
+    expect(quarter.bucket).toEqual({ kind: "calendar", unit: "month", step: 3 });
+
+    const twoYears = binancePeriodPlan({ span: 2, type: "year", label: "2Y" });
+    expect(twoYears.bucket).toEqual({ kind: "calendar", unit: "year", step: 2 });
+  });
+});

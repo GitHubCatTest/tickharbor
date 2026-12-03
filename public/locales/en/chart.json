@@ -29,7 +29,20 @@
     "replay": "Bar replay (R)",
     "export": "Export",
     "scrollActionsBackward": "Scroll chart actions left",
-    "scrollActionsForward": "Scroll chart actions right"
+    "scrollActionsForward": "Scroll chart actions right",
+    "customInterval": "Custom interval…",
+    "customIntervalTitle": "Custom interval",
+    "customIntervalDescription": "Choose a whole-number interval. Nonstandard timeframes are built exactly from the finest available venue candles.",
+    "customIntervalAmount": "Amount",
+    "customIntervalUnit": "Unit",
+    "customIntervalUnit_minute": "Minutes",
+    "customIntervalUnit_hour": "Hours",
+    "customIntervalUnit_day": "Days",
+    "customIntervalUnit_week": "Weeks",
+    "customIntervalUnit_month": "Months",
+    "customIntervalUnit_year": "Years",
+    "customIntervalInvalid": "Enter a whole number from 1 to {{max}}.",
+    "customIntervalApply": "Apply interval"
   },
   "tools": {
     "orderLines": "Order lines",
@@ -181,7 +194,9 @@
         "bottomN": "Bottom N"
       },
       "applyPreset": "Apply preset"
-    }
+    },
+    "cryptoMarkets": "Crypto markets",
+    "traditionalMarkets": "Traditional markets"
   },
   "menu": {
     "addAlert": "Add alert",
@@ -637,7 +652,8 @@
     "retry": "Retry",
     "clear": "Clear",
     "long": "Long",
-    "short": "Short"
+    "short": "Short",
+    "cancel": "Cancel"
   },
   "al": {
     "title": "Alert center",

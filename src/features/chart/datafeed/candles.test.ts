@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   aggregateCandles,
   aggregateCandlesByBucket,
+  bucketEndMs,
+  bucketStartMs,
   CandleAggregator,
   expandFromForBucket,
   filterCandleWindow,
@@ -134,6 +136,41 @@ describe("FixedIntervalCandleAggregator", () => {
   });
 
 });
+
+  it("aligns multi-week buckets to UTC Monday boundaries", () => {
+    const bucket = { kind: "calendar", unit: "week", step: 2 } as const;
+    // The deterministic two-week cadence in this date range starts on
+    // 2024-01-08; any timestamp inside the following fortnight shares that
+    // boundary, and 2024-01-22 starts the next exact bucket.
+    expect(new Date(bucketStartMs(bucket, Date.UTC(2024, 0, 14))).toISOString()).toBe(
+      "2024-01-08T00:00:00.000Z",
+    );
+    expect(new Date(bucketEndMs(bucket, Date.UTC(2024, 0, 14))).toISOString()).toBe(
+      "2024-01-22T00:00:00.000Z",
+    );
+    expect(new Date(bucketStartMs(bucket, Date.UTC(2024, 0, 22))).toISOString()).toBe(
+      "2024-01-22T00:00:00.000Z",
+    );
+  });
+
+  it("groups months and years on exact UTC calendar boundaries", () => {
+    const quarter = { kind: "calendar", unit: "month", step: 3 } as const;
+    expect(new Date(bucketStartMs(quarter, Date.UTC(2024, 1, 20))).toISOString()).toBe(
+      "2024-01-01T00:00:00.000Z",
+    );
+    expect(new Date(bucketEndMs(quarter, Date.UTC(2024, 1, 20))).toISOString()).toBe(
+      "2024-04-01T00:00:00.000Z",
+    );
+
+    const twoYears = { kind: "calendar", unit: "year", step: 2 } as const;
+    expect(new Date(bucketStartMs(twoYears, Date.UTC(2025, 5, 1))).toISOString()).toBe(
+      "2024-01-01T00:00:00.000Z",
+    );
+    expect(new Date(bucketEndMs(twoYears, Date.UTC(2025, 5, 1))).toISOString()).toBe(
+      "2026-01-01T00:00:00.000Z",
+    );
+  });
+
 describe("calendar bucket aggregation", () => {
   const day = 86_400_000;
   // 2024-01-15T00:00:00Z and friends: real calendar boundaries, not epoch multiples.

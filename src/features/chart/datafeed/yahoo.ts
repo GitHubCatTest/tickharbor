@@ -19,6 +19,7 @@ import {
 } from "./candles";
 import {
   fixedBucket,
+  multiWeekBucket,
   pickFixedBase,
   planCalendarTarget,
   resolvePeriodTarget,
@@ -40,7 +41,7 @@ function proxiedUrls(url: URL): string[] {
   ];
 }
 
-function yahooUrl(path: string, params: Record<string, string>): URL {
+export function yahooUrl(path: string, params: Record<string, string>): URL {
   const url = new URL(`${YAHOO}${path}`);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
   return url;
@@ -120,6 +121,11 @@ const POPULAR: PartialSymbolInfo[] = [
   seed("XOM", "Exxon Mobil Corporation", { quoteType: "EQUITY" }),
 ];
 
+/** Curated zero-config macro symbols kept fresh in the traditional-market screener. */
+export const YAHOO_MACRO_TICKERS: readonly string[] = POPULAR.filter((item) =>
+  item.assetType !== "EQUITY" && item.assetType !== "ETF",
+).map((item) => item.ticker);
+
 const NATIVE_MINUTES = [1, 2, 5, 15, 30, 60, 90, 1440];
 
 function formatNativeMinutes(minutes: number): string {
@@ -140,7 +146,14 @@ export function yahooPeriodPlan(period: TerminalPeriod): NativePeriodPlan<string
       bucket: choice.factor > 1 ? fixedBucket(target.minutes) : undefined,
     };
   }
-  if (target.kind === "week") return { rest: "1wk", ws: "1wk", baseMs: 7 * DAY_MS };
+  if (target.kind === "week") {
+    return {
+      rest: "1wk",
+      ws: "1wk",
+      baseMs: 7 * DAY_MS,
+      bucket: multiWeekBucket(target.step),
+    };
+  }
   const calendar = planCalendarTarget(target, { month: true });
   return { rest: "1mo", ws: "1mo", baseMs: calendar.baseMs, bucket: calendar.bucket };
 }
@@ -237,6 +250,25 @@ export function clampYahooHistoryStart(
   return Math.max(from, cutoff);
 }
 
+
+/** Fetch a Yahoo endpoint through the same ordered free CORS pass-throughs used by chart history. */
+export async function fetchYahooProxiedJson<T>(
+  url: URL,
+  signal?: AbortSignal,
+  timeoutMs = 12_000,
+): Promise<T> {
+  let lastError: unknown;
+  for (const proxyUrl of proxiedUrls(url)) {
+    try {
+      return await fetchJson<T>(proxyUrl, { signal }, timeoutMs);
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Yahoo market data is unavailable");
+}
+
 export class YahooFinanceDataSource implements DataSource {
   readonly id = "yahoo";
   readonly label = "Yahoo Finance (delayed)";
@@ -250,16 +282,7 @@ export class YahooFinanceDataSource implements DataSource {
   private async fetchYahoo<T>(url: URL, signal?: AbortSignal): Promise<T> {
     // Yahoo does not emit browser CORS headers, so requests use free no-key
     // pass-through proxies and fail explicitly when all of them are unavailable.
-    let lastError: unknown;
-    for (const proxyUrl of proxiedUrls(url)) {
-      try {
-        return await fetchJson<T>(proxyUrl, { signal }, 12_000);
-      } catch (error) {
-        if (isAbortError(error)) throw error;
-        lastError = error;
-      }
-    }
-    throw lastError instanceof Error ? lastError : new Error("Yahoo market data is unavailable");
+    return fetchYahooProxiedJson<T>(url, signal);
   }
 
   async listFilteredSymbols(search: string, signal?: AbortSignal): Promise<PartialSymbolInfo[]> {

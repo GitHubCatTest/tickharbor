@@ -5,6 +5,7 @@ export type ScreenerSourceId =
   | "bybit"
   | "okx"
   | "bitget"
+  | "yahoo"
   | "synthetic";
 
 export interface ScreenerTicker {

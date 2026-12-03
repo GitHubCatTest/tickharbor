@@ -1,3 +1,8 @@
+import {
+  fetchYahooProxiedJson,
+  YAHOO_MACRO_TICKERS,
+  yahooUrl,
+} from "@/features/chart/datafeed/yahoo";
 import type { ScreenerSnapshot, ScreenerSourceId, ScreenerTicker } from "./types";
 
 const FETCH_TIMEOUT_MS = 9_000;
@@ -10,6 +15,7 @@ export const LIVE_SOURCE_META: ReadonlyArray<{
   { id: "bybit", label: "Bybit" },
   { id: "okx", label: "OKX" },
   { id: "bitget", label: "Bitget" },
+  { id: "yahoo", label: "Yahoo Finance" },
 ];
 
 function num(value: unknown): number {
@@ -18,17 +24,30 @@ function num(value: unknown): number {
 }
 
 function validRow(row: ScreenerTicker): boolean {
-  return (
+  const validCore =
     row.ticker.length > 0 &&
     Number.isFinite(row.price) &&
     row.price > 0 &&
-    Number.isFinite(row.changePercent) &&
-    Number.isFinite(row.volume) &&
-    row.volume >= 0 &&
-    Number.isFinite(row.high) &&
-    row.high > 0 &&
-    Number.isFinite(row.low) &&
-    row.low > 0
+    Number.isFinite(row.changePercent);
+  if (!validCore) return false;
+
+  // Crypto venue rows are expected to provide complete 24h volume/range data.
+  // Yahoo indexes, futures and currencies often legitimately omit one or more
+  // of those fields; retain them and render missing metrics as em dashes.
+  if (row.source !== "yahoo") {
+    return (
+      Number.isFinite(row.volume) &&
+      row.volume >= 0 &&
+      Number.isFinite(row.high) &&
+      row.high > 0 &&
+      Number.isFinite(row.low) &&
+      row.low > 0
+    );
+  }
+  return (
+    (Number.isNaN(row.volume) || (Number.isFinite(row.volume) && row.volume >= 0)) &&
+    (Number.isNaN(row.high) || (Number.isFinite(row.high) && row.high > 0)) &&
+    (Number.isNaN(row.low) || (Number.isFinite(row.low) && row.low > 0))
   );
 }
 
@@ -54,6 +73,7 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     signal?.removeEventListener("abort", abort);
   }
 }
+
 
 interface BinanceTickerRaw {
   symbol?: string;
@@ -210,6 +230,170 @@ async function fetchBitget(signal?: AbortSignal): Promise<ScreenerTicker[]> {
     .filter(validRow);
 }
 
+
+function text(value: unknown): string {
+  return typeof value === "string" && value.trim() ? value.trim() : "";
+}
+
+function yahooTimestampMs(value: unknown, fallback: number): number {
+  const seconds = num(value);
+  return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : fallback;
+}
+
+function mapYahooQuote(raw: Record<string, unknown>, now: number): ScreenerTicker | null {
+  const ticker = text(raw.symbol).toUpperCase();
+  if (!ticker || ticker.length > 40) return null;
+  return makeRow({
+    ticker,
+    name: text(raw.shortName) || text(raw.longName) || text(raw.displayName) || ticker,
+    source: "yahoo",
+    exchange: text(raw.fullExchangeName) || text(raw.exchange) || "Yahoo Finance",
+    price: num(raw.regularMarketPrice ?? raw.fulldayPrice),
+    changePercent: num(raw.regularMarketChangePercent ?? raw.fulldayChangePercent),
+    volume: num(raw.regularMarketVolume),
+    high: num(raw.regularMarketDayHigh),
+    low: num(raw.regularMarketDayLow),
+    updatedAt: yahooTimestampMs(raw.regularMarketTime, now),
+  });
+}
+
+/** Parse Yahoo predefined-screener quote payloads without trusting malformed rows. */
+export function mapYahooPredefinedScreenerRows(data: unknown, now = Date.now()): ScreenerTicker[] {
+  if (!data || typeof data !== "object") return [];
+  const results = (data as { finance?: { result?: unknown } }).finance?.result;
+  if (!Array.isArray(results)) return [];
+  const rows: ScreenerTicker[] = [];
+  const seen = new Set<string>();
+  for (const result of results) {
+    if (!result || typeof result !== "object") continue;
+    const quotes = (result as { quotes?: unknown }).quotes;
+    if (!Array.isArray(quotes)) continue;
+    for (const quote of quotes) {
+      if (!quote || typeof quote !== "object") continue;
+      const row = mapYahooQuote(quote as Record<string, unknown>, now);
+      if (!row || seen.has(row.ticker) || !validRow(row)) continue;
+      seen.add(row.ticker);
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
+/** Parse the multi-symbol Yahoo spark metadata used for macro indexes, futures, forex and liquid ETFs/stocks. */
+export function mapYahooSparkRows(data: unknown, now = Date.now()): ScreenerTicker[] {
+  if (!data || typeof data !== "object") return [];
+  const results = (data as { spark?: { result?: unknown } }).spark?.result;
+  if (!Array.isArray(results)) return [];
+  const rows: ScreenerTicker[] = [];
+  for (const result of results) {
+    if (!result || typeof result !== "object") continue;
+    const response = (result as { response?: unknown }).response;
+    const meta = Array.isArray(response) ? response[0] : null;
+    if (!meta || typeof meta !== "object") continue;
+    const quote = (meta as { meta?: unknown }).meta;
+    if (!quote || typeof quote !== "object") continue;
+    const row = mapYahooQuote(quote as Record<string, unknown>, now);
+    if (row && validRow(row)) rows.push(row);
+  }
+  return rows;
+}
+
+const YAHOO_SCREENER_CACHE_MS = 55_000;
+const YAHOO_SCREEN_COUNTS: ReadonlyArray<readonly [id: string, count: number]> = [
+  ["most_actives", 250],
+  ["day_gainers", 100],
+  ["day_losers", 100],
+  ["small_cap_gainers", 100],
+  ["growth_technology_stocks", 50],
+  ["top_etfs_us", 50],
+  ["top_performing_etfs", 50],
+  ["bond_etfs", 50],
+];
+let yahooScreenerCache: {
+  expiresAt: number;
+  promise: Promise<ScreenerTicker[]>;
+} | null = null;
+
+async function fetchYahooUncached(signal?: AbortSignal): Promise<ScreenerTicker[]> {
+  const now = Date.now();
+  const screenerRequests = YAHOO_SCREEN_COUNTS.map(([id, count]) => {
+    const url = yahooUrl("/v1/finance/screener/predefined/saved", {
+      scrIds: id,
+      count: String(count),
+    });
+    // Saved screens are large proxy payloads. Fail over a little faster than
+    // chart history so a cold first proxy does not leave the screener empty
+    // for half a minute; the next proxy remains authoritative rather than synthetic.
+    return fetchYahooProxiedJson<unknown>(url, signal, 6_500);
+  });
+  // Keep batched spark URLs comfortably below proxy/Yahoo length limits.
+  const sparkChunks: string[][] = [];
+  for (let index = 0; index < YAHOO_MACRO_TICKERS.length; index += 20) {
+    sparkChunks.push(YAHOO_MACRO_TICKERS.slice(index, index + 20));
+  }
+  const sparkRequests = sparkChunks.map((symbols) => {
+    const sparkUrl = yahooUrl("/v7/finance/spark", {
+      symbols: symbols.join(","),
+      range: "1d",
+      interval: "1d",
+    });
+    return fetchYahooProxiedJson<unknown>(sparkUrl, signal, 6_500);
+  });
+  const [screenerResults, sparkResults] = await Promise.all([
+    Promise.allSettled(screenerRequests),
+    Promise.allSettled(sparkRequests),
+  ]);
+  const results = [...screenerResults, ...sparkResults];
+
+  const rows: ScreenerTicker[] = [];
+  const seen = new Set<string>();
+  for (const result of screenerResults) {
+    if (result.status !== "fulfilled") continue;
+    for (const row of mapYahooPredefinedScreenerRows(result.value, now)) {
+      if (seen.has(row.ticker)) continue;
+      seen.add(row.ticker);
+      rows.push(row);
+    }
+  }
+
+  // The saved-equity screens are dynamic but do not include indexes, futures
+  // or forex. Spark metadata fills that macro universe with batched calls.
+  for (const sparkResult of sparkResults) {
+    if (sparkResult.status !== "fulfilled") continue;
+    for (const row of mapYahooSparkRows(sparkResult.value, now)) {
+      if (seen.has(row.ticker)) continue;
+      seen.add(row.ticker);
+      rows.push(row);
+    }
+  }
+
+  if (rows.length === 0) {
+    const firstError = results.find((result) => result.status === "rejected");
+    throw firstError?.status === "rejected" && firstError.reason instanceof Error
+      ? firstError.reason
+      : new Error("Yahoo screener returned no valid rows");
+  }
+  return rows;
+}
+
+async function fetchYahooScreener(signal?: AbortSignal): Promise<ScreenerTicker[]> {
+  const now = Date.now();
+  if (yahooScreenerCache && yahooScreenerCache.expiresAt > now) {
+    return yahooScreenerCache.promise;
+  }
+  const promise = fetchYahooUncached(signal);
+  yahooScreenerCache = {
+    expiresAt: now + YAHOO_SCREENER_CACHE_MS,
+    promise,
+  };
+  try {
+    return await promise;
+  } catch (error) {
+    if (yahooScreenerCache?.promise === promise) yahooScreenerCache = null;
+    throw error;
+  }
+}
+
 function seededNoise(seed: number, step: number): number {
   const x = Math.sin(seed * 12.9898 + step * 78.233) * 43758.5453;
   return x - Math.floor(x);
@@ -254,6 +438,7 @@ const FETCHERS: Record<
   bybit: fetchBybit,
   okx: fetchOkx,
   bitget: fetchBitget,
+  yahoo: fetchYahooScreener,
 };
 
 export async function fetchScreenerSnapshot(

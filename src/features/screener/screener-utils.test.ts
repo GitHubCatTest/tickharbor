@@ -70,6 +70,29 @@ describe("sortScreenerRows", () => {
 });
 
 describe("filterScreenerRows", () => {
+
+  it("filters coarse crypto and traditional asset classes without losing venue-specific filtering", () => {
+    const mixed = [
+      row({ ticker: "BTCUSDT", source: "binance" }),
+      row({ ticker: "AAPL", source: "yahoo", exchange: "NasdaqGS" }),
+      row({ ticker: "GC=F", source: "yahoo", exchange: "COMEX" }),
+      row({ ticker: "SIM:TREND", source: "synthetic", exchange: "Simulated" }),
+    ];
+
+    expect(filterScreenerRows(mixed, "", "asset:crypto").map((r) => r.ticker)).toEqual([
+      "BTCUSDT",
+    ]);
+    expect(filterScreenerRows(mixed, "", "asset:traditional").map((r) => r.ticker)).toEqual([
+      "AAPL",
+      "GC=F",
+    ]);
+    expect(filterScreenerRows(mixed, "", "yahoo").map((r) => r.ticker)).toEqual([
+      "AAPL",
+      "GC=F",
+    ]);
+    expect(filterScreenerRows(mixed, "", "all")).toHaveLength(4);
+  });
+
   it("matches compact ticker queries across exchange symbol formats", () => {
     expect(filterScreenerRows(ROWS, "ethusdt", "all").map((r) => r.ticker)).toEqual([
       "ETH-USDT",

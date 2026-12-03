@@ -257,6 +257,12 @@ export {
 // Data
 export {
   DEFAULT_PERIODS,
+  MAX_TERMINAL_PERIOD_SPAN,
+  createTerminalPeriod,
+  formatTerminalPeriodLabel,
+  isValidTerminalPeriodShape,
+  normalizeTerminalPeriod,
+  parseTerminalPeriodLabel,
   type TerminalPeriod,
   TIMEZONES,
   MAIN_INDICATORS,

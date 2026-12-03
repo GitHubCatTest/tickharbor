@@ -24,6 +24,7 @@ import {
 } from "./candles";
 import {
   fixedBucket,
+  multiWeekBucket,
   type NativePeriodPlan,
   pickFixedBase,
   planCalendarTarget,
@@ -99,7 +100,7 @@ export function krakenPeriodPlan(period: TerminalPeriod): KrakenPeriodPlan {
     );
   }
   if (target.kind === "week") {
-    return minutePlan(10080);
+    return minutePlan(10080, multiWeekBucket(target.step));
   }
   const calendar = planCalendarTarget(target, { month: false });
   // Kraken has no calendar-month interval; both months and years aggregate

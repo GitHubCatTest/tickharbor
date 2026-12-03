@@ -76,7 +76,7 @@ test("workspace layout definitions are rectangular unique and include expanded l
 
   assert.deepEqual(
     WORKSPACE_LAYOUTS.map((layout) => layout.id),
-    ["1x1", "2x1", "1x2", "2x2", "3x1", "1x3", "3x2", "2x3"],
+    ["1x1", "2x1", "1x2", "2x2", "3x1", "1x3", "3x2", "2x3", "4x2", "2x4", "4x4"],
   );
   assert.equal(getWorkspaceLayout("3x1").columns, 3);
   assert.equal(getWorkspaceLayout("3x1").rows, 1);
@@ -84,6 +84,9 @@ test("workspace layout definitions are rectangular unique and include expanded l
   assert.equal(getWorkspaceLayout("1x3").rows, 3);
   assert.equal(getWorkspaceLayout("3x2").cellIds.length, 6);
   assert.equal(getWorkspaceLayout("2x3").cellIds.length, 6);
+  assert.equal(getWorkspaceLayout("4x2").cellIds.length, 8);
+  assert.equal(getWorkspaceLayout("2x4").cellIds.length, 8);
+  assert.equal(getWorkspaceLayout("4x4").cellIds.length, 16);
 });
 
 test("normalizeWorkspaceCellSnapshot restores valid cells with canonical periods", () => {
@@ -103,7 +106,7 @@ test("normalizeWorkspaceCellSnapshot restores valid cells with canonical periods
   assert.deepEqual(cells[0].period, { span: 1, type: "hour", label: "1H" });
 });
 
-test("normalizeWorkspaceCellSnapshot accepts six-cell layout ids and rejects corrupt entries", () => {
+test("normalizeWorkspaceCellSnapshot accepts expanded layout ids and rejects corrupt entries", () => {
   const valid = {
     id: "chart-1",
     symbol: { ticker: "BTCUSDT" },
@@ -115,16 +118,20 @@ test("normalizeWorkspaceCellSnapshot accepts six-cell layout ids and rejects cor
     { ...valid, id: "outside" },
     { ...valid, id: "chart-2", symbol: { source: "missing-ticker" } },
     { ...valid, id: "chart-3", period: { label: "3x" } },
+    { ...valid, id: "chart-4", period: { label: "7m" } },
     { ...valid, id: "chart-5" },
     { ...valid, id: "chart-6" },
+    { ...valid, id: "chart-8" },
+    { ...valid, id: "chart-16" },
     "bad",
   ]);
 
   assert.deepEqual(
     cells.map((cell) => cell.id),
-    ["chart-1", "chart-5", "chart-6"],
+    ["chart-1", "chart-4", "chart-5", "chart-6", "chart-8", "chart-16"],
   );
   assert.equal(cells[0].period.label, "15m");
+  assert.deepEqual(cells[1].period, { span: 7, type: "minute", label: "7m" });
   assert.equal(normalizeWorkspaceCellSnapshot(null).length, 0);
 });
 
@@ -198,6 +205,14 @@ test("getAdjacentWorkspaceCellId follows horizontal vertical and six-chart geome
   assert.equal(getAdjacentWorkspaceCellId("2x3", "chart-1", "down"), "chart-3");
   assert.equal(getAdjacentWorkspaceCellId("2x3", "chart-3", "right"), "chart-4");
   assert.equal(getAdjacentWorkspaceCellId("2x3", "chart-6", "up"), "chart-4");
+  assert.equal(getAdjacentWorkspaceCellId("4x2", "chart-1", "right"), "chart-2");
+  assert.equal(getAdjacentWorkspaceCellId("4x2", "chart-1", "down"), "chart-5");
+  assert.equal(getAdjacentWorkspaceCellId("4x2", "chart-8", "up"), "chart-4");
+  assert.equal(getAdjacentWorkspaceCellId("2x4", "chart-1", "down"), "chart-3");
+  assert.equal(getAdjacentWorkspaceCellId("2x4", "chart-8", "up"), "chart-6");
+  assert.equal(getAdjacentWorkspaceCellId("4x4", "chart-1", "down"), "chart-5");
+  assert.equal(getAdjacentWorkspaceCellId("4x4", "chart-16", "up"), "chart-12");
+  assert.equal(getAdjacentWorkspaceCellId("4x4", "chart-16", "right"), null);
 });
 
 test("equal track ratios have the requested length and unit sum", () => {

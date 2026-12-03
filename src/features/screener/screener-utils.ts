@@ -548,6 +548,14 @@ export function sortScreenerRows(
   });
 }
 
+export type ScreenerAssetClassFilter = "asset:crypto" | "asset:traditional";
+
+/** Coarse browser-local market universe used by the screener asset-class tabs. */
+export function screenerRowAssetClass(row: ScreenerTicker): "crypto" | "traditional" | "synthetic" {
+  if (row.source === "synthetic") return "synthetic";
+  return row.source === "yahoo" ? "traditional" : "crypto";
+}
+
 export function filterScreenerRows(
   rows: readonly ScreenerTicker[],
   query: string,
@@ -556,7 +564,11 @@ export function filterScreenerRows(
   const q = query.trim().toLowerCase();
   const compactQuery = q.replace(/[-_/\s]/g, "");
   return rows.filter((row) => {
-    if (source !== "all" && row.source !== source) return false;
+    if (source === "asset:crypto" || source === "asset:traditional") {
+      if (screenerRowAssetClass(row) !== source.slice("asset:".length)) return false;
+    } else if (source !== "all" && row.source !== source) {
+      return false;
+    }
     if (!q) return true;
     const ticker = row.ticker.toLowerCase();
     const compactTicker = ticker.replace(/[-_/\s]/g, "");
@@ -573,8 +585,10 @@ export function topRowsByVolume(
   rows: readonly ScreenerTicker[],
   count: number,
 ): ScreenerTicker[] {
-  const turnover = (row: ScreenerTicker) =>
-    deriveScreenerValues(row).volumeValue ?? row.volume;
+  const turnover = (row: ScreenerTicker) => {
+    const value = deriveScreenerValues(row).volumeValue ?? row.volume;
+    return Number.isFinite(value) ? value : Number.NEGATIVE_INFINITY;
+  };
   return [...rows].sort((a, b) => turnover(b) - turnover(a)).slice(0, count);
 }
 

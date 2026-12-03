@@ -1,4 +1,13 @@
-export { DEFAULT_PERIODS, type TerminalPeriod } from "./periods";
+export {
+  DEFAULT_PERIODS,
+  MAX_TERMINAL_PERIOD_SPAN,
+  createTerminalPeriod,
+  formatTerminalPeriodLabel,
+  isValidTerminalPeriodShape,
+  normalizeTerminalPeriod,
+  parseTerminalPeriodLabel,
+  type TerminalPeriod,
+} from "./periods";
 export { TIMEZONES, type TimezoneOption } from "./timezones";
 export {
   MAIN_INDICATORS,

@@ -29,7 +29,20 @@
     "replay": "Phát lại nến (R)",
     "export": "Xuất",
     "scrollActionsBackward": "Cuộn thao tác biểu đồ sang trái",
-    "scrollActionsForward": "Cuộn thao tác biểu đồ sang phải"
+    "scrollActionsForward": "Cuộn thao tác biểu đồ sang phải",
+    "customInterval": "Khung tùy chỉnh…",
+    "customIntervalTitle": "Khung thời gian tùy chỉnh",
+    "customIntervalDescription": "Chọn một khoảng thời gian nguyên dương. Các khung không chuẩn được xây chính xác từ nến gốc nhỏ nhất mà sàn cung cấp.",
+    "customIntervalAmount": "Số lượng",
+    "customIntervalUnit": "Đơn vị",
+    "customIntervalUnit_minute": "Phút",
+    "customIntervalUnit_hour": "Giờ",
+    "customIntervalUnit_day": "Ngày",
+    "customIntervalUnit_week": "Tuần",
+    "customIntervalUnit_month": "Tháng",
+    "customIntervalUnit_year": "Năm",
+    "customIntervalInvalid": "Nhập một số nguyên từ 1 đến {{max}}.",
+    "customIntervalApply": "Áp dụng"
   },
   "tools": {
     "orderLines": "Đường lệnh",
@@ -181,7 +194,9 @@
         "bottomN": "Bottom N"
       },
       "applyPreset": "Áp dụng bộ lọc"
-    }
+    },
+    "cryptoMarkets": "Thị trường crypto",
+    "traditionalMarkets": "Thị trường truyền thống"
   },
   "menu": {
     "addAlert": "Thêm cảnh báo",
@@ -637,7 +652,8 @@
     "retry": "Thử lại",
     "clear": "Xóa",
     "long": "Long",
-    "short": "Short"
+    "short": "Short",
+    "cancel": "Hủy"
   },
   "al": {
     "title": "Trung tâm cảnh báo",

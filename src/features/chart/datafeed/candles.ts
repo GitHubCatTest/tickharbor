@@ -58,22 +58,57 @@ export function sortAndDedupeCandles(candles: KLineData[]): KLineData[] {
  * - `fixed`: epoch-aligned fixed-width buckets (minutes/hours/days). Correct
  *   whenever the base candle interval evenly divides `intervalMs`, because
  *   exchange base candles are themselves epoch-aligned.
- * - `calendar`: UTC calendar months or years, whose lengths vary and therefore
- *   cannot be expressed as a fixed millisecond interval.
+ * - `calendar`: UTC calendar weeks, months, or years, optionally grouped in
+ *   multi-unit steps (`2W`, `3M`, `2Y`, ...). Their lengths vary — or, for
+ *   multi-week buckets, must remain Monday-aligned — so they cannot be
+ *   represented safely as simple epoch-fixed millisecond intervals.
  */
 export type CandleBucket =
   | { kind: "fixed"; intervalMs: number }
-  | { kind: "calendar"; unit: "month" | "year" };
+  | { kind: "calendar"; unit: "week" | "month" | "year"; step?: number };
+
+const DAY_MS = 86_400_000;
+const WEEK_MS = 7 * DAY_MS;
+// A Monday epoch anchor. Multi-week buckets phase-align to Mondays rather
+// than to Thursday 1970-01-01, which a naive millisecond modulus would use.
+const UTC_MONDAY_EPOCH_MS = Date.UTC(1970, 0, 5);
+
+function calendarStep(bucket: Extract<CandleBucket, { kind: "calendar" }>): number {
+  return Number.isInteger(bucket.step) && (bucket.step as number) > 0
+    ? (bucket.step as number)
+    : 1;
+}
+
+function utcMonthStart(monthIndex: number): number {
+  const year = Math.floor(monthIndex / 12);
+  const month = monthIndex - year * 12;
+  return Date.UTC(year, month, 1);
+}
+
+function utcWeekStartMs(timestamp: number): number {
+  const date = new Date(timestamp);
+  const midnight = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  const mondayOffset = (date.getUTCDay() + 6) % 7;
+  return midnight - mondayOffset * DAY_MS;
+}
 
 /** Start timestamp of the bucket containing `timestamp`. */
 export function bucketStartMs(bucket: CandleBucket, timestamp: number): number {
   if (bucket.kind === "fixed") {
     return Math.floor(timestamp / bucket.intervalMs) * bucket.intervalMs;
   }
+  const step = calendarStep(bucket);
   const date = new Date(timestamp);
-  return bucket.unit === "month"
-    ? Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1)
-    : Date.UTC(date.getUTCFullYear(), 0, 1);
+  if (bucket.unit === "week") {
+    const weekStart = utcWeekStartMs(timestamp);
+    const stepMs = step * WEEK_MS;
+    return UTC_MONDAY_EPOCH_MS + Math.floor((weekStart - UTC_MONDAY_EPOCH_MS) / stepMs) * stepMs;
+  }
+  if (bucket.unit === "month") {
+    const monthIndex = date.getUTCFullYear() * 12 + date.getUTCMonth();
+    return utcMonthStart(Math.floor(monthIndex / step) * step);
+  }
+  return Date.UTC(Math.floor(date.getUTCFullYear() / step) * step, 0, 1);
 }
 
 /** End (exclusive) of the bucket containing `timestamp`. */
@@ -81,10 +116,15 @@ export function bucketEndMs(bucket: CandleBucket, timestamp: number): number {
   if (bucket.kind === "fixed") {
     return bucketStartMs(bucket, timestamp) + bucket.intervalMs;
   }
-  const date = new Date(timestamp);
-  return bucket.unit === "month"
-    ? Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1)
-    : Date.UTC(date.getUTCFullYear() + 1, 0, 1);
+  const step = calendarStep(bucket);
+  const start = bucketStartMs(bucket, timestamp);
+  if (bucket.unit === "week") return start + step * WEEK_MS;
+  if (bucket.unit === "month") {
+    const startDate = new Date(start);
+    const monthIndex = startDate.getUTCFullYear() * 12 + startDate.getUTCMonth() + step;
+    return utcMonthStart(monthIndex);
+  }
+  return Date.UTC(new Date(start).getUTCFullYear() + step, 0, 1);
 }
 
 /**
@@ -121,7 +161,9 @@ export function alignedLookbackStartMs(
 
 /** Stable cache/log key for a bucket specification. */
 export function bucketKey(bucket: CandleBucket): string {
-  return bucket.kind === "fixed" ? `fixed:${bucket.intervalMs}` : `calendar:${bucket.unit}`;
+  if (bucket.kind === "fixed") return `fixed:${bucket.intervalMs}`;
+  const step = calendarStep(bucket);
+  return step === 1 ? `calendar:${bucket.unit}` : `calendar:${bucket.unit}:${step}`;
 }
 
 /**
@@ -133,8 +175,9 @@ export function partsPerBucketBound(bucket: CandleBucket, baseMs: number): numbe
   if (bucket.kind === "fixed") {
     return Math.max(1, Math.ceil(bucket.intervalMs / baseMs));
   }
-  const longestMs = bucket.unit === "month" ? 31 * 86_400_000 : 366 * 86_400_000;
-  return Math.max(1, Math.ceil(longestMs / baseMs));
+  const unitLongestMs =
+    bucket.unit === "week" ? WEEK_MS : bucket.unit === "month" ? 31 * DAY_MS : 366 * DAY_MS;
+  return Math.max(1, Math.ceil((unitLongestMs * calendarStep(bucket)) / baseMs));
 }
 
 /**

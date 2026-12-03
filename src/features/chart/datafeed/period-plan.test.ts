@@ -19,18 +19,20 @@ describe("resolvePeriodTarget", () => {
     expect(resolvePeriodTarget(p(2, "day"))).toEqual({ kind: "fixed", minutes: 2880 });
   });
 
-  it("reduces single week/month/year spans to calendar targets", () => {
-    expect(resolvePeriodTarget(p(1, "week"))).toEqual({ kind: "week" });
-    expect(resolvePeriodTarget(p(1, "month"))).toEqual({ kind: "month" });
-    expect(resolvePeriodTarget(p(1, "year"))).toEqual({ kind: "year" });
+  it("reduces week/month/year spans to grouped calendar targets", () => {
+    expect(resolvePeriodTarget(p(1, "week"))).toEqual({ kind: "week", step: 1 });
+    expect(resolvePeriodTarget(p(2, "week"))).toEqual({ kind: "week", step: 2 });
+    expect(resolvePeriodTarget(p(1, "month"))).toEqual({ kind: "month", step: 1 });
+    expect(resolvePeriodTarget(p(3, "month"))).toEqual({ kind: "month", step: 3 });
+    expect(resolvePeriodTarget(p(1, "year"))).toEqual({ kind: "year", step: 1 });
+    expect(resolvePeriodTarget(p(2, "year"))).toEqual({ kind: "year", step: 2 });
   });
 
-  it("rejects spans that cannot be represented exactly instead of falling back", () => {
-    expect(() => resolvePeriodTarget(p(2, "week"))).toThrow(UnsupportedPeriodError);
-    expect(() => resolvePeriodTarget(p(3, "month"))).toThrow(UnsupportedPeriodError);
-    expect(() => resolvePeriodTarget(p(2, "year"))).toThrow(UnsupportedPeriodError);
+  it("rejects invalid spans instead of approximating them", () => {
     expect(() => resolvePeriodTarget(p(1.5, "minute"))).toThrow(UnsupportedPeriodError);
     expect(() => resolvePeriodTarget(p(0, "minute"))).toThrow(UnsupportedPeriodError);
+    expect(() => resolvePeriodTarget(p(1.5, "week"))).toThrow(UnsupportedPeriodError);
+    expect(() => resolvePeriodTarget(p(0, "month"))).toThrow(UnsupportedPeriodError);
   });
 });
 

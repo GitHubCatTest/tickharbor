@@ -217,6 +217,8 @@ export function ScreenerPanel({
   const syntheticAvailable = rows.some((row) => row.source === "synthetic");
   const effectiveSource =
     source === "all" ||
+    source === "asset:crypto" ||
+    source === "asset:traditional" ||
     LIVE_SOURCE_META.some((item) => item.id === source) ||
     (syntheticAvailable && source === "synthetic")
       ? source
@@ -610,6 +612,8 @@ export function ScreenerPanel({
               className="h-7 w-full appearance-none rounded-md border border-input bg-transparent pl-2 pr-7 text-xs text-foreground outline-none transition-colors hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
             >
               <option value="all">{t("screener.allSources")}</option>
+              <option value="asset:crypto">{t("screener.cryptoMarkets")}</option>
+              <option value="asset:traditional">{t("screener.traditionalMarkets")}</option>
               {LIVE_SOURCE_META.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.label}

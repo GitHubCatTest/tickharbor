@@ -24,6 +24,7 @@ import {
 } from "./candles";
 import {
   fixedBucket,
+  multiWeekBucket,
   type NativePeriodPlan,
   pickFixedBase,
   planCalendarTarget,
@@ -119,7 +120,7 @@ export function bitgetPeriodPlan(period: TerminalPeriod): BitgetPeriodPlan {
     );
   }
   if (target.kind === "week") {
-    return namedPlan("1week", "candle1W", 7 * 86_400_000);
+    return namedPlan("1week", "candle1W", 7 * 86_400_000, multiWeekBucket(target.step));
   }
   const calendar = planCalendarTarget(target, { month: true });
   return namedPlan("1M", "candle1M", calendar.baseMs, calendar.bucket);
