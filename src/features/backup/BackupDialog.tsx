@@ -41,6 +41,7 @@ function sectionCount(backup: TerminalBackup, section: BackupSectionKey): number
   if (section === "watchlists") return backup.sections.watchlists.lists.length;
   if (section === "alerts") return backup.sections.alerts.length;
   if (section === "notifications") return backup.sections.notifications.length;
+  if (section === "drawings") return backup.sections.drawings.entries?.length ?? 0;
   if (section === "layouts") return backup.sections.layouts.entries.length;
   if (section === "presets") {
     return backup.sections.presets.drawing.length + backup.sections.presets.indicator.length;

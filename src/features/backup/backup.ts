@@ -14,6 +14,11 @@ import {
   type CompareSeriesSnapshot,
 } from "@/core/headless/utils/compareState";
 import {
+  normalizePortableDrawingEntries,
+  type PortableDrawingEntry,
+} from "@/core/headless/utils/drawingState";
+import { collectRegisteredLiveDrawings } from "@/core/headless/utils/liveDrawingRegistry";
+import {
   inspectJsonTree,
   isCredentialKey,
   isPlainObject,
@@ -86,12 +91,13 @@ import {
 } from "@/features/workspace/workspace-layout";
 
 export const BACKUP_FORMAT = "tickharbor/backup";
-export const BACKUP_VERSION = 4;
+export const BACKUP_VERSION = 5;
 /**
  * Oldest backup version this build can migrate forward. Version 1 predates
  * the notifications section; versions 1-2 predate the compare section, and
  * versions 1-3 predate the additive interaction/script-library/tool-default
- * slices. Missing older slices are migrated to empty/default state.
+ * slices, and versions 1-4 predate live drawing state. Missing older slices
+ * are migrated to empty/default state.
  */
 export const MIN_SUPPORTED_BACKUP_VERSION = 1;
 export const MAX_BACKUP_FILE_BYTES = 2 * 1024 * 1024;
@@ -101,6 +107,7 @@ export const BACKUP_SECTION_KEYS = [
   "alerts",
   "notifications",
   "compare",
+  "drawings",
   "layouts",
   "presets",
   "settings",
@@ -176,11 +183,17 @@ export interface BackupScriptsSection {
   library: ScriptLibraryState;
 }
 
+export interface BackupDrawingsSection {
+  context: { source: string; ticker: string; period: string } | null;
+  entries: PortableDrawingEntry[] | null;
+}
+
 export interface TerminalBackupSections {
   watchlists: WatchlistsState;
   alerts: Alert[];
   notifications: AlertNotificationEntry[];
   compare: Record<string, CompareSeriesSnapshot>;
+  drawings: BackupDrawingsSection;
   layouts: BackupLayoutsSection;
   presets: BackupPresetsSection;
   settings: BackupSettingsSection;
@@ -446,6 +459,35 @@ function validateCompareSection(
     });
   }
   return { section };
+}
+
+function validateDrawingsSection(
+  input: unknown,
+): { section: BackupDrawingsSection } | { errors: string[] } {
+  if (!isRecord(input)) return { errors: ["drawings:not-object"] };
+  const unknown = allowedKeys(input, ["context", "entries"]);
+  if (unknown.length > 0) return { errors: unknown.map((error) => `drawings:${error}`) };
+  let context: BackupDrawingsSection["context"] = null;
+  if (input.context !== null) {
+    if (!isRecord(input.context)) return { errors: ["drawings:context-invalid"] };
+    const unknownContext = allowedKeys(input.context, ["source", "ticker", "period"]);
+    if (unknownContext.length > 0) return { errors: ["drawings:context-invalid"] };
+    const { source, ticker, period } = input.context;
+    if (
+      typeof source !== "string" || source.length > 40 ||
+      typeof ticker !== "string" || ticker.length > 80 ||
+      typeof period !== "string" || period.length > 20
+    ) {
+      return { errors: ["drawings:context-invalid"] };
+    }
+    context = { source, ticker, period };
+  }
+  if (input.entries === null) {
+    return { section: { context, entries: null } };
+  }
+  const entries = normalizePortableDrawingEntries(input.entries);
+  if (!entries || !context) return { errors: ["drawings:entries-invalid"] };
+  return { section: { context, entries } };
 }
 
 function validateLayoutEntries(input: unknown, warnings: string[]): { entries: LayoutEntry[] } | { errors: string[] } {
@@ -916,9 +958,11 @@ export function validateTerminalBackup(input: unknown): BackupValidationResult {
   // restore overwrite browser data that the backup never represented.
   const migratedKeys: BackupSectionKey[] =
     version === 1
-      ? ["notifications", "compare"]
-      : version === 2
-        ? ["compare"]
+      ? ["notifications", "compare", "drawings"]
+      : version === 2 || version === 3 || version === 4
+        ? version === 2
+          ? ["compare", "drawings"]
+          : ["drawings"]
         : [];
   const missing = BACKUP_SECTION_KEYS.filter(
     (key) => sections[key] === undefined && !migratedKeys.includes(key),
@@ -942,6 +986,9 @@ export function validateTerminalBackup(input: unknown): BackupValidationResult {
 
   const compare = validateCompareSection(sections.compare ?? {});
   if ("errors" in compare) return fail(compare.errors, warnings);
+
+  const drawings = validateDrawingsSection(sections.drawings ?? { context: null, entries: null });
+  if ("errors" in drawings) return fail(drawings.errors, warnings);
 
   const layouts = validateLayoutEntries(sections.layouts ?? { entries: [] }, warnings);
   if ("errors" in layouts) return fail(layouts.errors, warnings);
@@ -980,6 +1027,7 @@ export function validateTerminalBackup(input: unknown): BackupValidationResult {
         alerts: alerts.alerts,
         notifications: notifications.notifications,
         compare: compare.section,
+        drawings: drawings.section,
         layouts: { entries: layouts.entries },
         presets: presets.section,
         settings: settings.section,
@@ -1212,6 +1260,16 @@ export function collectTerminalBackup(
   const watchlists = validateWatchlistImport(watchlistInput ?? createDefaultWatchlistsState());
   const settingsInput = storage ? readJson(storage, appKey("settings")) : undefined;
   const scriptsInput = storage ? readJson(storage, appKey(SCRIPT_EDITOR_STORAGE_KEY)) : null;
+  const ui = storage ? normalizeBackupUiSettingsForExport(storage) : {};
+  const drawingContext =
+    ui.symbol && typeof ui.period === "string"
+      ? {
+          ticker: ui.symbol.ticker,
+          source: ui.symbol.source,
+          period: { label: ui.period },
+        }
+      : null;
+  const liveDrawings = drawingContext ? collectRegisteredLiveDrawings(drawingContext) : null;
 
   return {
     format: BACKUP_FORMAT,
@@ -1224,6 +1282,17 @@ export function collectTerminalBackup(
       notifications:
         "notifications" in notificationsValidation ? notificationsValidation.notifications : [],
       compare: storage ? exportCompare(storage) : {},
+      drawings: {
+        context:
+          drawingContext && liveDrawings !== null
+            ? {
+                source: drawingContext.source,
+                ticker: drawingContext.ticker,
+                period: drawingContext.period.label,
+              }
+            : null,
+        entries: liveDrawings,
+      },
       layouts: storage ? exportLayouts(storage) : { entries: [] },
       presets: storage
         ? exportPresets(storage)
@@ -1231,7 +1300,7 @@ export function collectTerminalBackup(
       settings: {
         chart: normalizeBackupChartSettingsForExport(settingsInput),
         interaction: storage ? exportInteractionSettings(storage) : defaultInteractionSettings(),
-        ui: storage ? normalizeBackupUiSettingsForExport(storage) : {},
+        ui,
       },
       workspace: storage
         ? exportWorkspace(storage)
@@ -1296,6 +1365,16 @@ export function applyTerminalBackupSections(
           writeJson(storage, appKey(key), backup.sections.compare[key]);
         }
         applied.push(section);
+      } else if (section === "drawings") {
+        if (backup.sections.drawings.entries !== null && backup.sections.drawings.context) {
+          write(section, appKey("share.drawings"), {
+            version: 1,
+            ...backup.sections.drawings.context,
+            drawings: backup.sections.drawings.entries,
+          });
+        } else {
+          applied.push(section);
+        }
       } else if (section === "layouts") {
         removeReplacedLayoutEntries(storage);
         const ids = backup.sections.layouts.entries.map((entry) => entry.id);

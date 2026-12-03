@@ -67,6 +67,19 @@ function fixture(): TerminalBackup {
           ],
         },
       },
+      drawings: {
+        context: { source: "binance", ticker: "BTCUSDT", period: "15m" },
+        entries: [
+          {
+            name: "segment",
+            points: [
+              { timestamp: 1_700_000_000_000, dataIndex: 10, value: 100 },
+              { timestamp: 1_700_000_600_000, dataIndex: 20, value: 120 },
+            ],
+            styles: { line: { color: "#fff", size: 2 } },
+          },
+        ],
+      },
       layouts: {
         entries: [
           {
@@ -466,13 +479,40 @@ describe("terminal backup restore", () => {
     const storage = createMemoryBackupStorage();
     const result = applyTerminalBackupSections(
       backup,
-      { watchlists: true, alerts: false, notifications: false, compare: false, layouts: false, presets: false, settings: false, workspace: false, scripts: false },
+      { watchlists: true, alerts: false, notifications: false, compare: false, drawings: false, layouts: false, presets: false, settings: false, workspace: false, scripts: false },
       storage,
     );
     expect(result.ok).toBe(true);
     expect(result.applied).toEqual(["watchlists"]);
     expect(storage.getItem(`${STORAGE_KEY_PREFIX}watchlists.v3`)).toBeTruthy();
     expect(storage.getItem(`${STORAGE_KEY_PREFIX}alerts`)).toBeNull();
+  });
+
+
+
+  it("restores live drawings through the context-bound one-shot handoff", () => {
+    const backup = fixture();
+    const storage = createMemoryBackupStorage();
+    const result = applyTerminalBackupSections(backup, { drawings: true }, storage);
+    expect(result.ok).toBe(true);
+    expect(JSON.parse(storage.getItem(`${STORAGE_KEY_PREFIX}share.drawings`)!)).toMatchObject({
+      version: 1,
+      source: "binance",
+      ticker: "BTCUSDT",
+      period: "15m",
+      drawings: backup.sections.drawings.entries,
+    });
+  });
+
+  it("rejects malformed drawing backup sections wholesale", () => {
+    const backup = fixture() as unknown as { sections: Record<string, unknown> };
+    backup.sections.drawings = {
+      context: { source: "binance", ticker: "BTCUSDT", period: "15m" },
+      entries: [{ name: "segment", points: [{ value: 1 }] }],
+    };
+    const result = validateTerminalBackup(backup);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors.join(" ")).toContain("drawings:entries-invalid");
   });
 
   it("restores the layouts section by replacing stale entries", () => {
