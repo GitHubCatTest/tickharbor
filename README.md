@@ -1,6 +1,6 @@
 # TickHarbor
 
-> A free and open-source crypto charting terminal for the browser.
+> A free and open-source multi-market charting terminal for the browser.
 
 TickHarbor combines a canvas-based candlestick chart, drawing tools, technical indicators, watchlists, order-book panels, and public crypto market-data feeds in a React/TypeScript application. It is built transparently from open-source components and is available under the Apache-2.0 license.
 
@@ -21,15 +21,15 @@ The project is independent community software. It is not affiliated with, endors
 
 | Capability | Status | Notes |
 | --- | --- | --- |
-| Candlestick charting | Implemented | Powered by the open-source [KLineChart](https://github.com/klinecharts/KLineChart) canvas engine. |
-| Public exchange market data | Implemented | Browser-native REST and WebSocket adapters for Binance, Bybit, OKX, Bitget, Kraken, and Hyperliquid. No API key is required for public market data. |
+| Candlestick charting | Implemented | Powered by the open-source [KLineChart](https://github.com/klinecharts/KLineChart) canvas engine. Standard intervals can be combined with user-defined fixed-width minute/hour/day intervals and exact calendar multi-week, multi-month, and multi-year intervals. |
+| Public market data | Implemented | Browser-native REST and WebSocket adapters for Binance, Bybit, OKX, Bitget, Kraken, and Hyperliquid, plus a zero-config Yahoo Finance delayed/best-effort adapter for traditional-market discovery and charting. No API key is required for public market data. |
 | Synthetic demo data | Implemented | Locally generated `SIM:` symbols for offline demonstration and development. Synthetic data is not exchange data. |
 | Drawing tools | Implemented | Twenty-six registered drawing overlays, including lines, channels, geometric shapes, Fibonacci tools, waves, measure, brush, and long/short position tools. |
 | Technical indicators | Implemented | A catalog of 76 user-facing moving-average, trend, momentum, volatility, volume, channel, regression, and statistics indicators, including independently implemented expansion indicators and volume-profile variants. Formula variants and approximation choices are documented in code and tests. |
 | Volume profile | Implemented | Visible-range and fixed-range volume-profile calculations with point-of-control and value-area logic. |
 | Advanced chart types | Implemented | Renko, Line Break, Kagi approximation, and Point & Figure approximation are generated client-side from closing prices with configurable reversal/box settings. They disclose close-only and limited-backfill semantics rather than claiming proprietary rendering parity. |
 | Bar-close countdown | Implemented | The status bar exposes an accessible countdown for time-based charts and hides it for non-time-based chart types. |
-| Market screener | Implemented | A dock panel provides sortable table and heatmap views, computed range/turnover/volatility columns, advanced numeric/text/source filters, named filter presets, serialized filter-state sharing, persisted columns, keyboard multi-select, CSV export, watchlist actions, and clearly marked simulated rows if every live venue is unavailable. |
+| Market screener | Implemented | A dock panel provides sortable table and heatmap views across crypto venues and Yahoo Finance traditional-market rows, computed range/turnover/volatility columns, advanced numeric/text/source/asset-class filters, named filter presets, serialized filter-state sharing, persisted columns, keyboard multi-select, CSV export, watchlist actions, and clearly marked simulated rows if every live venue is unavailable. |
 | Watchlists | Implemented | Multiple named source-aware watchlists with notes, flag colors, reordering, duplicate prevention, validated import/export, legacy migration, screener integration, and source-routed realtime quotes where venue streams are available. The compact realtime percent is the move of the currently forming subscribed bar, not a rolling 24h venue ticker statistic. |
 | Symbol info and order book | Implemented | Right-side market panels use the active symbol's data source where supported. |
 | Order-flow analysis | Implemented | Order-book ladder, depth chart, microprice/imbalance metrics, and a live or clearly-labelled simulated trade tape. |
@@ -39,7 +39,7 @@ The project is independent community software. It is not affiliated with, endors
 | Object tree | Implemented | Right-dock drawing inventory with grouping, focus, visibility, lock, rename, delete, keyboard navigation, and undo-aware batch clearing. |
 | Alerts | Implemented | Browser-local alert center supports price, indicator-value, candle-move, volume, and channel conditions; crossing/directional comparisons; validation; history; import/export; sound and browser-notification tests. Alerts are evaluated only while the tab is open. |
 | Annotations, layouts, presets, and settings | Implemented | Headless state hooks and browser persistence are included; layouts and drawing/indicator presets can be exported/imported through validated portable JSON, and interface density is configurable. |
-| Multi-chart workspace | Implemented | The standalone app supports 1×1, 2×1, 1×2, 2×2, 3×1, 1×3, 3×2, and 2×3 layouts with up to six synchronized or independent charts, persisted per-cell symbols/timeframes, resizable grid separators, keyboard navigation, per-cell maximize/restore, and optional crosshair/range/zoom/symbol/interval synchronization. |
+| Multi-chart workspace | Implemented | The standalone app supports 1×1 through 4×4 layouts with up to sixteen synchronized or independent charts, persisted per-cell symbols/timeframes, resizable grid separators, keyboard navigation, per-cell maximize/restore, and optional crosshair/range/zoom/symbol/interval synchronization. |
 | Localization | Implemented | English, Vietnamese, and Simplified Chinese translation resources are included. |
 | Live trading or broker execution | Not included | Buy/sell controls create visual order lines and a local journal-draft dialog only. TickHarbor does not transmit orders to a broker or exchange. |
 | Accounts, authentication, backend sync, server alerts, webhooks, and broker execution | Not included in the standalone app | The application is client-side and uses public market-data endpoints. Features requiring a backend service, licensed data entitlements, user accounts, server-side evaluation, or real order routing remain outside the repository. |
@@ -87,7 +87,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the concrete data flow, ext
 
 ## Market-data notice
 
-TickHarbor requests public market data directly from exchange-operated REST and WebSocket endpoints. Those endpoints may be rate-limited, unavailable, region-restricted, delayed, or changed by their operators. Public availability does not grant a right to redistribute the data or use exchange trademarks.
+TickHarbor requests public crypto market data directly from exchange-operated REST and WebSocket endpoints. Yahoo Finance rows are fetched through browser-compatible no-key pass-through endpoints because Yahoo does not emit cross-origin browser headers. Those endpoints may be rate-limited, unavailable, region-restricted, delayed, or changed by their operators. Public availability does not grant a right to redistribute the data or use exchange trademarks.
 
 Before commercial, production, or redistributive use, review and comply with each venue's current market-data terms, API terms, rate limits, and trademark rules. Synthetic `SIM:` symbols are generated locally and must not be presented as real market data.
 

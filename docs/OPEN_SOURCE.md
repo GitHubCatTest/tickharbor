@@ -49,7 +49,7 @@ References to third-party products or exchanges are nominative only and do not i
 
 ## Market-data terms caution
 
-TickHarbor's exchange adapters use public REST and WebSocket endpoints operated by Binance, Bybit, OKX, Bitget, Kraken, and Hyperliquid. "Public endpoint" does not mean "unrestricted data license."
+TickHarbor's exchange adapters use public REST and WebSocket endpoints operated by Binance, Bybit, OKX, Bitget, Kraken, and Hyperliquid, plus browser-accessible Yahoo Finance endpoints for delayed/best-effort traditional-market data. "Public endpoint" does not mean "unrestricted data license."
 
 Before production or commercial use, users are responsible for checking:
 
