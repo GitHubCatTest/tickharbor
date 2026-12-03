@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client"
 import { BrowserRouter } from "react-router-dom"
 import App from "./App"
 import { ErrorBoundary } from "@/components/ErrorBoundary"
+import { PwaStatus } from "@/pwa"
 import "@/i18n"
 import "@/styles/index.css"
 import { consumeShareStateFromLocation } from "@/features/share/share-link"
@@ -19,6 +20,7 @@ if (rootElement) {
       <BrowserRouter basename={import.meta.env.BASE_URL}>
         <ErrorBoundary>
           <App />
+          <PwaStatus />
         </ErrorBoundary>
       </BrowserRouter>
     </React.StrictMode>

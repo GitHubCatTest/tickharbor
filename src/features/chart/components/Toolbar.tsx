@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   usePeriods,
   useKlinechartsUI,
@@ -10,6 +10,8 @@ import {
   useReplay,
   useMeasure,
   useIndicators,
+  useAlerts,
+  isAlertEnabled,
 } from "@/core/headless";
 import {
   Sun,
@@ -22,12 +24,15 @@ import {
   Globe,
   Search,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Undo2,
   Redo2,
   Clock,
   Check,
   TrendingUp,
   Bell,
+  BellPlus,
   GitCompareArrows,
   Ruler,
   Play,
@@ -54,11 +59,12 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import { useTerminalActions } from "./actions";
-import { ChartLanguageSwitcher } from "./ChartLanguageSwitcher";
 import { LANGUAGE_OPTIONS } from "./ChartLanguageSwitcher";
 import { useChartCandleTypes } from "@/features/chart/hooks/use-chart-candle-types";
 import { CandleTypeIcon } from "./chart-candle-type-icons";
@@ -66,6 +72,10 @@ import type { RoutedSymbolInfo } from "@/features/chart/datafeed";
 import { useLanguage } from "@/hooks/use-language";
 import { WorkspaceLayoutMenu } from "@/features/workspace/WorkspaceLayoutMenu";
 import type { WorkspaceLayoutId } from "@/features/workspace/workspace-layout";
+import {
+  getHorizontalOverflowEdges,
+  selectQuickPeriods,
+} from "./toolbar-model";
 
 const SymbolSearchDialog = lazy(() =>
   import("./SymbolSearchDialog").then((m) => ({ default: m.SymbolSearchDialog })),
@@ -88,6 +98,13 @@ const QUICK_INDICATORS: { name: string; label: string; isMain: boolean }[] = [
   { name: "AVL",  label: "AVL",  isMain: false },
 ];
 
+const toolbarSeparatorClass = "mx-1 h-4 shrink-0 self-center bg-border/80";
+const menuButtonClass =
+  "h-7 shrink-0 gap-1 px-2 text-muted-foreground hover:text-foreground max-2xl:w-7 max-2xl:px-0";
+const iconButtonClass =
+  "size-7 shrink-0 text-muted-foreground hover:text-foreground";
+const menuSectionLabelClass =
+  "text-[11px] font-medium uppercase tracking-wide text-muted-foreground";
 
 export interface ToolbarProps {
   compact?: boolean;
@@ -95,11 +112,65 @@ export interface ToolbarProps {
   onWorkspaceLayoutChange?: (layout: WorkspaceLayoutId) => void;
 }
 
+function useHorizontalOverflow() {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [edges, setEdges] = useState({ start: false, end: false });
+
+  const update = useCallback(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const next = getHorizontalOverflowEdges(
+      element.scrollLeft,
+      element.clientWidth,
+      element.scrollWidth,
+    );
+    setEdges((previous) =>
+      previous.start === next.start && previous.end === next.end ? previous : next,
+    );
+  }, []);
+
+  const scrollByDirection = useCallback((direction: -1 | 1) => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    element.scrollBy({
+      left: direction * Math.max(160, element.clientWidth * 0.75),
+      behavior: reduceMotion ? "auto" : "smooth",
+    });
+  }, []);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return undefined;
+
+    const frame = window.requestAnimationFrame(update);
+    element.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(update);
+      resizeObserver.observe(element);
+      Array.from(element.children).forEach((child) => resizeObserver?.observe(child));
+    }
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      element.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      resizeObserver?.disconnect();
+    };
+  }, [update]);
+
+  return { scrollRef, edges, scrollByDirection };
+}
+
 function CompactToolbar() {
   const { t } = useChartT();
   const { state } = useKlinechartsUI();
   const { periods, activePeriod, setPeriod } = usePeriods();
   const { activeSymbol } = useSymbolSearch();
+  const { selectedType, candleTypes, setChartType } = useChartCandleTypes();
   const [symbolOpen, setSymbolOpen] = useState(false);
 
   const source =
@@ -109,7 +180,11 @@ function CompactToolbar() {
 
   return (
     <>
-      <div className="flex min-w-0 flex-1 items-center gap-0.5">
+      <div
+        className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden"
+        role="toolbar"
+        aria-label={t("toolbar.chartActions")}
+      >
         <Button
           type="button"
           variant="ghost"
@@ -129,21 +204,24 @@ function CompactToolbar() {
           <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
         </Button>
 
+        <Separator orientation="vertical" className={toolbarSeparatorClass} />
+
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              aria-label={`Timeframe: ${activePeriod.label}`}
-              className="h-7 shrink-0 gap-1 px-2"
+              aria-label={`${t("toolbar.timeframe")}: ${activePeriod.label}`}
+              className="h-7 shrink-0 gap-1 px-2 text-muted-foreground hover:text-foreground"
             >
               <Clock className="size-3.5 shrink-0 text-muted-foreground max-md:hidden" />
-              <span>{activePeriod.label}</span>
+              <span className="text-foreground">{activePeriod.label}</span>
               <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
+            <DropdownMenuLabel>{t("toolbar.timeframe")}</DropdownMenuLabel>
             <DropdownMenuRadioGroup
               value={activePeriod.label}
               onValueChange={(label) => {
@@ -154,6 +232,34 @@ function CompactToolbar() {
               {periods.map((period) => (
                 <DropdownMenuRadioItem key={period.label} value={period.label}>
                   {period.label}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <Separator orientation="vertical" className={toolbarSeparatorClass} />
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`${t("toolbar.chartType")}: ${t(`candle.${selectedType}`)}`}
+              title={t("toolbar.chartType")}
+              className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+            >
+              <CandleTypeIcon type={selectedType} className="size-3.5 shrink-0" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="min-w-52">
+            <DropdownMenuLabel>{t("toolbar.chartType")}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={selectedType} onValueChange={setChartType}>
+              {candleTypes.map((type) => (
+                <DropdownMenuRadioItem key={type.key} value={type.key} className="gap-2">
+                  <CandleTypeIcon type={type.key} />
+                  <span className="whitespace-nowrap">{t(`candle.${type.key}`)}</span>
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
@@ -177,16 +283,20 @@ function FullToolbar({ workspaceLayout, onWorkspaceLayoutChange }: Omit<ToolbarP
   const { isFullscreen, toggle: toggleFullscreen } = useFullscreen();
   const { activeSymbol } = useSymbolSearch();
   const { canUndo, canRedo, undo, redo } = useUndoRedo();
-  const { startReplay } = useReplay();
-  const { startMeasure } = useMeasure();
+  const { isReplaying, startReplay, stopReplay } = useReplay();
+  const { isActive: measuring, startMeasure } = useMeasure();
   const { exportAll, exportVisible } = useDataExport();
   const { open, screenshot, tradeMode, toggleTrade, rrMode, toggleRR } = useTerminalActions();
+  const { alerts } = useAlerts();
   const ind = useIndicators();
   const { currentLanguage, changeLanguage } = useLanguage();
+  const { scrollRef, edges, scrollByDirection } = useHorizontalOverflow();
 
   const source =
     (state.symbol as RoutedSymbolInfo | null)?.source ??
     (activeSymbol as RoutedSymbolInfo | undefined)?.source;
+  const quickPeriods = selectQuickPeriods(periods);
+  const enabledAlertCount = alerts.filter(isAlertEnabled).length;
 
   const isActivePeriod = (p: (typeof periods)[number]) =>
     activePeriod.span === p.span && activePeriod.type === p.type;
@@ -204,336 +314,604 @@ function FullToolbar({ workspaceLayout, onWorkspaceLayoutChange }: Omit<ToolbarP
     }
   };
 
-  const scrollClassName =
-    "flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-md:pr-1";
+  const toggleReplay = () => {
+    if (isReplaying) {
+      stopReplay();
+    } else {
+      startReplay();
+    }
+  };
 
-  const menuBtnClass =
-    "h-7 shrink-0 gap-1 px-2 max-lg:size-7 max-lg:px-0";
-
-  const rrButton = (
-    <Tooltip content="R/R Tool">
-      <Button
-        variant={rrMode ? "default" : "secondary"}
-        size="sm"
-        onClick={toggleRR}
-        className="shrink-0 gap-1.5 max-md:px-2"
-      >
-        <Target className="size-4" />
-        <span className="max-md:hidden">R/R</span>
-      </Button>
-    </Tooltip>
+  const renderLanguageItems = () => (
+    <>
+      <DropdownMenuLabel>{t("settings.language")}</DropdownMenuLabel>
+      {LANGUAGE_OPTIONS.map((lang) => (
+        <DropdownMenuItem
+          key={lang.value}
+          onClick={() => changeLanguage(lang.value)}
+          className={currentLanguage === lang.value ? "font-medium text-primary" : ""}
+        >
+          <span className="mr-2" aria-hidden="true">{lang.flag}</span>
+          {lang.label}
+          {currentLanguage === lang.value && <Check className="ml-auto size-3.5" />}
+        </DropdownMenuItem>
+      ))}
+    </>
   );
 
-  const tradeButton = (
-    <Tooltip content={t("toolbar.tradeMode")}>
-      <Button
-        variant={tradeMode ? "default" : "secondary"}
-        size="sm"
-        onClick={toggleTrade}
-        className="shrink-0 gap-1.5 max-md:px-2"
-      >
-        <CircleDollarSign className="size-4" />
-        <span className="max-md:hidden">{t("toolbar.trade")}</span>
-      </Button>
-    </Tooltip>
-  );
-
-  const moreMenu = (
+  const utilityOverflowMenu = (
     <DropdownMenu>
-      <Tooltip content={t("toolbar.more")}>
+      <Tooltip content={t("toolbar.more")} side="bottom">
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" className="shrink-0">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("toolbar.more")}
+            className={iconButtonClass}
+          >
             <MoreHorizontal className="size-4" />
           </Button>
         </DropdownMenuTrigger>
       </Tooltip>
-      <DropdownMenuContent align="end" className="min-w-48">
+      <DropdownMenuContent align="end" className="min-w-52">
+        <DropdownMenuItem onClick={screenshot}>
+          <Camera className="size-4" /> {t("toolbar.screenshot")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={toggleTheme} aria-keyshortcuts="T">
+          {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+          {t("toolbar.theme")}
+          <DropdownMenuShortcut>T</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={toggleFullscreen} aria-keyshortcuts="F">
+          {isFullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
+          {t("toolbar.fullscreen")}
+          <DropdownMenuShortcut>F</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {renderLanguageItems()}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  const mobileMoreMenu = (
+    <DropdownMenu>
+      <Tooltip content={t("toolbar.more")} side="bottom">
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("toolbar.more")}
+            className={iconButtonClass}
+          >
+            <MoreHorizontal className="size-4" />
+          </Button>
+        </DropdownMenuTrigger>
+      </Tooltip>
+      <DropdownMenuContent align="end" className="min-w-56">
+        <DropdownMenuLabel className={menuSectionLabelClass}>
+          {t("toolbar.chartActions")}
+        </DropdownMenuLabel>
+        <DropdownMenuItem onClick={() => open("alerts")} aria-keyshortcuts="A">
+          <Bell className="size-4" /> {t("tools.alerts")}
+          <DropdownMenuShortcut>A</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => open("compare")} aria-keyshortcuts="C">
+          <GitCompareArrows className="size-4" /> {t("tools.compare")}
+          <DropdownMenuShortcut>C</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={toggleReplay} aria-keyshortcuts="R">
+          <Play className="size-4" /> {t("tools.replay")}
+          <DropdownMenuShortcut>R</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={startMeasure} aria-keyshortcuts="M">
+          <Ruler className="size-4" /> {t("tools.measure")}
+          <DropdownMenuShortcut>M</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={undo} disabled={!canUndo} aria-keyshortcuts="Control+Z">
+          <Undo2 className="size-4" /> {t("toolbar.undo")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={redo} disabled={!canRedo} aria-keyshortcuts="Control+Y">
+          <Redo2 className="size-4" /> {t("toolbar.redo")}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => open("command")} aria-keyshortcuts="Control+K Meta+K">
+          <CommandIcon className="size-4" /> {t("toolbar.commandPalette")}
+        </DropdownMenuItem>
         <DropdownMenuItem onClick={() => open("settings")}>
           <Settings className="size-4" /> {t("toolbar.settings")}
         </DropdownMenuItem>
         <DropdownMenuItem onClick={screenshot}>
           <Camera className="size-4" /> {t("toolbar.screenshot")}
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={toggleTheme}>
+        <DropdownMenuItem onClick={toggleTheme} aria-keyshortcuts="T">
           {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
           {t("toolbar.theme")}
+          <DropdownMenuShortcut>T</DropdownMenuShortcut>
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={toggleFullscreen}>
+        <DropdownMenuItem onClick={toggleFullscreen} aria-keyshortcuts="F">
           {isFullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
           {t("toolbar.fullscreen")}
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => open("command")}>
-          <CommandIcon className="size-4" /> {t("toolbar.commandPalette")}
+          <DropdownMenuShortcut>F</DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>{t("settings.language")}</DropdownMenuLabel>
-        {LANGUAGE_OPTIONS.map((lang) => (
-          <DropdownMenuItem
-            key={lang.value}
-            onClick={() => changeLanguage(lang.value)}
-            className={
-              currentLanguage === lang.value ? "font-medium text-primary" : ""
-            }
-          >
-            <span className="mr-2">{lang.flag}</span>
-            {lang.label}
-          </DropdownMenuItem>
-        ))}
+        {renderLanguageItems()}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 
-  return (
-    <div className="flex min-w-0 flex-1 items-center">
-      <div className={scrollClassName}>
-      {workspaceLayout && onWorkspaceLayoutChange ? (
-        <WorkspaceLayoutMenu value={workspaceLayout} onValueChange={onWorkspaceLayoutChange} />
-      ) : null}
+  const rrButton = (
+    <Tooltip content="R/R Tool" side="bottom">
       <Button
-        variant="ghost"
+        type="button"
+        variant={rrMode ? "default" : "ghost"}
         size="sm"
-        onClick={() => open("symbol")}
-        className="max-w-[9.5rem] shrink-0 gap-1 font-semibold max-md:max-w-[5.5rem] max-md:px-1.5"
-      >
-        <Search className="size-3.5 shrink-0 text-muted-foreground max-md:hidden" />
-        <span className="truncate">
-          {String(activeSymbol?.ticker ?? state.symbol?.ticker ?? t("toolbar.symbol"))}
-        </span>
-        {source && (
-          <Badge variant="secondary" className="hidden font-normal sm:inline-flex">
-            {source}
-          </Badge>
+        onClick={toggleRR}
+        aria-label="R/R Tool"
+        aria-pressed={rrMode}
+        className={cn(
+          "h-7 shrink-0 gap-1.5 px-2 max-xl:w-7 max-xl:px-0",
+          !rrMode && "text-muted-foreground hover:text-foreground",
         )}
-        <ChevronDown className="size-3 shrink-0 text-muted-foreground max-md:hidden" />
+      >
+        <Target className="size-4" />
+        <span className="hidden xl:inline">R/R</span>
       </Button>
+    </Tooltip>
+  );
 
-      <Separator orientation="vertical" className="mx-1 hidden shrink-0 self-stretch sm:block" />
+  const tradeButton = (
+    <Tooltip content={t("toolbar.tradeMode")} side="bottom">
+      <Button
+        type="button"
+        variant={tradeMode ? "default" : "ghost"}
+        size="sm"
+        onClick={toggleTrade}
+        aria-label={t("toolbar.tradeMode")}
+        aria-pressed={tradeMode}
+        className={cn(
+          "h-7 shrink-0 gap-1.5 px-2 max-xl:w-7 max-xl:px-0",
+          !tradeMode && "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <CircleDollarSign className="size-4" />
+        <span className="hidden xl:inline">{t("toolbar.trade")}</span>
+      </Button>
+    </Tooltip>
+  );
 
-      {/* Periods */}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" className="shrink-0 gap-1 px-2 xl:hidden">
-            <Clock className="size-3.5 shrink-0 text-muted-foreground max-md:hidden" />
-            <span>{activePeriod.label}</span>
+  return (
+    <div
+      className="flex min-w-0 flex-1 items-center gap-1"
+      role="toolbar"
+      aria-label={t("toolbar.chartActions")}
+    >
+      <div className="relative min-w-0 flex-1">
+        <div
+          ref={scrollRef}
+          role="group"
+          aria-label={t("toolbar.chartActions")}
+          className="flex min-w-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain px-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {workspaceLayout && onWorkspaceLayoutChange ? (
+            <WorkspaceLayoutMenu
+              value={workspaceLayout}
+              onValueChange={onWorkspaceLayoutChange}
+              triggerClassName="h-7 px-2 text-muted-foreground hover:text-foreground"
+            />
+          ) : null}
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => open("symbol")}
+            aria-label={t("toolbar.symbol")}
+            aria-keyshortcuts="/"
+            className="h-7 max-w-[10.5rem] shrink-0 gap-1 px-2 font-semibold max-md:max-w-[5.5rem] max-md:px-1.5"
+          >
+            <Search className="size-3.5 shrink-0 text-muted-foreground max-md:hidden" />
+            <span className="truncate">
+              {String(activeSymbol?.ticker ?? state.symbol?.ticker ?? t("toolbar.symbol"))}
+            </span>
+            {source && (
+              <Badge variant="secondary" className="hidden px-1 text-[10px] font-normal sm:inline-flex">
+                {source}
+              </Badge>
+            )}
             <ChevronDown className="size-3 shrink-0 text-muted-foreground max-md:hidden" />
           </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          {periods.map((period) => (
-            <DropdownMenuItem key={period.label} onClick={() => setPeriod(period)}>
-              {isActivePeriod(period) && <Check className="size-3.5" />}
-              {period.label}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <div className="hidden items-center gap-0.5 xl:flex">
-        {periods.map((period) => (
-          <Button
-            key={period.label}
-            variant={isActivePeriod(period) ? "secondary" : "ghost"}
-            size="sm"
-            onClick={() => setPeriod(period)}
+
+          <Separator orientation="vertical" className={toolbarSeparatorClass} />
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label={`${t("toolbar.timeframe")}: ${activePeriod.label}`}
+                className="h-7 shrink-0 gap-1 px-2 text-muted-foreground hover:text-foreground"
+              >
+                <Clock className="size-3.5 shrink-0 text-muted-foreground max-md:hidden" />
+                <span className="text-foreground">{activePeriod.label}</span>
+                <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuLabel>{t("toolbar.timeframe")}</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={activePeriod.label}
+                onValueChange={(label) => {
+                  const period = periods.find((p) => p.label === label);
+                  if (period) setPeriod(period);
+                }}
+              >
+                {periods.map((period) => (
+                  <DropdownMenuRadioItem key={period.label} value={period.label}>
+                    {period.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <div
+            className="hidden shrink-0 items-center gap-0.5 xl:flex"
+            role="group"
+            aria-label={t("toolbar.quickPeriods")}
           >
-            {period.label}
-          </Button>
-        ))}
-      </div>
+            {quickPeriods.map((period) => (
+              <Button
+                key={period.label}
+                type="button"
+                variant={isActivePeriod(period) ? "secondary" : "ghost"}
+                size="sm"
+                onClick={() => setPeriod(period)}
+                aria-pressed={isActivePeriod(period)}
+                className={cn(
+                  "h-7 min-w-7 px-1.5",
+                  !isActivePeriod(period) && "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {period.label}
+              </Button>
+            ))}
+          </div>
 
-      <Separator orientation="vertical" className="mx-1 hidden shrink-0 self-stretch sm:block" />
+          <Separator orientation="vertical" className={toolbarSeparatorClass} />
 
-      {/* Chart type */}
-      <DropdownMenu>
-        <Tooltip content={t("toolbar.chartType")}>
-          <DropdownMenuTrigger asChild>
+          <DropdownMenu>
+            <Tooltip content={t("toolbar.chartType")} side="bottom">
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t("toolbar.chartType")}
+                  className={menuButtonClass}
+                >
+                  <CandleTypeIcon type={selectedType} className="size-4 shrink-0" />
+                  <ChevronDown className="hidden size-3 shrink-0 text-muted-foreground 2xl:inline" />
+                </Button>
+              </DropdownMenuTrigger>
+            </Tooltip>
+            <DropdownMenuContent align="start" className="min-w-52">
+              <DropdownMenuLabel>{t("toolbar.chartType")}</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={selectedType} onValueChange={setChartType}>
+                {candleTypes.map((c) => (
+                  <DropdownMenuRadioItem key={c.key} value={c.key} className="gap-2">
+                    <CandleTypeIcon type={c.key} />
+                    <span className="whitespace-nowrap">{t(`candle.${c.key}`)}</span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <DropdownMenu>
+            <Tooltip content={t("toolbar.indicators")} side="bottom">
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t("toolbar.indicators")}
+                  className={menuButtonClass}
+                >
+                  <BarChart3 className="size-4 shrink-0" />
+                  <span className="hidden whitespace-nowrap 2xl:inline">{t("toolbar.indicators")}</span>
+                  <ChevronDown className="hidden size-3 shrink-0 text-muted-foreground 2xl:inline" />
+                </Button>
+              </DropdownMenuTrigger>
+            </Tooltip>
+            <DropdownMenuContent align="start" className="min-w-44">
+              <DropdownMenuLabel className={menuSectionLabelClass}>
+                {t("toolbar.indicatorsOnChart")}
+              </DropdownMenuLabel>
+              {QUICK_INDICATORS.filter((i) => i.isMain).map((i) => (
+                <DropdownMenuItem key={i.name} onClick={() => toggleQuickIndicator(i.name, true)} className="gap-2">
+                  {isIndicatorActive(i.name, true)
+                    ? <Check className="size-3.5 text-primary" />
+                    : <span className="size-3.5" />}
+                  <span>{i.label}</span>
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className={menuSectionLabelClass}>
+                {t("toolbar.indicatorsInPanes")}
+              </DropdownMenuLabel>
+              {QUICK_INDICATORS.filter((i) => !i.isMain).map((i) => (
+                <DropdownMenuItem key={i.name} onClick={() => toggleQuickIndicator(i.name, false)} className="gap-2">
+                  {isIndicatorActive(i.name, false)
+                    ? <Check className="size-3.5 text-primary" />
+                    : <span className="size-3.5" />}
+                  <span>{i.label}</span>
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => open("indicators")} aria-keyshortcuts="I">
+                <Zap className="size-3.5" /> {t("toolbar.allIndicators")}
+                <DropdownMenuShortcut>I</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <Separator orientation="vertical" className={toolbarSeparatorClass} />
+
+          <Tooltip content={t("toolbar.alerts")} side="bottom">
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              aria-label={t("toolbar.chartType")}
-              className={menuBtnClass}
+              onClick={() => open("alerts")}
+              aria-label={t("tools.alerts")}
+              aria-keyshortcuts="A"
+              className={cn(menuButtonClass, "relative")}
             >
-              <CandleTypeIcon type={selectedType} className="size-4 shrink-0" />
-              <ChevronDown className="hidden size-3 shrink-0 text-muted-foreground lg:inline" />
+              <BellPlus className="size-4 shrink-0" />
+              <span className="hidden whitespace-nowrap 2xl:inline">{t("tools.alerts")}</span>
+              {enabledAlertCount > 0 && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1 -right-1 grid min-w-3.5 place-items-center rounded-full bg-primary px-0.5 text-[9px] font-semibold leading-3.5 text-primary-foreground 2xl:hidden"
+                  >
+                    {enabledAlertCount > 99 ? "99+" : enabledAlertCount}
+                  </span>
+                  <span aria-hidden="true" className="hidden text-xs font-medium text-primary 2xl:inline">
+                    {enabledAlertCount > 99 ? "99+" : enabledAlertCount}
+                  </span>
+                </>
+              )}
             </Button>
-          </DropdownMenuTrigger>
-        </Tooltip>
-        <DropdownMenuContent align="start" className="min-w-52">
-          <DropdownMenuLabel>{t("toolbar.chartType")}</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={selectedType} onValueChange={setChartType}>
-            {candleTypes.map((c) => (
-              <DropdownMenuRadioItem
-                key={c.key}
-                value={c.key}
-                className="gap-2"
-              >
-                <CandleTypeIcon type={c.key} />
-                <span className="whitespace-nowrap">{t(`candle.${c.key}`)}</span>
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+          </Tooltip>
 
-      {/* Quick Indicator Dropdown */}
-      <DropdownMenu>
-        <Tooltip content={t("toolbar.indicators")}>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className={menuBtnClass}>
-              <BarChart3 className="size-4 shrink-0" />
-              <span className="hidden whitespace-nowrap xl:inline">{t("toolbar.indicators")}</span>
-              <ChevronDown className="hidden size-3 shrink-0 text-muted-foreground xl:inline" />
+          <Tooltip content={t("toolbar.compare")} side="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => open("compare")}
+              aria-label={t("tools.compare")}
+              aria-keyshortcuts="C"
+              className={menuButtonClass}
+            >
+              <GitCompareArrows className="size-4 shrink-0" />
+              <span className="hidden whitespace-nowrap 2xl:inline">{t("tools.compare")}</span>
             </Button>
-          </DropdownMenuTrigger>
-        </Tooltip>
-        <DropdownMenuContent align="start" className="min-w-44">
-          <DropdownMenuLabel className="text-xs text-muted-foreground uppercase tracking-wide">{t("toolbar.indicatorsOnChart")}</DropdownMenuLabel>
-          {QUICK_INDICATORS.filter((i) => i.isMain).map((i) => (
-            <DropdownMenuItem key={i.name} onClick={() => toggleQuickIndicator(i.name, true)} className="gap-2">
-              {isIndicatorActive(i.name, true)
-                ? <Check className="size-3.5 text-primary" />
-                : <span className="size-3.5" />}
-              <span>{i.label}</span>
-            </DropdownMenuItem>
-          ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel className="text-xs text-muted-foreground uppercase tracking-wide">{t("toolbar.indicatorsInPanes")}</DropdownMenuLabel>
-          {QUICK_INDICATORS.filter((i) => !i.isMain).map((i) => (
-            <DropdownMenuItem key={i.name} onClick={() => toggleQuickIndicator(i.name, false)} className="gap-2">
-              {isIndicatorActive(i.name, false)
-                ? <Check className="size-3.5 text-primary" />
-                : <span className="size-3.5" />}
-              <span>{i.label}</span>
-            </DropdownMenuItem>
-          ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => open("indicators")} className="text-muted-foreground">
-            <Zap className="size-3.5" /> {t("toolbar.allIndicators")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+          </Tooltip>
 
-
-      {/* Tools overflow menu */}
-      <DropdownMenu>
-        <Tooltip content={t("toolbar.tools")}>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className={menuBtnClass}>
-              <Wrench className="size-4 shrink-0" />
-              <span className="hidden whitespace-nowrap xl:inline">{t("toolbar.tools")}</span>
-              <ChevronDown className="hidden size-3 shrink-0 text-muted-foreground xl:inline" />
+          <Tooltip content={t("toolbar.replay")} side="bottom">
+            <Button
+              type="button"
+              variant={isReplaying ? "secondary" : "ghost"}
+              size="sm"
+              onClick={toggleReplay}
+              aria-label={t("tools.replay")}
+              aria-keyshortcuts="R"
+              aria-pressed={isReplaying}
+              className={cn(
+                menuButtonClass,
+                isReplaying && "text-foreground",
+              )}
+            >
+              <Play className="size-4 shrink-0" />
+              <span className="hidden whitespace-nowrap 2xl:inline">{t("tools.replay")}</span>
             </Button>
-          </DropdownMenuTrigger>
-        </Tooltip>
-        <DropdownMenuContent align="start" className="min-w-52">
-          <DropdownMenuItem onClick={() => open("orderLines")}>
-            <TrendingUp className="size-4" /> {t("tools.orderLines")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => open("alerts")}>
-            <Bell className="size-4" /> {t("tools.alerts")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => open("compare")}>
-            <GitCompareArrows className="size-4" /> {t("tools.compare")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => open("annotations")}>
-            <StickyNote className="size-4" /> {t("tools.annotations")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={startMeasure}>
-            <Ruler className="size-4" /> {t("tools.measure")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={startReplay}>
-            <Play className="size-4" /> {t("tools.replay")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => open("script")}>
-            <Code2 className="size-4" /> {t("tools.script")}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => open("layouts")}>
-            <Save className="size-4" /> {t("tools.layouts")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => open("timezone")}>
-            <Globe className="size-4" /> {t("tools.timezone")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => exportAll("csv")}>
-            <Download className="size-4" /> {t("tools.exportCsv")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => exportAll("tsv")}>
-            <Download className="size-4" /> {t("tools.exportTsv")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => exportAll("json")}>
-            <Download className="size-4" /> {t("tools.exportJson")}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => exportVisible("csv")}>
-            <Download className="size-4" /> {t("tools.exportVisibleCsv")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => exportVisible("tsv")}>
-            <Download className="size-4" /> {t("tools.exportVisibleTsv")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => exportVisible("json")}>
-            <Download className="size-4" /> {t("tools.exportVisibleJson")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+          </Tooltip>
+
+          <DropdownMenu>
+            <Tooltip content={t("toolbar.tools")} side="bottom">
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t("toolbar.tools")}
+                  className={menuButtonClass}
+                >
+                  <Wrench className="size-4 shrink-0" />
+                  <span className="hidden whitespace-nowrap 2xl:inline">{t("toolbar.tools")}</span>
+                  <ChevronDown className="hidden size-3 shrink-0 text-muted-foreground 2xl:inline" />
+                </Button>
+              </DropdownMenuTrigger>
+            </Tooltip>
+            <DropdownMenuContent align="start" className="min-w-56">
+              <DropdownMenuLabel className={menuSectionLabelClass}>
+                {t("toolbar.chartActions")}
+              </DropdownMenuLabel>
+              <DropdownMenuItem onClick={() => open("alerts")} aria-keyshortcuts="A">
+                <Bell className="size-4" /> {t("tools.alerts")}
+                <DropdownMenuShortcut>A</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => open("compare")} aria-keyshortcuts="C">
+                <GitCompareArrows className="size-4" /> {t("tools.compare")}
+                <DropdownMenuShortcut>C</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={startMeasure} aria-keyshortcuts="M">
+                <Ruler className="size-4" /> {t("tools.measure")}
+                {measuring && <Check className="ml-auto size-3.5 text-primary" />}
+                {!measuring && <DropdownMenuShortcut>M</DropdownMenuShortcut>}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={toggleReplay} aria-keyshortcuts="R">
+                <Play className="size-4" /> {t("tools.replay")}
+                {isReplaying && <Check className="ml-auto size-3.5 text-primary" />}
+                {!isReplaying && <DropdownMenuShortcut>R</DropdownMenuShortcut>}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className={menuSectionLabelClass}>
+                {t("toolbar.tools")}
+              </DropdownMenuLabel>
+              <DropdownMenuItem onClick={() => open("orderLines")} aria-keyshortcuts="O">
+                <TrendingUp className="size-4" /> {t("tools.orderLines")}
+                <DropdownMenuShortcut>O</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => open("annotations")} aria-keyshortcuts="N">
+                <StickyNote className="size-4" /> {t("tools.annotations")}
+                <DropdownMenuShortcut>N</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => open("script")} aria-keyshortcuts="E">
+                <Code2 className="size-4" /> {t("tools.script")}
+                <DropdownMenuShortcut>E</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => open("layouts")} aria-keyshortcuts="L">
+                <Save className="size-4" /> {t("tools.layouts")}
+                <DropdownMenuShortcut>L</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => open("timezone")} aria-keyshortcuts="Z">
+                <Globe className="size-4" /> {t("tools.timezone")}
+                <DropdownMenuShortcut>Z</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className={menuSectionLabelClass}>
+                {t("toolbar.export")}
+              </DropdownMenuLabel>
+              <DropdownMenuItem onClick={() => exportAll("csv")}>
+                <Download className="size-4" /> {t("tools.exportCsv")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => exportAll("tsv")}>
+                <Download className="size-4" /> {t("tools.exportTsv")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => exportAll("json")}>
+                <Download className="size-4" /> {t("tools.exportJson")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => exportVisible("csv")}>
+                <Download className="size-4" /> {t("tools.exportVisibleCsv")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => exportVisible("tsv")}>
+                <Download className="size-4" /> {t("tools.exportVisibleTsv")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => exportVisible("json")}>
+                <Download className="size-4" /> {t("tools.exportVisibleJson")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+
+        {edges.start && (
+          <button
+            type="button"
+            aria-label={t("toolbar.scrollActionsBackward")}
+            onClick={() => scrollByDirection(-1)}
+            className="absolute inset-y-0 left-0 z-10 flex w-7 items-center justify-start bg-gradient-to-r from-card via-card/90 to-transparent text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <ChevronLeft className="size-3.5" />
+          </button>
+        )}
+        {edges.end && (
+          <button
+            type="button"
+            aria-label={t("toolbar.scrollActionsForward")}
+            onClick={() => scrollByDirection(1)}
+            className="absolute inset-y-0 right-0 z-10 flex w-7 items-center justify-end bg-gradient-to-l from-card via-card/90 to-transparent text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <ChevronRight className="size-3.5" />
+          </button>
+        )}
       </div>
 
-      <div className="hidden shrink-0 items-center gap-0.5 md:flex">
-      <Tooltip content={t("toolbar.settings")}>
-        <Button variant="ghost" size="icon-sm" className="max-md:hidden" onClick={() => open("settings")}>
-          <Settings className="size-4" />
-        </Button>
-      </Tooltip>
+      <div
+        className="hidden shrink-0 items-center gap-0.5 md:flex"
+        role="group"
+        aria-label={t("toolbar.utilityActions")}
+      >
+        <Tooltip content={t("toolbar.undo")} side="bottom">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={undo}
+            disabled={!canUndo}
+            aria-label={t("toolbar.undo")}
+            aria-keyshortcuts="Control+Z"
+            className={iconButtonClass}
+          >
+            <Undo2 className="size-4" />
+          </Button>
+        </Tooltip>
+        <Tooltip content={t("toolbar.redo")} side="bottom">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={redo}
+            disabled={!canRedo}
+            aria-label={t("toolbar.redo")}
+            aria-keyshortcuts="Control+Y"
+            className={iconButtonClass}
+          >
+            <Redo2 className="size-4" />
+          </Button>
+        </Tooltip>
 
-      <div className="hidden flex-1 md:block" />
+        <Separator orientation="vertical" className={toolbarSeparatorClass} />
 
-      <Tooltip content={t("toolbar.commandPalette")}>
-        <Button variant="ghost" size="icon-sm" className="max-md:hidden" onClick={() => open("command")}>
-          <CommandIcon className="size-4" />
-        </Button>
-      </Tooltip>
+        <Tooltip content={t("toolbar.commandPalette")} side="bottom">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => open("command")}
+            aria-label={t("toolbar.commandPalette")}
+            aria-keyshortcuts="Control+K Meta+K"
+            className={iconButtonClass}
+          >
+            <CommandIcon className="size-4" />
+          </Button>
+        </Tooltip>
+        <Tooltip content={t("toolbar.settings")} side="bottom">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => open("settings")}
+            aria-label={t("toolbar.settings")}
+            aria-keyshortcuts="G"
+            className={iconButtonClass}
+          >
+            <Settings className="size-4" />
+          </Button>
+        </Tooltip>
+        {utilityOverflowMenu}
 
-      <Tooltip content={t("toolbar.undo")}>
-        <Button variant="ghost" size="icon-sm" className="max-lg:hidden" onClick={undo} disabled={!canUndo}>
-          <Undo2 className="size-4" />
-        </Button>
-      </Tooltip>
-      <Tooltip content={t("toolbar.redo")}>
-        <Button variant="ghost" size="icon-sm" className="max-lg:hidden" onClick={redo} disabled={!canRedo}>
-          <Redo2 className="size-4" />
-        </Button>
-      </Tooltip>
+        <Separator orientation="vertical" className={toolbarSeparatorClass} />
 
-      <Separator orientation="vertical" className="mx-1 hidden shrink-0 self-stretch max-lg:block max-md:hidden" />
-
-      <Tooltip content={t("toolbar.screenshot")}>
-        <Button variant="ghost" size="icon-sm" className="max-md:hidden" onClick={screenshot}>
-          <Camera className="size-4" />
-        </Button>
-      </Tooltip>
-      <div className="max-md:hidden">
-        <ChartLanguageSwitcher />
-      </div>
-      <Tooltip content={t("toolbar.theme")}>
-        <Button variant="ghost" size="icon-sm" className="max-md:hidden" onClick={toggleTheme}>
-          {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
-        </Button>
-      </Tooltip>
-      <Tooltip content={t("toolbar.fullscreen")}>
-        <Button variant="ghost" size="icon-sm" className="max-md:hidden" onClick={toggleFullscreen}>
-          {isFullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
-        </Button>
-      </Tooltip>
-
-      <Separator orientation="vertical" className="mx-1 hidden shrink-0 self-stretch max-xl:block" />
-
-      {rrButton}
-      {tradeButton}
-      </div>
-
-      <div className="flex shrink-0 items-center gap-0.5 border-l border-border pl-0.5 md:hidden">
         {rrButton}
         {tradeButton}
-        {moreMenu}
+      </div>
+
+      <div
+        className="flex shrink-0 items-center gap-0.5 border-l border-border/80 pl-1 md:hidden"
+        role="group"
+        aria-label={t("toolbar.utilityActions")}
+      >
+        {rrButton}
+        {tradeButton}
+        {mobileMoreMenu}
       </div>
     </div>
   );

@@ -86,6 +86,8 @@ export function ResizeHandle({
 
   return (
     <div
+      data-slot="resize-handle"
+      data-axis={axis}
       role="separator"
       tabIndex={0}
       aria-orientation={axis === "x" ? "vertical" : "horizontal"}
@@ -94,12 +96,14 @@ export function ResizeHandle({
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       className={cn(
-        "group relative z-10 shrink-0 focus-visible:outline-none",
+        "group relative z-10 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
         axis === "x" ? "w-1 cursor-col-resize" : "h-1 cursor-row-resize",
         className
       )}
     >
       <div
+        data-slot="resize-handle-hit-area"
+        data-axis={axis}
         aria-hidden="true"
         className={cn(
           "absolute",
@@ -107,6 +111,7 @@ export function ResizeHandle({
         )}
       />
       <div
+        data-slot="resize-handle-visual"
         aria-hidden="true"
         className={cn(
           "absolute bg-border transition-colors group-hover:bg-primary group-focus-visible:bg-primary",

@@ -33,6 +33,12 @@ import {
   usePresetSnapshot,
 } from "./store";
 import {
+  clearDrawingToolDefault,
+  isDrawingToolName,
+  setDrawingToolDefault,
+  useDrawingToolDefaults,
+} from "./drawing-tool-defaults";
+import {
   MAX_PRESET_NAME_LENGTH,
   validateDrawingPresetStyle,
 } from "./validation";
@@ -83,6 +89,11 @@ export function DrawingPresetDialog({ open, onOpenChange, target }: DrawingPrese
   const activePreset = library.drawing.find((preset) => preset.id === library.activeDrawingPresetId) ?? null;
   const selectedPreset = library.drawing.find((preset) => preset.id === selectedId) ?? null;
   const validated = validateDrawingPresetStyle(draft);
+  const toolDefaults = useDrawingToolDefaults();
+  // The per-tool memory only applies to registered drawing tools — foreign
+  // overlays (alert lines, order lines) must never acquire one.
+  const targetTool = target && isDrawingToolName(target.name) ? target.name : null;
+  const targetToolDefault = targetTool ? toolDefaults[targetTool] ?? null : null;
 
   const overlayLabel = useMemo(() => {
     if (!target) return null;
@@ -164,11 +175,40 @@ export function DrawingPresetDialog({ open, onOpenChange, target }: DrawingPrese
     const template = applyValidatedTemplate();
     if (!template) return;
     const applied = drawingTools.applyDrawingTemplate(target.id, template);
+    if (applied > 0) {
+      // TradingView-style memory: editing a drawing's style updates the
+      // default for FUTURE drawings of the same tool. Persisted per-tool, so
+      // the memory survives reloads; a failure here must not flip the already
+      // successful apply into an error status.
+      // `validated` is guaranteed ok here — applyValidatedTemplate returned
+      // null early otherwise — so the exact patch applied to the drawing is
+      // what the tool remembers.
+      if (targetTool && validated.ok) setDrawingToolDefault(targetTool, validated.value);
+      setStatus({ tone: "success", text: t("presets.applyCurrentSuccess") });
+    } else {
+      setStatus({ tone: "error", text: t("presets.applyFailed") });
+    }
+  }
+
+  function saveAsToolDefault() {
+    if (!targetTool) return;
+    if (!validated.ok) {
+      setStatus({ tone: "error", text: t("presets.invalidPayload") });
+      return;
+    }
+    const result = setDrawingToolDefault(targetTool, validated.value);
     setStatus(
-      applied > 0
-        ? { tone: "success", text: t("presets.applyCurrentSuccess") }
-        : { tone: "error", text: t("presets.applyFailed") },
+      result.ok
+        ? { tone: "success", text: t("presets.toolDefaultSaved") }
+        : { tone: "error", text: t("presets.invalidPayload") },
     );
+  }
+
+  function clearToolDefault() {
+    if (!targetTool) return;
+    if (clearDrawingToolDefault(targetTool)) {
+      setStatus({ tone: "success", text: t("presets.toolDefaultCleared") });
+    }
   }
 
   function saveAsNew() {
@@ -363,6 +403,19 @@ export function DrawingPresetDialog({ open, onOpenChange, target }: DrawingPrese
               <Button type="button" size="sm" variant="secondary" className="justify-self-start" onClick={() => setDraft(captureTargetStyle())}>
                 {t("presets.captureFromDrawing")}
               </Button>
+            ) : null}
+            {targetTool ? (
+              <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-2">
+                <Button type="button" size="sm" variant="outline" onClick={saveAsToolDefault} disabled={!validated.ok}>
+                  {t("presets.saveAsToolDefault")}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={clearToolDefault} disabled={!targetToolDefault}>
+                  {t("presets.clearToolDefault")}
+                </Button>
+                {targetToolDefault ? (
+                  <p className="w-full text-xs text-muted-foreground">{t("presets.toolDefaultHint")}</p>
+                ) : null}
+              </div>
             ) : null}
           </section>
 

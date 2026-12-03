@@ -42,6 +42,20 @@ export { KagiTransformer } from "./kagi";
 export { LineBreakTransformer } from "./line-break";
 export { PointFigureTransformer } from "./point-figure";
 export { RenkoTransformer } from "./renko";
+export {
+  DEFAULT_TIME_SERIES_RENDER_COLORS,
+  buildTimeSeriesRenderPlan,
+  colorWithAlpha,
+  drawTimeSeriesRenderPlan,
+  type BuildTimeSeriesRenderPlanInput,
+  type TimeSeriesRenderColors,
+  type TimeSeriesRenderPlan,
+  type TimeSeriesRenderPrimitive,
+} from "./time-series-renderer";
+// The controller is intentionally not re-exported here: it imports the
+// klinecharts browser runtime, while this index must remain safe for pure
+// Node-side validation and transform tests. Import it from
+// "./time-series-controller" in browser/chart integration code instead.
 
 export function transformChartTypeBars(
   type: AdvancedChartTypeKey,

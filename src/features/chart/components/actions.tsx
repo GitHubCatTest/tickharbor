@@ -11,6 +11,9 @@ import { AlertSound } from "./AlertSound";
 import type { Command } from "./CommandPalette";
 import { usePersistentState } from "@/features/chart/hooks/use-persistent-state";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
+import { shouldSuppressTerminalShortcut } from "@/core/headless/utils/keyboard";
+import { useWorkspaceKeyboardTarget } from "@/features/workspace/workspace-keyboard-routing";
+import { dispatchTerminalThemeKeyboardEvent } from "./terminal-theme-events";
 
 const SymbolSearchDialog = lazy(() => import("./SymbolSearchDialog").then((m) => ({ default: m.SymbolSearchDialog })));
 const IndicatorDialog = lazy(() => import("./IndicatorDialog").then((m) => ({ default: m.IndicatorDialog })));
@@ -106,15 +109,42 @@ function LazyMounted({ open, children }: { open: boolean; children: React.ReactN
   return hasOpened ? children : null;
 }
 
-export function TerminalActionsProvider({ children }: { children: React.ReactNode }) {
+export function TerminalActionsProvider({
+  children,
+  workspaceCellId,
+}: {
+  children: React.ReactNode;
+  /** Workspace cell whose terminal this provider serves. Omit standalone. */
+  workspaceCellId?: string;
+}) {
   const { t } = useChartT();
+  const { isWorkspaceCell, isKeyboardTarget } = useWorkspaceKeyboardTarget(workspaceCellId);
   const [state, setState] = useState<Record<ModalKey, boolean>>(EMPTY);
   const { capture } = useScreenshot();
-  const { toggleTheme } = useKlinechartsUITheme();
+  const { theme, toggleTheme } = useKlinechartsUITheme();
   const { toggle: toggleFullscreen } = useFullscreen();
   const { exportAll, exportVisible } = useDataExport();
-  const { startReplay } = useReplay();
+  const { isReplaying, startReplay, stopReplay } = useReplay();
   const { startMeasure } = useMeasure();
+  const toggleReplay = useCallback(() => {
+    if (isReplaying) {
+      stopReplay();
+    } else {
+      startReplay();
+    }
+  }, [isReplaying, startReplay, stopReplay]);
+
+  // Workspace command-palette theme selection must use the same explicit
+  // terminal-wide broadcast as the `T` keyboard binding. Standalone providers
+  // keep the ordinary local toggle so embedders can use this provider without
+  // mounting KeyboardShortcuts.
+  const runThemeCommand = useCallback(() => {
+    if (!workspaceCellId) {
+      toggleTheme();
+      return;
+    }
+    dispatchTerminalThemeKeyboardEvent(theme === "dark" ? "light" : "dark");
+  }, [workspaceCellId, theme, toggleTheme]);
 
   const [pendingPrice, setPendingPrice] = useState<number | null>(null);
 
@@ -193,7 +223,7 @@ export function TerminalActionsProvider({ children }: { children: React.ReactNod
       { id: "annotations", label: t("tools.annotations"), run: () => open("annotations") },
       { id: "script", label: t("tools.script"), run: () => open("script") },
       { id: "measure", label: t("tools.measure"), run: startMeasure },
-      { id: "replay", label: t("tools.replay"), run: startReplay },
+      { id: "replay", label: t("tools.replay"), run: toggleReplay },
       { id: "screenshot", label: t("cmd.screenshot"), run: screenshot },
       { id: "export-csv", label: t("cmd.exportCsvFull"), hint: "CSV", run: () => exportAll("csv") },
       { id: "export-tsv", label: t("cmd.exportTsvFull"), hint: "TSV", run: () => exportAll("tsv") },
@@ -201,15 +231,21 @@ export function TerminalActionsProvider({ children }: { children: React.ReactNod
       { id: "export-visible-csv", label: t("cmd.exportCsvVisible"), hint: "CSV", run: () => exportVisible("csv") },
       { id: "export-visible-tsv", label: t("cmd.exportTsvVisible"), hint: "TSV", run: () => exportVisible("tsv") },
       { id: "export-visible-json", label: t("cmd.exportJsonVisible"), hint: "JSON", run: () => exportVisible("json") },
-      { id: "theme", label: t("cmd.theme"), run: toggleTheme },
+      { id: "theme", label: t("cmd.theme"), run: runThemeCommand },
       { id: "fullscreen", label: t("toolbar.fullscreen"), run: toggleFullscreen },
     ],
-    [t, open, screenshot, startMeasure, startReplay, exportAll, exportVisible, toggleTheme, toggleFullscreen],
+    [t, open, screenshot, startMeasure, toggleReplay, exportAll, exportVisible, runThemeCommand, toggleFullscreen],
   );
 
-  // Ctrl/Cmd+K opens the command palette.
+  // Ctrl/Cmd+K opens the command palette. In a workspace every cell owns one
+  // actions provider, so only the focused/active cell may answer; typing,
+  // menu, and dialog suppression matches the plain-key terminal shortcuts.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (!isKeyboardTarget) return;
+      // The overlay guard is part of workspace conflict resolution. Standalone
+      // Ctrl/Cmd+K keeps its long-standing global-command behavior exactly.
+      if (isWorkspaceCell && shouldSuppressTerminalShortcut(e)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         set("command", true);
@@ -217,7 +253,7 @@ export function TerminalActionsProvider({ children }: { children: React.ReactNod
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [set]);
+  }, [set, isKeyboardTarget, isWorkspaceCell]);
 
   return (
     <Ctx.Provider value={actions}>

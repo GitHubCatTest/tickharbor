@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import type { PaperAccountSummary } from "@/features/trading/engine";
 import {
   formatMoney,
@@ -40,37 +41,47 @@ export function PaperAccountSummaryCard({
   summary: PaperAccountSummary;
   className?: string;
 }) {
+  const { t } = useChartT();
   const pnlTone = summary.totalProfitLoss > 0 ? "profit" : summary.totalProfitLoss < 0 ? "loss" : "neutral";
   const unrealizedTone = summary.unrealizedPnl > 0 ? "profit" : summary.unrealizedPnl < 0 ? "loss" : "neutral";
   const realizedTone = summary.realizedPnl > 0 ? "profit" : summary.realizedPnl < 0 ? "loss" : "neutral";
 
   return (
     <section
-      aria-label="Paper account summary"
+      aria-label={t("paper.summary.aria")}
       className={cn("border-b border-border px-3 py-2", className)}
     >
       <dl className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-        <SummaryItem label="Equity" value={formatMoney(summary.equity)} />
+        <SummaryItem label={t("paper.summary.equity")} value={formatMoney(summary.equity)} />
         <SummaryItem
-          label="Total PnL"
+          label={t("paper.summary.totalPnl")}
           value={`${formatSignedMoney(summary.totalProfitLoss)} (${formatSignedPct(summary.totalReturnPct)})`}
           tone={pnlTone}
         />
-        <SummaryItem label="Cash" value={formatMoney(summary.cashBalance)} />
-        <SummaryItem label="Reserved" value={formatMoney(summary.reservedMargin)} />
+        <SummaryItem label={t("paper.summary.freeCash")} value={formatMoney(summary.cashBalance)} />
+        <SummaryItem label={t("paper.summary.marginReserved")} value={formatMoney(summary.reservedMargin)} />
         <SummaryItem
-          label="Unrealized"
+          label={t("paper.summary.unrealized")}
           value={formatSignedMoney(summary.unrealizedPnl)}
           tone={unrealizedTone}
         />
         <SummaryItem
-          label="Realized"
+          label={t("paper.summary.realized")}
           value={formatSignedMoney(summary.realizedPnl)}
           tone={realizedTone}
         />
-        <SummaryItem label="Fees" value={formatMoney(summary.totalFees)} />
-        <SummaryItem label="Exposure" value={formatMoney(summary.grossExposure)} />
+        <SummaryItem label={t("paper.summary.fees")} value={formatMoney(summary.totalFees)} />
+        <SummaryItem label={t("paper.summary.grossExposure")} value={formatMoney(summary.grossExposure)} />
       </dl>
+      <p className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+        <span>{t("paper.summary.localModel")}</span>
+        <span className="font-mono tabular-nums">
+          {t("paper.summary.openCounts", {
+            positions: summary.openPositionsCount,
+            orders: summary.openOrdersCount,
+          })}
+        </span>
+      </p>
     </section>
   );
 }

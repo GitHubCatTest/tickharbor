@@ -81,6 +81,7 @@ html[data-th-density="comfortable"],
   --popover-foreground: oklch(0.145 0 0);
   --primary: oklch(0.55 0.22 264);
   --primary-foreground: oklch(0.99 0 0);
+  --primary-text: oklch(0.55 0.22 264);
   --secondary: oklch(0.96 0.003 260);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.96 0.003 260);
@@ -88,11 +89,16 @@ html[data-th-density="comfortable"],
   --accent: oklch(0.95 0.004 260);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
+  --destructive-text: oklch(0.48 0.245 27.325);
   --border: oklch(0.9 0.005 260);
   --input: oklch(0.9 0.005 260);
   --ring: oklch(0.55 0.22 264);
-  --bull: oklch(0.62 0.11 184);
-  --bear: oklch(0.62 0.2 25);
+  --bull: oklch(0.54 0.11 184);
+  --bull-foreground: oklch(1 0 0);
+  --bull-text: oklch(0.45 0.11 184);
+  --bear: oklch(0.56 0.2 25);
+  --bear-foreground: oklch(1 0 0);
+  --bear-text: oklch(0.48 0.2 25);
 }
 
 .dark .chart-app {
@@ -104,19 +110,25 @@ html[data-th-density="comfortable"],
   --popover: oklch(0.25 0.014 260);
   --popover-foreground: oklch(0.9 0.01 260);
   --primary: oklch(0.62 0.2 264);
-  --primary-foreground: oklch(0.99 0 0);
+  --primary-foreground: oklch(0.16 0.01 260);
+  --primary-text: oklch(0.62 0.2 264);
   --secondary: oklch(0.32 0.015 260);
   --secondary-foreground: oklch(0.95 0.01 260);
   --muted: oklch(0.3 0.014 260);
   --muted-foreground: oklch(0.65 0.015 260);
   --accent: oklch(0.34 0.016 260);
   --accent-foreground: oklch(0.97 0.01 260);
-  --destructive: oklch(0.62 0.2 25);
+  --destructive: oklch(0.68 0.2 25);
+  --destructive-text: oklch(0.75 0.18 25);
   --border: oklch(1 0 0 / 11%);
   --input: oklch(1 0 0 / 14%);
-  --ring: oklch(0.62 0.2 264);
+  --ring: oklch(0.68 0.2 264);
   --bull: oklch(0.72 0.11 184);
+  --bull-foreground: oklch(0.145 0 0);
+  --bull-text: oklch(0.72 0.11 184);
   --bear: oklch(0.66 0.2 25);
+  --bear-foreground: oklch(0.145 0 0);
+  --bear-text: oklch(0.75 0.18 25);
 }
 
 .chart-app :where(button, input, select, textarea) {
@@ -169,7 +181,7 @@ html:has(.chart-app) :where(
   margin-inline: auto;
 }
 
-/* Match klinecharts canvas tooltip legend (Helvetica Neue 12px, grey labels). */
+/* Approximate klinecharts canvas tooltip legend while keeping labels AA-readable. */
 .chart-pane-legend {
   /* Financial values use tabular monospace glyphs so widths stay stable while prices move. */
   font-family: "Courier New", Consolas, ui-monospace, monospace;
@@ -183,7 +195,7 @@ html:has(.chart-app) :where(
 }
 
 .chart-pane-legend-label {
-  color: #76808f;
+  color: #667085;
 }
 
 .dark .chart-pane-legend-label {

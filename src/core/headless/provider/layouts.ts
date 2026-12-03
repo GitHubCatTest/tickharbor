@@ -1,5 +1,8 @@
 import type { Chart } from "klinecharts";
 import { DRAWING_GROUP_ID } from "./drawingOverlays";
+import { isChartTypeRendererIndicator } from "../data/candle-types";
+import { isCompareIndicatorName } from "../utils/compareSeries";
+import type { CompareSeriesSnapshot } from "../utils/compareState";
 import type { ResolvedStorage } from "../storage";
 
 export const STORAGE_KEY_PREFIX = "klinecharts_layout:";
@@ -32,7 +35,25 @@ export interface ChartLayoutState {
     lock?: boolean;
     visible?: boolean;
     mode?: string;
+    /**
+     * Pane the drawing was created in. Optional for backward compatibility:
+     * pre-2.x layouts omit it and restore into the candle pane (the
+     * klinecharts default for an unknown/missing paneId).
+     */
+    paneId?: string;
+    /**
+     * Stacking order override (object tree bring-to-front/send-to-back).
+     * Optional for backward compatibility; omitted entries restore with the
+     * klinecharts default zLevel of 0.
+     */
+    zLevel?: number;
   }>;
+  /**
+   * Optional declarative compare-series snapshot (identity/color/visibility/
+   * order plus the main symbol/period context). Runtime anchors, compare tapes,
+   * projected values and subscriptions are never serialized.
+   */
+  compareSeries?: CompareSeriesSnapshot;
 }
 
 export interface LayoutEntry {
@@ -212,6 +233,8 @@ export interface SerializeChartLayoutParams {
   period: string;
   /** Custom Y-axis bindings (indicator id -> axis id) tracked by the provider. */
   indicatorAxes: Record<string, string>;
+  /** Exact live compare handoff supplied by the provider-owned compare runtime. */
+  compareSeries?: CompareSeriesSnapshot | null;
 }
 
 /**
@@ -224,6 +247,7 @@ export function serializeChartLayout({
   symbol,
   period,
   indicatorAxes,
+  compareSeries,
 }: SerializeChartLayoutParams): ChartLayoutState | null {
   if (!chart) return null;
 
@@ -234,6 +258,14 @@ export function serializeChartLayout({
   // serialized.
   const allIndicators = chart.getIndicators();
   for (const indicator of allIndicators) {
+    // Internal chart-type rendering is display state, not a user indicator;
+    // serializing it would duplicate the renderer on every layout restore.
+    if (isChartTypeRendererIndicator(indicator)) continue;
+    // Compare overlays are display plumbing owned by useCompare: their
+    // registered names carry per-instance salts and realtime-recalc nonce
+    // params, and re-creating them outside the hook would desync the hook's
+    // series state — the hook re-owns them after any restore.
+    if (isCompareIndicatorName(indicator.name)) continue;
     // Persist a custom axis binding only when it was explicitly tracked
     // (avoids serializing the pane's default axis id).
     const yAxisId = indicatorAxes[indicator.id];
@@ -265,6 +297,16 @@ export function serializeChartLayout({
         ...(overlay.lock != null ? { lock: overlay.lock } : {}),
         ...(overlay.visible != null ? { visible: overlay.visible } : {}),
         ...(overlay.mode != null ? { mode: overlay.mode } : {}),
+        // Pane + stacking order. Without these a drawing created in a sub-pane
+        // (or re-ordered via the object tree) reloaded into the candle pane
+        // with the default zLevel, scrambling cross-pane placement and the
+        // bring-to-front/send-to-back ordering.
+        ...(typeof overlay.paneId === "string" && overlay.paneId.length > 0
+          ? { paneId: overlay.paneId }
+          : {}),
+        ...(typeof overlay.zLevel === "number" && Number.isFinite(overlay.zLevel)
+          ? { zLevel: overlay.zLevel }
+          : {}),
       });
     }
   }
@@ -279,6 +321,7 @@ export function serializeChartLayout({
     },
     indicators,
     drawings,
+    ...(compareSeries ? { compareSeries } : {}),
   };
 }
 
@@ -293,5 +336,6 @@ export function layoutContentSignature(state: ChartLayoutState): string {
     period: state.meta.period,
     indicators: state.indicators,
     drawings: state.drawings,
+    compareSeries: state.compareSeries,
   });
 }

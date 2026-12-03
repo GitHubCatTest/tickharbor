@@ -202,7 +202,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
 
         <ScrollArea className="max-h-[65vh]" viewportClassName="pe-3">
           <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            {t("settings.sec.display")}
+            {t("settings.sec.interface")}
           </h3>
           <Row label={t("settings.language")}>
             <NativeSelect
@@ -336,6 +336,84 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
           <Row label={t("settings.reverse")}>
             <Switch checked={s.reverseCoordinate} onCheckedChange={s.setReverseCoordinate} />
           </Row>
+          <Row label={t("settings.priceAxisLabels")}>
+            <Switch checked={s.showPriceAxisLabels} onCheckedChange={s.setShowPriceAxisLabels} />
+          </Row>
+          <Row label={t("settings.barCountdown")}>
+            <Switch checked={s.showBarCountdown} onCheckedChange={s.setShowBarCountdown} />
+          </Row>
+
+          <Separator className="my-3" />
+          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {t("settings.sec.timeAxis")}
+          </h3>
+          <Row label={t("settings.timeAxis")}>
+            <Switch checked={s.showTimeAxis} onCheckedChange={s.setShowTimeAxis} />
+          </Row>
+          <Row label={t("settings.timeAxisLabels")}>
+            <Switch
+              checked={s.showTimeAxisLabels}
+              disabled={!s.showTimeAxis}
+              onCheckedChange={s.setShowTimeAxisLabels}
+            />
+          </Row>
+
+          <Separator className="my-3" />
+          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {t("settings.sec.crosshair")}
+          </h3>
+          <Row label={t("settings.crosshair")}>
+            <Switch checked={s.showCrosshair} onCheckedChange={s.setShowCrosshair} />
+          </Row>
+          <Row label={t("settings.crosshairHorizontalLine")}>
+            <Switch
+              checked={s.showCrosshairHorizontalLine}
+              disabled={!s.showCrosshair}
+              onCheckedChange={s.setShowCrosshairHorizontalLine}
+            />
+          </Row>
+          <Row label={t("settings.crosshairVerticalLine")}>
+            <Switch
+              checked={s.showCrosshairVerticalLine}
+              disabled={!s.showCrosshair}
+              onCheckedChange={s.setShowCrosshairVerticalLine}
+            />
+          </Row>
+          <Row label={t("settings.crosshairPriceLabel")}>
+            <Switch
+              checked={s.showCrosshairPriceLabel}
+              disabled={!s.showCrosshair}
+              onCheckedChange={s.setShowCrosshairPriceLabel}
+            />
+          </Row>
+          <Row label={t("settings.crosshairTimeLabel")}>
+            <Switch
+              checked={s.showCrosshairTimeLabel}
+              disabled={!s.showCrosshair}
+              onCheckedChange={s.setShowCrosshairTimeLabel}
+            />
+          </Row>
+
+          <Separator className="my-3" />
+          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {t("settings.sec.interaction")}
+          </h3>
+          <Row label={t("settings.scrollEnabled")}>
+            <Switch checked={s.scrollEnabled} onCheckedChange={s.setScrollEnabled} />
+          </Row>
+          <Row label={t("settings.zoomEnabled")}>
+            <Switch checked={s.zoomEnabled} onCheckedChange={s.setZoomEnabled} />
+          </Row>
+          <Row label={t("settings.zoomAnchorMode")}>
+            <NativeSelect
+              value={s.zoomAnchor}
+              options={s.zoomAnchors.map((anchor) => ({
+                key: anchor.key,
+                label: t(`settings.zoomAnchorValues.${anchor.key}`),
+              }))}
+              onChange={s.setZoomAnchor}
+            />
+          </Row>
 
           <Separator className="my-3" />
           <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -359,11 +437,19 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
           <Row label={t("settings.grid")}>
             <Switch checked={s.showGrid} onCheckedChange={s.setShowGrid} />
           </Row>
-          <Row label={t("settings.crosshair")}>
-            <Switch checked={s.showCrosshair} onCheckedChange={s.setShowCrosshair} />
+          <Row label={t("settings.horizontalGrid")}>
+            <Switch
+              checked={s.showHorizontalGrid}
+              disabled={!s.showGrid}
+              onCheckedChange={s.setShowHorizontalGrid}
+            />
           </Row>
-          <Row label={t("settings.timeAxis")}>
-            <Switch checked={s.showTimeAxis} onCheckedChange={s.setShowTimeAxis} />
+          <Row label={t("settings.verticalGrid")}>
+            <Switch
+              checked={s.showVerticalGrid}
+              disabled={!s.showGrid}
+              onCheckedChange={s.setShowVerticalGrid}
+            />
           </Row>
           <Row label={t("settings.candleTooltip")}>
             <Switch checked={s.showCandleTooltip} onCheckedChange={s.setShowCandleTooltip} />

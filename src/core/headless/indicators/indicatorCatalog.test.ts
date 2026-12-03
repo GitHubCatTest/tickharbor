@@ -9,7 +9,18 @@ import {
 import * as registered from "./index";
 import { constantBars, figureKeys, runCalc } from "./indicatorTestUtils";
 
+const FIRST_MAIN_NAMES = [
+  "BOLL_TV",
+  "Ichimoku",
+  "SuperTrend",
+  "HMA",
+  "VWAP",
+  "PivotPoints",
+  "MA_Ribbon",
+];
+const FIRST_SUB_NAMES = ["MACD_TV", "RSI_TV", "CCI_TV", "Stochastic"];
 const MAIN_NAMES = [
+  ...FIRST_MAIN_NAMES,
   "WMA",
   "VWMA",
   "DEMA",
@@ -27,6 +38,7 @@ const MAIN_NAMES = [
   "Envelope",
 ];
 const SUB_NAMES = [
+  ...FIRST_SUB_NAMES,
   "ATR",
   "ADX_DMI",
   "Aroon",
@@ -157,7 +169,12 @@ describe("expanded indicator registration and catalog", () => {
       );
       for (const name of NEW_NAMES) {
         expect(locale.ind.descriptions[name], `${language} description for ${name}`).toBeTruthy();
-        expect(locale.ind.names[INDICATOR_PARAMS[name].localeKey], `${language} display name for ${name}`).toBeTruthy();
+        // Acronym-only first-generation/built-in indicators are displayed by
+        // their stable names and intentionally have no locale-specific names.
+        // The named expanded indicators do require translations.
+        if (!FIRST_MAIN_NAMES.includes(name) && !FIRST_SUB_NAMES.includes(name)) {
+          expect(locale.ind.names[INDICATOR_PARAMS[name].localeKey], `${language} display name for ${name}`).toBeTruthy();
+        }
         for (const param of INDICATOR_PARAMS[name].params) {
           const label =
             locale.ind.paramLabels[param.label] ?? locale.ind.paramLabels[name]?.[param.label];

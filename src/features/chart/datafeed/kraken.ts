@@ -1,14 +1,35 @@
-import { ManagedSocket, notifyListeners, removeLatestListener } from "./ws";
+import { ManagedSocket } from "./ws";
 import { OrderBookState } from "./orderbook";
 import { filterSymbolUniverse, SEARCH_MATCH_LIMIT } from "./search-utils";
+import {
+  parseAssetCode,
+  parseNonNegativeInt,
+  parsePositiveNumber,
+  parseVenueSymbol,
+  type VenueSymbolMetadata,
+} from "./symbol-metadata";
 import { fetchJson } from "./http";
 import { InFlightCache, UniverseCache } from "./cache";
 import {
-  aggregateCandles,
+  aggregateCandlesByBucket,
+  alignedLookbackStartMs,
+  bucketKey,
+  expandFromForBucket,
+  expandToForBucket,
   filterCandleWindow,
-  FixedIntervalCandleAggregator,
+  CandleAggregator,
+  mergeBaseCandleCache,
+  partsPerBucketBound,
   sortAndDedupeCandles,
 } from "./candles";
+import {
+  fixedBucket,
+  type NativePeriodPlan,
+  pickFixedBase,
+  planCalendarTarget,
+  resolvePeriodTarget,
+} from "./period-plan";
+import { BarSubscriberSet } from "./subscribers";
 import type {
   DataSource,
   DepthSnapshot,
@@ -22,60 +43,68 @@ const REST = "https://api.kraken.com/0/public";
 const WS = "wss://ws.kraken.com/v2";
 const KRAKEN_ROW_LIMIT = 720;
 
+/** Static identity metadata for the offline fallback list (numeric constraints are deliberately omitted: they must come from live venue data). */
+function fallbackSpotMeta(baseAsset: string, quoteAsset: string): VenueSymbolMetadata {
+  return { baseAsset, quoteAsset, marketType: "spot", status: "unknown" };
+}
+
 const POPULAR: PartialSymbolInfo[] = [
-  { ticker: "BTC/USD", name: "Bitcoin / US Dollar", pricePrecision: 1, volumePrecision: 8 },
-  { ticker: "ETH/USD", name: "Ethereum / US Dollar", pricePrecision: 2, volumePrecision: 8 },
-  { ticker: "SOL/USD", name: "Solana / US Dollar", pricePrecision: 3, volumePrecision: 4 },
+  { ticker: "BTC/USD", name: "Bitcoin / US Dollar", pricePrecision: 1, volumePrecision: 8, metadata: fallbackSpotMeta("BTC", "USD") },
+  { ticker: "ETH/USD", name: "Ethereum / US Dollar", pricePrecision: 2, volumePrecision: 8, metadata: fallbackSpotMeta("ETH", "USD") },
+  { ticker: "SOL/USD", name: "Solana / US Dollar", pricePrecision: 3, volumePrecision: 4, metadata: fallbackSpotMeta("SOL", "USD") },
 ];
 
-export interface KrakenPeriodPlan {
+export type KrakenPeriodPlan = NativePeriodPlan<number> & {
   /** REST interval in minutes / websocket `interval` parameter. */
   interval: number;
-  aggregateMs?: number;
-  baseMs?: number;
-}
+};
 
 /**
  * Kraken supports 1, 5, 15, 30, 60, 240, 1440, 10080 and 21600 minutes.
  * Sources:
  * https://docs.kraken.com/api-reference/market-data/get-ohlc-data
  * https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/ohlc
+ *
+ * 21600 minutes is 15 days — not a calendar month — so it is never used as a
+ * month substitute: calendar months/years are instead aggregated exactly from
+ * the documented daily interval. 10080 (one week) is handled outside the
+ * fixed solver grid.
+ */
+const NATIVE_MINUTES = [1, 5, 15, 30, 60, 240, 1440];
+
+function minutePlan(interval: number, bucket?: KrakenPeriodPlan["bucket"]): KrakenPeriodPlan {
+  return {
+    rest: interval,
+    ws: interval,
+    interval,
+    baseMs: interval * 60_000,
+    bucket,
+  };
+}
+
+/**
+ * Exact period plan for Kraken. Native intervals are used verbatim; missing
+ * ones (3m, 10m, 45m, 2h, 3h, 6h, 8h, 12h) are aggregated deterministically
+ * from the largest documented base interval that evenly divides the target,
+ * and calendar months/years are built from daily candles because Kraken has
+ * no true calendar-month interval.
  */
 export function krakenPeriodPlan(period: TerminalPeriod): KrakenPeriodPlan {
-  const { span, type } = period;
-  switch (type) {
-    case "minute": {
-      const supported = [1, 5, 15, 30];
-      return {
-        interval: supported.includes(span)
-          ? span
-          : [...supported].reverse().find((m) => m < span) ?? 1,
-      };
-    }
-    case "hour":
-      if (span === 1) return { interval: 60 };
-      if (span === 2) {
-        // Kraken has no 120-minute interval, so construct the terminal's 2H
-        // period exactly from two documented 60-minute candles.
-        return {
-          interval: 60,
-          aggregateMs: 2 * 3_600_000,
-          baseMs: 3_600_000,
-        };
-      }
-      return { interval: span >= 4 ? 240 : 60 };
-    case "day":
-      return { interval: 1440 };
-    case "week":
-      return { interval: 10080 };
-    case "month":
-    case "year":
-      // Kraken's largest documented interval is 21600 minutes (15 days), not a
-      // calendar month; use the closest documented coarse interval.
-      return { interval: 21600 };
-    default:
-      return { interval: 1440 };
+  const target = resolvePeriodTarget(period);
+  if (target.kind === "fixed") {
+    const choice = pickFixedBase(target.minutes, NATIVE_MINUTES);
+    return minutePlan(
+      choice.baseMinutes,
+      choice.factor > 1 ? fixedBucket(target.minutes) : undefined,
+    );
   }
+  if (target.kind === "week") {
+    return minutePlan(10080);
+  }
+  const calendar = planCalendarTarget(target, { month: false });
+  // Kraken has no calendar-month interval; both months and years aggregate
+  // the documented daily base (1440) client-side.
+  return minutePlan(1440, calendar.bucket);
 }
 
 interface KrakenPairRaw {
@@ -86,7 +115,76 @@ interface KrakenPairRaw {
   quote?: string;
   pair_decimals?: number;
   lot_decimals?: number;
+  ordermin?: string;
+  costmin?: string;
+  tick_size?: string;
   status?: string;
+}
+
+/**
+ * Strictly map the untrusted `/AssetPairs` result record. Entries without a
+ * valid key/base/quote identity or a non-online status are dropped. Kraken
+ * documents `ordermin` (minimum order volume in base units), `costmin`
+ * (minimum order cost in quote units) and optionally `tick_size`; when the
+ * tick size is absent the price increment falls back to 10^-pair_decimals,
+ * and the quantity step likewise to 10^-lot_decimals. `wsname` is the
+ * websocket-native symbol form. Source:
+ * https://docs.kraken.com/api-reference/market-data/get-tradable-asset-pairs
+ */
+export function mapKrakenAssetPairs(result: unknown): PartialSymbolInfo[] {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return [];
+  const out: PartialSymbolInfo[] = [];
+  for (const [key, value] of Object.entries(result as Record<string, unknown>)) {
+    if (!value || typeof value !== "object") continue;
+    const pair = value as KrakenPairRaw & Record<string, unknown>;
+    const ticker = parseVenueSymbol(key);
+    if (!ticker) continue;
+    if (pair.status !== "online" || pair.aclass_base !== "currency") continue;
+
+    const fallbackBase = ticker.split("/")[0];
+    const fallbackQuote = ticker.split("/")[1];
+    const baseAsset = parseAssetCode(pair.base) ?? parseAssetCode(fallbackBase);
+    const quoteAsset = parseAssetCode(pair.quote) ?? parseAssetCode(fallbackQuote);
+    if (!baseAsset || !quoteAsset) continue;
+
+    const priceDigits = parseNonNegativeInt(pair.pair_decimals);
+    const quantityDigits = parseNonNegativeInt(pair.lot_decimals);
+    const explicitTick = parsePositiveNumber(pair.tick_size);
+    const tickSize =
+      explicitTick ??
+      (priceDigits !== undefined ? 1 / 10 ** priceDigits : undefined);
+    const stepSize =
+      quantityDigits !== undefined ? 1 / 10 ** quantityDigits : undefined;
+    const minQuantity = parsePositiveNumber(pair.ordermin);
+    const minNotional = parsePositiveNumber(pair.costmin);
+
+    const metadata: VenueSymbolMetadata = {
+      baseAsset,
+      quoteAsset,
+      marketType: "spot",
+      // The assetVersion=1 result key is what this adapter passes to both REST
+      // (`pair`) and websocket v2 subscriptions. Kraken's `wsname` canonical
+      // form (e.g. XBT/USD) is deliberately not exposed here: surfacing it as
+      // the venue symbol would describe a string the terminal never uses.
+      venueSymbol: ticker,
+      status: "trading",
+      statusText: typeof pair.status === "string" ? pair.status : undefined,
+    };
+    if (tickSize !== undefined) metadata.tickSize = tickSize;
+    if (stepSize !== undefined) metadata.stepSize = stepSize;
+    if (minQuantity !== undefined) metadata.minQuantity = minQuantity;
+    if (minNotional !== undefined) metadata.minNotional = minNotional;
+
+    out.push({
+      ticker,
+      name: `${baseAsset} / ${quoteAsset}`,
+      shortName: typeof pair.altname === "string" && pair.altname.trim() ? pair.altname : ticker,
+      pricePrecision: priceDigits ?? 2,
+      volumePrecision: quantityDigits ?? 4,
+      metadata,
+    });
+  }
+  return out.sort((a, b) => a.ticker.localeCompare(b.ticker));
 }
 
 /** `[time(seconds), open, high, low, close, vwap, volume, count]`. */
@@ -131,11 +229,7 @@ export function mapKrakenWsCandle(k: KrakenWsCandle): KLineData {
   };
 }
 
-interface KrakenTopicState {
-  callbacks: Set<(data: KLineData) => void>;
-  refCount: number;
-  aggregator?: FixedIntervalCandleAggregator;
-}
+
 
 export class KrakenDataSource implements DataSource {
   readonly id = "kraken";
@@ -148,7 +242,7 @@ export class KrakenDataSource implements DataSource {
   private readonly historyCache = new InFlightCache();
   private readonly baseCandleCache = new Map<string, KLineData[]>();
   private socket: ManagedSocket | null = null;
-  private readonly topics = new Map<string, KrakenTopicState>();
+  private readonly topics = new Map<string, BarSubscriberSet>();
 
   private loadUniverse(signal?: AbortSignal): Promise<PartialSymbolInfo[]> {
     return this.universeCache.load(async (fetchSignal) => {
@@ -164,16 +258,7 @@ export class KrakenDataSource implements DataSource {
       }>(url, { signal: fetchSignal });
       if (data.error?.length) throw new Error(`Kraken AssetPairs failed: ${data.error[0]}`);
 
-      return Object.entries(data.result ?? {})
-        .filter(([, pair]) => pair.status === "online" && pair.aclass_base === "currency")
-        .map<PartialSymbolInfo>(([ticker, pair]) => ({
-          ticker,
-          name: `${pair.base ?? ticker.split("/")[0]} / ${pair.quote ?? ticker.split("/")[1]}`,
-          shortName: pair.altname ?? ticker,
-          pricePrecision: pair.pair_decimals ?? 2,
-          volumePrecision: pair.lot_decimals ?? 4,
-        }))
-        .sort((a, b) => a.ticker.localeCompare(b.ticker));
+      return mapKrakenAssetPairs(data.result);
     }, signal);
   }
 
@@ -200,15 +285,24 @@ export class KrakenDataSource implements DataSource {
     to: number,
   ): Promise<KLineData[]> {
     const plan = krakenPeriodPlan(period);
+    const cacheId = `${symbol.ticker}|${plan.interval}|${plan.bucket ? bucketKey(plan.bucket) : "native"}|${from}|${to}`;
     return this.historyCache.load(
-      `${symbol.ticker}|${plan.interval}|${from}|${to}`,
+      cacheId,
       async () => {
         const intervalMs = plan.interval * 60_000;
         const lookbackMs = KRAKEN_ROW_LIMIT * intervalMs;
         // OHLC exposes `since`, not an end bound, and returns at most 720 rows.
         // Ask for a window ending at `to`, then apply the exclusive end locally.
+        // Widening the lower bound to the start of its bucket keeps the first
+        // aggregated candle complete instead of silently dropping early parts.
         // Source: https://docs.kraken.com/api-reference/market-data/get-ohlc-data
-        const sinceMs = from > 0 ? from : Math.max(0, to - lookbackMs);
+        const expandedFrom = expandFromForBucket(plan.bucket, from);
+        // Unbounded windows are row-limit anchored; align their start to the
+        // bucket grid so the oldest aggregate is complete, never partial.
+        const alignedStart = plan.bucket
+          ? alignedLookbackStartMs(plan.bucket, intervalMs, KRAKEN_ROW_LIMIT, to)
+          : Math.max(0, to - lookbackMs);
+        const sinceMs = expandedFrom > 0 ? expandedFrom : alignedStart;
         const url = new URL(`${REST}/OHLC`);
         url.searchParams.set("pair", symbol.ticker);
         url.searchParams.set("interval", String(plan.interval));
@@ -223,25 +317,28 @@ export class KrakenDataSource implements DataSource {
         const rows = Object.values(data.result ?? {}).find(Array.isArray) as
           | unknown[][]
           | undefined;
+        // Kraken has no end bound, so rows already extend past `to`; keep the
+        // base candles through the end of the straddling bucket so the final
+        // aggregate is complete rather than silently partial.
+        const expandedTo = expandToForBucket(plan.bucket, to);
         const candles = sortAndDedupeCandles(
           (rows ?? [])
             .map(mapKrakenOhlcRow)
-            .filter((bar) => bar.timestamp < to && (from <= 0 || bar.timestamp >= from)),
+            .filter((bar) => bar.timestamp < expandedTo),
         );
-        if (plan.aggregateMs && plan.baseMs) {
-          const key = `${symbol.ticker}|${plan.baseMs}`;
-          const factor = Math.ceil(plan.aggregateMs / plan.baseMs);
+        if (plan.bucket) {
           // Keep only the latest few base candles: enough to seed the current
           // aggregate, without letting forward-pagination responses overwrite
           // fresher seeds or grow the cache for every scrolled window.
-          const merged = sortAndDedupeCandles([
-            ...(this.baseCandleCache.get(key) ?? []),
-            ...candles,
-          ]);
-          this.baseCandleCache.set(key, merged.slice(-(factor + 1)));
+          mergeBaseCandleCache(
+            this.baseCandleCache,
+            `${symbol.ticker}|${plan.baseMs}`,
+            candles,
+            partsPerBucketBound(plan.bucket, plan.baseMs) + 1,
+          );
         }
-        const output = plan.aggregateMs
-          ? aggregateCandles(candles, plan.aggregateMs)
+        const output = plan.bucket
+          ? aggregateCandlesByBucket(candles, plan.bucket)
           : candles;
         return filterCandleWindow(output, from, to);
       },
@@ -285,9 +382,7 @@ export class KrakenDataSource implements DataSource {
             if (!candle.symbol) continue;
             const state = this.topics.get(this.topicKey(candle.symbol, candle.interval));
             if (!state) continue;
-            const baseBar = mapKrakenWsCandle(candle);
-            const bar = state.aggregator ? state.aggregator.push(baseBar) : baseBar;
-            if (bar) notifyListeners(state.callbacks, bar);
+            state.publish(mapKrakenWsCandle(candle));
           }
         },
       });
@@ -303,26 +398,21 @@ export class KrakenDataSource implements DataSource {
   ): void {
     const plan = krakenPeriodPlan(period);
     const key = this.topicKey(symbol.ticker, plan.interval);
+    let aggregator: CandleAggregator | undefined;
+    if (plan.bucket) {
+      aggregator = new CandleAggregator(plan.bucket);
+      const seed = this.baseCandleCache.get(`${symbol.ticker}|${plan.baseMs}`);
+      if (seed) aggregator.seed(seed);
+    }
     const existing = this.topics.get(key);
     if (existing) {
-      existing.callbacks.add(callback);
-      existing.refCount += 1;
+      existing.add(callback, aggregator);
       return;
     }
 
-    let aggregator: FixedIntervalCandleAggregator | undefined;
-    if (plan.aggregateMs) {
-      aggregator = new FixedIntervalCandleAggregator(plan.aggregateMs);
-      const seed = plan.baseMs
-        ? this.baseCandleCache.get(`${symbol.ticker}|${plan.baseMs}`)
-        : undefined;
-      if (seed) aggregator.seed(seed);
-    }
-    this.topics.set(key, {
-      callbacks: new Set([callback]),
-      refCount: 1,
-      aggregator,
-    });
+    const subscribers = new BarSubscriberSet();
+    subscribers.add(callback, aggregator);
+    this.topics.set(key, subscribers);
     const socket = this.ensureSocket();
     // History is already loaded by the chart loader, so suppress Kraken's
     // optional initial snapshot and stream only live trade-driven updates.
@@ -344,11 +434,8 @@ export class KrakenDataSource implements DataSource {
     const key = this.topicKey(symbol.ticker, plan.interval);
     const state = this.topics.get(key);
     if (!state) return;
-    state.refCount -= 1;
-    if (state.refCount > 0) {
-      removeLatestListener(state.callbacks);
-      return;
-    }
+    state.removeLatest();
+    if (state.size > 0) return;
     this.topics.delete(key);
     if (this.socket?.isOpen()) {
       this.socket.send({

@@ -40,6 +40,7 @@ function downloadJson(filename: string, contents: string): void {
 function sectionCount(backup: TerminalBackup, section: BackupSectionKey): number | null {
   if (section === "watchlists") return backup.sections.watchlists.lists.length;
   if (section === "alerts") return backup.sections.alerts.length;
+  if (section === "notifications") return backup.sections.notifications.length;
   if (section === "layouts") return backup.sections.layouts.entries.length;
   if (section === "presets") {
     return backup.sections.presets.drawing.length + backup.sections.presets.indicator.length;

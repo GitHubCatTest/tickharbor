@@ -45,6 +45,28 @@ function fixture(): TerminalBackup {
           target: { type: "price" },
         },
       ],
+      notifications: [
+        {
+          id: "note-1",
+          kind: "trigger",
+          alertId: "alert-1",
+          timestamp: 1_700_000_000_000,
+          title: "BTCUSDT crossing 100000",
+          message: "Price crossed 100000",
+          value: 100_000,
+        },
+      ],
+      compare: {
+        compare: {
+          version: 1,
+          symbol: { ticker: "BTCUSDT", source: "binance" },
+          period: { span: 15, type: "minute", label: "15m" },
+          series: [
+            { ticker: "ETHUSDT", source: "binance", color: "#fff", visible: true },
+            { ticker: "SOLUSDT", color: "#000", visible: false },
+          ],
+        },
+      },
       layouts: {
         entries: [
           {
@@ -77,6 +99,9 @@ function fixture(): TerminalBackup {
         ],
         indicator: [],
         activeDrawingPresetId: "drawing-1",
+        toolDefaults: {
+          straightLine: { lineColor: "#ff0000" },
+        },
       },
       settings: {
         chart: {
@@ -99,6 +124,20 @@ function fixture(): TerminalBackup {
           showCandleTooltip: true,
           showIndicatorTooltip: true,
           tooltipShowRule: "always",
+        },
+        interaction: {
+          showPriceAxisLabels: true,
+          showTimeAxisLabels: true,
+          showHorizontalGrid: false,
+          showVerticalGrid: true,
+          showCrosshairHorizontalLine: true,
+          showCrosshairVerticalLine: true,
+          showCrosshairPriceLabel: true,
+          showCrosshairTimeLabel: false,
+          showBarCountdown: true,
+          scrollEnabled: true,
+          zoomEnabled: true,
+          zoomAnchor: "last_bar",
         },
         ui: {
           theme: "dark",
@@ -128,6 +167,21 @@ function fixture(): TerminalBackup {
           scriptName: "Close copy",
           params: "14",
           placement: "sub",
+        },
+        library: {
+          version: 1,
+          activeId: "sc_test",
+          scripts: [
+            {
+              id: "sc_test",
+              name: "Close copy",
+              code: "return dataList.map(d => ({ close: d.close }))",
+              params: "14",
+              placement: "sub",
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
         },
       },
     },
@@ -214,6 +268,25 @@ describe("terminal backup validation", () => {
     expect(validateTerminalBackup(backup).ok).toBe(false);
   });
 
+  it("round trips every added time-series chart type in UI settings", () => {
+    for (const candleType of [
+      "line",
+      "line_with_markers",
+      "step_line",
+      "baseline",
+      "columns",
+      "high_low",
+      "hlc_bars",
+      "hlc_area",
+    ]) {
+      const backup = fixture();
+      backup.sections.settings.ui.candleType = candleType;
+      const result = parseTerminalBackup(serializeTerminalBackup(backup));
+      expect(result.ok, candleType).toBe(true);
+      if (result.ok) expect(result.backup.sections.settings.ui.candleType).toBe(candleType);
+    }
+  });
+
   it("strictly rejects malformed chart type configs in UI settings", () => {
     const backup = fixture();
     backup.sections.settings.ui.chartTypeConfigs = {
@@ -254,6 +327,126 @@ describe("terminal backup validation", () => {
     if (result.ok) expect(result.backup.sections.scripts.draft?.code).toHaveLength(50_000);
   });
 
+  it("migrates a version-1 backup without a notifications section instead of rejecting it", () => {
+    const backup = fixture() as unknown as {
+      version: number;
+      sections: Record<string, unknown>;
+    };
+    backup.version = 1;
+    delete backup.sections.notifications;
+
+    const result = validateTerminalBackup(JSON.parse(JSON.stringify(backup)));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.backup.version).toBe(BACKUP_VERSION);
+    expect(result.backup.sections.notifications).toEqual([]);
+    expect(result.warnings.join(" ")).toContain("backup:migrated-from-v1");
+  });
+
+  it("still rejects a version-1 backup missing any non-migrated section", () => {
+    const backup = fixture() as unknown as {
+      version: number;
+      sections: Record<string, unknown>;
+    };
+    backup.version = 1;
+    delete backup.sections.notifications;
+    delete backup.sections.scripts;
+
+    const result = validateTerminalBackup(JSON.parse(JSON.stringify(backup)));
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.join(" ")).toContain("backup:missing-section:scripts");
+    }
+  });
+
+  it("rejects a current-version backup missing the notifications section", () => {
+    const backup = fixture() as unknown as { sections: Record<string, unknown> };
+    delete backup.sections.notifications;
+    const result = validateTerminalBackup(JSON.parse(JSON.stringify(backup)));
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.join(" ")).toContain("backup:missing-section:notifications");
+    }
+  });
+
+  it("rejects fractional, zero, negative, and future backup versions", () => {
+    for (const version of [0, -1, 1.5, 99, "2"]) {
+      const backup = fixture() as unknown as { version: unknown };
+      backup.version = version;
+      expect(validateTerminalBackup(JSON.parse(JSON.stringify(backup))).ok, String(version)).toBe(false);
+    }
+    const v1 = fixture() as unknown as { version: unknown };
+    v1.version = 1;
+    expect(validateTerminalBackup(JSON.parse(JSON.stringify(v1))).ok).toBe(true);
+  });
+
+  it("rejects malformed notification entries and skips duplicate ids with a warning", () => {
+    const malformed = fixture();
+    malformed.sections.notifications = [
+      { id: "x", kind: "trigger", timestamp: 1, title: "t", message: "m" } as never, // missing alertId
+    ];
+    expect(validateTerminalBackup(JSON.parse(JSON.stringify(malformed))).ok).toBe(false);
+
+    const tooMany = fixture();
+    tooMany.sections.notifications = Array.from({ length: 101 }, (_, index) => ({
+      id: `note-${index}`,
+      kind: "test" as const,
+      timestamp: index,
+      title: "t",
+      message: "m",
+    }));
+    expect(validateTerminalBackup(JSON.parse(JSON.stringify(tooMany))).ok).toBe(false);
+
+    const duplicates = fixture();
+    duplicates.sections.notifications = [
+      duplicates.sections.notifications[0],
+      { ...duplicates.sections.notifications[0], timestamp: 99 },
+      {
+        id: "note-2",
+        kind: "test" as const,
+        timestamp: 5,
+        title: "t",
+        message: "m",
+      },
+    ];
+    const result = validateTerminalBackup(JSON.parse(JSON.stringify(duplicates)));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.backup.sections.notifications).toHaveLength(2);
+    expect(result.warnings.join(" ")).toContain("duplicate-id-skipped");
+    // sorted newest-first like the provider history
+    expect(result.backup.sections.notifications[0].timestamp).toBe(1_700_000_000_000);
+  });
+
+  it("round trips hidden indicator visibility inside settings.ui.indicators", () => {
+    const backup = fixture();
+    backup.sections.settings.ui.indicators = {
+      main: ["MA"],
+      sub: ["VOL"],
+      params: {},
+      visibility: { sub_VOL: false },
+    };
+    const result = parseTerminalBackup(serializeTerminalBackup(backup));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.backup.sections.settings.ui.indicators?.visibility).toEqual({ sub_VOL: false });
+
+    for (const bad of [
+      { "sub_VOL": "yes" },
+      { VOL: false },
+      { "sub_": false },
+    ]) {
+      const malformed = fixture();
+      malformed.sections.settings.ui.indicators = {
+        main: ["MA"],
+        sub: ["VOL"],
+        params: {},
+        visibility: bad as never,
+      };
+      expect(validateTerminalBackup(JSON.parse(JSON.stringify(malformed))).ok, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
   it("handles duplicate alert and layout ids as warnings instead of corrupting output", () => {
     const backup = fixture();
     backup.sections.alerts.push({ ...backup.sections.alerts[0] });
@@ -273,7 +466,7 @@ describe("terminal backup restore", () => {
     const storage = createMemoryBackupStorage();
     const result = applyTerminalBackupSections(
       backup,
-      { watchlists: true, alerts: false, layouts: false, presets: false, settings: false, workspace: false, scripts: false },
+      { watchlists: true, alerts: false, notifications: false, compare: false, layouts: false, presets: false, settings: false, workspace: false, scripts: false },
       storage,
     );
     expect(result.ok).toBe(true);
@@ -348,5 +541,127 @@ describe("terminal backup restore", () => {
     const malformed = parseTerminalBackup('{"format":"tickharbor/backup","version":1');
     expect(malformed.ok).toBe(false);
     expect(storage.dump()).toEqual({});
+  });
+});
+
+describe("backup compare-series section", () => {
+  it("round trips source-aware ordered compare snapshots without runtime plumbing", () => {
+    const backup = fixture();
+    const result = parseTerminalBackup(serializeTerminalBackup(backup));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.backup.sections.compare).toEqual(backup.sections.compare);
+    expect(JSON.stringify(result.backup.sections.compare)).not.toMatch(/anchor|compareMap|basePrice|subscription|\bvalue\b/);
+  });
+
+  it("rejects malformed compare snapshots wholesale", () => {
+    const malformed = fixture();
+    malformed.sections.compare.compare.series = [
+      { ticker: "ETH", color: "#fff", visible: true, anchor: 1 } as never,
+    ];
+    expect(validateTerminalBackup(JSON.parse(JSON.stringify(malformed))).ok).toBe(false);
+
+    const duplicates = fixture();
+    duplicates.sections.compare.compare.series = [
+      { ticker: "ETH", source: "binance", color: "#fff", visible: true },
+      { ticker: "eth", source: "BINANCE", color: "#000", visible: false },
+    ];
+    expect(validateTerminalBackup(JSON.parse(JSON.stringify(duplicates))).ok).toBe(false);
+  });
+
+  it("requires compare in current backups but migrates it as absent in v1 backups", () => {
+    const current = fixture() as unknown as { sections: Record<string, unknown> };
+    delete current.sections.compare;
+    expect(validateTerminalBackup(JSON.parse(JSON.stringify(current))).ok).toBe(false);
+
+    const v1 = fixture() as unknown as { version: number; sections: Record<string, unknown> };
+    v1.version = 1;
+    delete v1.sections.notifications;
+    delete v1.sections.compare;
+    const result = validateTerminalBackup(JSON.parse(JSON.stringify(v1)));
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.backup.sections.compare).toEqual({});
+  });
+
+  it("selectively restores and re-exports compare storage deterministically", () => {
+    const backup = fixture();
+    const storage = createMemoryBackupStorage({
+      [`${STORAGE_KEY_PREFIX}compare`]: JSON.stringify({ stale: true }),
+    });
+    const result = applyTerminalBackupSections(backup, { compare: true }, storage);
+    expect(result.ok).toBe(true);
+    expect(JSON.parse(storage.getItem(`${STORAGE_KEY_PREFIX}compare`)!)).toEqual(
+      backup.sections.compare.compare,
+    );
+
+    const collected = collectTerminalBackup(storage);
+    expect(collected.sections.compare).toEqual(backup.sections.compare);
+  });
+
+  it("clears stale compare storage when the selected backup section is explicitly empty", () => {
+    const backup = fixture();
+    backup.sections.compare = {};
+    const storage = createMemoryBackupStorage({
+      [`${STORAGE_KEY_PREFIX}compare`]: JSON.stringify(backup.sections.compare),
+    });
+    const result = applyTerminalBackupSections(backup, { compare: true }, storage);
+    expect(result.ok).toBe(true);
+    expect(storage.getItem(`${STORAGE_KEY_PREFIX}compare`)).toBeNull();
+  });
+});
+
+describe("backup additive browser state", () => {
+  it("round trips interaction settings, script library, and drawing tool defaults", () => {
+    const backup = fixture();
+    const source = createMemoryBackupStorage({
+      [`${STORAGE_KEY_PREFIX}settings.interaction`]: JSON.stringify(backup.sections.settings.interaction),
+      [`${STORAGE_KEY_PREFIX}script.library`]: JSON.stringify(backup.sections.scripts.library),
+      [`${STORAGE_KEY_PREFIX}drawingToolDefaults`]: JSON.stringify({
+        version: 1,
+        tools: backup.sections.presets.toolDefaults,
+      }),
+    });
+
+    const collected = collectTerminalBackup(source);
+    expect(collected.sections.settings.interaction).toEqual(backup.sections.settings.interaction);
+    expect(collected.sections.scripts.library).toEqual(backup.sections.scripts.library);
+    expect(collected.sections.presets.toolDefaults).toEqual(backup.sections.presets.toolDefaults);
+
+    const target = createMemoryBackupStorage();
+    const applied = applyTerminalBackupSections(
+      backup,
+      { settings: true, scripts: true, presets: true },
+      target,
+    );
+    expect(applied.ok).toBe(true);
+    expect(JSON.parse(target.getItem(`${STORAGE_KEY_PREFIX}settings.interaction`)!)).toEqual(
+      backup.sections.settings.interaction,
+    );
+    expect(JSON.parse(target.getItem(`${STORAGE_KEY_PREFIX}script.library`)!)).toEqual(
+      backup.sections.scripts.library,
+    );
+    expect(JSON.parse(target.getItem(`${STORAGE_KEY_PREFIX}drawingToolDefaults`)!)).toEqual({
+      version: 1,
+      tools: backup.sections.presets.toolDefaults,
+    });
+    expect(JSON.parse(target.getItem(`${STORAGE_KEY_PREFIX}presets`)!)).not.toHaveProperty("toolDefaults");
+  });
+
+  it("rejects malformed additive slices without partially trusting them", () => {
+    const badInteraction = fixture();
+    badInteraction.sections.settings.interaction.zoomAnchor = "center" as never;
+    expect(validateTerminalBackup(JSON.parse(JSON.stringify(badInteraction))).ok).toBe(false);
+
+    const badLibrary = fixture();
+    badLibrary.sections.scripts.library.scripts.push({
+      ...badLibrary.sections.scripts.library.scripts[0],
+      id: "sc_duplicate",
+      name: "close copy",
+    });
+    expect(validateTerminalBackup(JSON.parse(JSON.stringify(badLibrary))).ok).toBe(false);
+
+    const badDefaults = fixture();
+    badDefaults.sections.presets.toolDefaults.unknownTool = { lineColor: "#fff" };
+    expect(validateTerminalBackup(JSON.parse(JSON.stringify(badDefaults))).ok).toBe(false);
   });
 });

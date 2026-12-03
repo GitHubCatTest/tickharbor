@@ -51,6 +51,7 @@ function evaluate(
     now: input.now ?? 120_000,
     period: input.period ?? { span: 1, type: "minute" },
     previousValue: input.previousValue ?? null,
+    previousComparisonValue: input.previousComparisonValue ?? null,
     readIndicatorValue: input.readIndicatorValue,
     readDrawingValue: input.readDrawingValue,
   });
@@ -469,5 +470,96 @@ describe("expiration, bar-close, and drawing-line evaluation", () => {
     );
     expect(result.skipped).toBe("no_data");
     expect(result.trigger).toBeNull();
+  });
+});
+
+describe("dynamic indicator comparison evaluation", () => {
+  const comparison = { type: "indicator" as const, indicatorId: "main_MA", figureKey: "ma" };
+
+  it("validates the comparison shape and rejects ambiguous channel/drawing combinations", () => {
+    expect(validateAlertSpec({
+      price: 0,
+      condition: "crossing",
+      comparison,
+    })).toEqual([]);
+    expect(validateAlertSpec({
+      price: 0,
+      condition: "crossing",
+      comparison: { type: "indicator", indicatorId: "main_MA" },
+    })).toContain("comparison_invalid");
+    expect(validateAlertSpec({
+      price: 100,
+      condition: "entering_channel",
+      channel: { lower: 90, upper: 110 },
+      comparison,
+    })).toContain("comparison_unexpected");
+    expect(validateAlertSpec({
+      price: 0,
+      condition: "crossing",
+      target: { type: "drawing", overlayId: "line" },
+      comparison,
+    })).toContain("comparison_target_invalid");
+  });
+
+  it("crosses price against an indicator figure using aligned current and prior bars", () => {
+    const result = evaluate(
+      alert({ price: 0, condition: "crossing_up", comparison }),
+      [bar(0, 99), bar(60_000, 101)],
+      {
+        readIndicatorValue: (_indicator, _figure, index) => index === 0 ? 100 : 100,
+      },
+    );
+    expect(result.comparison).toBe(100);
+    expect(result.baseline).toBe(99);
+    expect(result.trigger?.direction).toBe("up");
+  });
+
+  it("does not fire when both price and comparison move but their ordering does not change", () => {
+    const result = evaluate(
+      alert({ price: 0, condition: "crossing_up", comparison }),
+      [bar(0, 99), bar(60_000, 101)],
+      {
+        readIndicatorValue: (_indicator, _figure, index) => index === 0 ? 98 : 102,
+      },
+    );
+    expect(result.trigger).toBeNull();
+    expect(result.skipped).toBe("condition_not_met");
+  });
+
+  it("crosses one indicator figure through another using sampled baselines without retroactive arming", () => {
+    const target = { type: "indicator" as const, indicatorId: "sub_MACD_TV", figureKey: "macd" };
+    const dynamic = {
+      type: "indicator" as const,
+      indicatorId: "sub_MACD_TV",
+      figureKey: "signal",
+    };
+    const reader = (_id: string, figure: string) => figure === "macd" ? 3 : 2;
+    const first = evaluate(
+      alert({ price: 0, condition: "crossing_up", target, comparison: dynamic }),
+      minuteBars([1, 2]),
+      { readIndicatorValue: reader },
+    );
+    expect(first.skipped).toBe("no_baseline");
+    expect(first.trigger).toBeNull();
+
+    const second = evaluate(
+      alert({ price: 0, condition: "crossing_up", target, comparison: dynamic }),
+      minuteBars([1, 2]),
+      { previousValue: 1, previousComparisonValue: 2, readIndicatorValue: reader },
+    );
+    expect(second.value).toBe(3);
+    expect(second.comparison).toBe(2);
+    expect(second.trigger?.direction).toBe("up");
+  });
+
+  it("requires the comparison series to be present rather than firing against missing data", () => {
+    const result = evaluate(
+      alert({ price: 0, condition: "crossing_up", comparison }),
+      minuteBars([99, 101]),
+      { readIndicatorValue: () => null },
+    );
+    expect(result.skipped).toBe("no_data");
+    expect(result.trigger).toBeNull();
+    expect(getAlertOverlayLines(alert({ comparison }))).toEqual([]);
   });
 });

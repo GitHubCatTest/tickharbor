@@ -1,5 +1,6 @@
 import type { IndicatorTemplate, KLineData, Indicator } from "klinecharts";
 import { slidingMinMax } from "./window";
+import { isPositiveInteger, nullResult } from "./indicatorUtils";
 
 function smaWithNaN(data: number[], period: number): number[] {
   const result: number[] = [];
@@ -34,6 +35,9 @@ const stochastic: IndicatorTemplate = {
   ],
   calc: (dataList: KLineData[], indicator: Indicator) => {
     const [period, smoothK, smoothD] = indicator.calcParams as number[];
+    if (!isPositiveInteger(period) || !isPositiveInteger(smoothK) || !isPositiveInteger(smoothD)) {
+      return nullResult(dataList.length, ["k", "d"]);
+    }
 
     const highs = dataList.map((d) => d.high);
     const lows = dataList.map((d) => d.low);

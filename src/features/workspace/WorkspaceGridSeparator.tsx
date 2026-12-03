@@ -163,12 +163,13 @@ export function WorkspaceGridSeparator({
       onDoubleClick={() => onReset?.()}
       onKeyDown={handleKeyDown}
       className={cn(
-        "group z-20 flex touch-none items-center justify-center bg-transparent outline-none transition-colors select-none hover:bg-primary/10 focus-visible:bg-primary/15 active:bg-primary/15",
+        "group z-20 flex touch-none items-center justify-center bg-transparent outline-none transition-colors select-none hover:bg-primary/10 focus-visible:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring active:bg-primary/15",
         isVertical ? "cursor-col-resize" : "cursor-row-resize",
       )}
       style={{ gridColumn, gridRow }}
     >
       <span
+        data-slot="workspace-grid-separator-visual"
         aria-hidden="true"
         className={cn(
           "pointer-events-none rounded-full bg-border transition-colors group-hover:bg-primary/60 group-focus-visible:bg-primary group-active:bg-primary",

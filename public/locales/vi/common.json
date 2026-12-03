@@ -1,4 +1,12 @@
 {
+  "pwa": {
+    "offline_title": "Bạn đang ngoại tuyến",
+    "offline_body": "Ứng dụng đang chạy từ bộ nhớ đệm. Dữ liệu thị trường trực tiếp không khả dụng — mọi mức giá còn hiển thị đều đã cũ và không nên được tin cậy.",
+    "update_available_title": "Đã có phiên bản TickHarbor mới",
+    "update_available_body": "Tải lại để cập nhật. Trang này sẽ làm mới sang phiên bản mới.",
+    "reload": "Tải lại",
+    "dismiss": "Để sau"
+  },
   "save": "Lưu",
   "cancel": "Hủy",
   "edit": "Sửa",

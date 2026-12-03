@@ -150,6 +150,7 @@ function metadataProblems(
   const invalidShape: number[] = [];
   const invalidPrecision: number[] = [];
   const invalidText: number[] = [];
+  const invalidMetadata: number[] = [];
   const duplicateTickers = new Set<string>();
   const seen = new Set<string>();
   const usable: PartialSymbolInfo[] = [];
@@ -188,6 +189,45 @@ function metadataProblems(
         invalidText.push(index);
       }
     }
+
+    // Venue instrument metadata is optional, but when present it must carry
+    // finite positive numeric constraints — a NaN/negative tick or step would
+    // corrupt order-ticket math downstream.
+    const metadata = (symbol as { metadata?: unknown }).metadata;
+    if (metadata !== undefined) {
+      let valid = !!metadata && typeof metadata === "object" && !Array.isArray(metadata);
+      if (valid) {
+        const record = metadata as Record<string, unknown>;
+        for (const key of ["tickSize", "stepSize", "minQuantity"] as const) {
+          const num = record[key];
+          if (
+            num !== undefined &&
+            (typeof num !== "number" || !Number.isFinite(num) || num <= 0)
+          ) {
+            valid = false;
+          }
+        }
+        const minNotional = record.minNotional;
+        if (
+          minNotional !== undefined &&
+          (typeof minNotional !== "number" || !Number.isFinite(minNotional) || minNotional < 0)
+        ) {
+          valid = false;
+        }
+        const listedAt = record.listedAt;
+        if (
+          listedAt !== undefined &&
+          (typeof listedAt !== "number" || !Number.isFinite(listedAt) || listedAt <= 0)
+        ) {
+          valid = false;
+        }
+        for (const key of ["baseAsset", "quoteAsset", "marketType", "venueSymbol", "status"] as const) {
+          const text = record[key];
+          if (text !== undefined && typeof text !== "string") valid = false;
+        }
+      }
+      if (!valid) invalidMetadata.push(index);
+    }
   });
 
   if (invalidShape.length > 0) {
@@ -212,6 +252,14 @@ function metadataProblems(
       check,
       "symbols/invalid-text-field",
       `${context} contains non-string name/shortName/exchange values at indexes ${examples(invalidText)}`,
+    );
+  }
+  if (invalidMetadata.length > 0) {
+    pushIssue(
+      issues,
+      check,
+      "symbols/invalid-metadata",
+      `${context} contains malformed venue metadata at indexes ${examples(invalidMetadata)}; tickSize/stepSize/minQuantity must be positive finite numbers and minNotional/listedAt non-negative when present`,
     );
   }
   if (duplicateTickers.size > 0) {

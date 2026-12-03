@@ -4,7 +4,7 @@
 
 @font-face {
   font-family: "Poppins";
-  src: url("/fonts/Poppins/Poppins-Regular.ttf") format("truetype");
+  src: url("../assets/fonts/Poppins/Poppins-Regular.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -12,7 +12,7 @@
 
 @font-face {
   font-family: "Poppins";
-  src: url("/fonts/Poppins/Poppins-Medium.ttf") format("truetype");
+  src: url("../assets/fonts/Poppins/Poppins-Medium.ttf") format("truetype");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -20,7 +20,7 @@
 
 @font-face {
   font-family: "Poppins";
-  src: url("/fonts/Poppins/Poppins-SemiBold.ttf") format("truetype");
+  src: url("../assets/fonts/Poppins/Poppins-SemiBold.ttf") format("truetype");
   font-weight: 600;
   font-style: normal;
   font-display: swap;
@@ -28,7 +28,7 @@
 
 @font-face {
   font-family: "Poppins";
-  src: url("/fonts/Poppins/Poppins-Bold.ttf") format("truetype");
+  src: url("../assets/fonts/Poppins/Poppins-Bold.ttf") format("truetype");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -36,7 +36,7 @@
 
 @font-face {
   font-family: "Be Vietnam Pro";
-  src: url("/fonts/Be_Vietnam_Pro/BeVietnamPro-Regular.ttf") format("truetype");
+  src: url("../assets/fonts/Be_Vietnam_Pro/BeVietnamPro-Regular.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -44,7 +44,7 @@
 
 @font-face {
   font-family: "Be Vietnam Pro";
-  src: url("/fonts/Be_Vietnam_Pro/BeVietnamPro-Medium.ttf") format("truetype");
+  src: url("../assets/fonts/Be_Vietnam_Pro/BeVietnamPro-Medium.ttf") format("truetype");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -52,7 +52,7 @@
 
 @font-face {
   font-family: "Be Vietnam Pro";
-  src: url("/fonts/Be_Vietnam_Pro/BeVietnamPro-SemiBold.ttf") format("truetype");
+  src: url("../assets/fonts/Be_Vietnam_Pro/BeVietnamPro-SemiBold.ttf") format("truetype");
   font-weight: 600;
   font-style: normal;
   font-display: swap;
@@ -60,7 +60,7 @@
 
 @font-face {
   font-family: "Be Vietnam Pro";
-  src: url("/fonts/Be_Vietnam_Pro/BeVietnamPro-Bold.ttf") format("truetype");
+  src: url("../assets/fonts/Be_Vietnam_Pro/BeVietnamPro-Bold.ttf") format("truetype");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -109,7 +109,9 @@
     --color-foreground: var(--foreground);
     --color-background: var(--background);
     --color-bull: var(--bull);
+    --color-bull-foreground: var(--bull-foreground);
     --color-bear: var(--bear);
+    --color-bear-foreground: var(--bear-foreground);
     --radius-sm: calc(var(--radius) * 0.6);
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
@@ -135,6 +137,7 @@
     --popover-foreground: oklch(0.145 0 0);
     --primary: oklch(0.508 0.118 165.612);
     --primary-foreground: oklch(0.979 0.021 166.113);
+    --primary-text: oklch(0.508 0.118 165.612);
     --secondary: oklch(0.967 0.001 286.375);
     --secondary-foreground: oklch(0.21 0.006 285.885);
     --muted: oklch(0.97 0 0);
@@ -142,6 +145,7 @@
     --accent: oklch(0.97 0 0);
     --accent-foreground: oklch(0.205 0 0);
     --destructive: oklch(0.577 0.245 27.325);
+    --destructive-text: oklch(0.48 0.245 27.325);
     --warning: oklch(0.75 0.18 75);
     --warning-foreground: oklch(0.25 0.08 75);
     --info: oklch(0.60 0.16 240);
@@ -154,8 +158,12 @@
     --chart-3: oklch(0.577 0.245 27.325);
     --chart-4: oklch(0.505 0.213 27.518);
     --chart-5: oklch(0.444 0.177 26.899);
-    --bull: oklch(0.62 0.11 184);
-    --bear: oklch(0.62 0.2 25);
+    --bull: oklch(0.54 0.11 184);
+    --bull-foreground: oklch(1 0 0);
+    --bull-text: oklch(0.45 0.11 184);
+    --bear: oklch(0.56 0.2 25);
+    --bear-foreground: oklch(1 0 0);
+    --bear-text: oklch(0.48 0.2 25);
     --radius: 0.625rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
@@ -198,6 +206,7 @@ html:lang(zh) {
     --popover-foreground: oklch(0.985 0 0);
     --primary: oklch(0.432 0.095 166.913);
     --primary-foreground: oklch(0.979 0.021 166.113);
+    --primary-text: oklch(0.62 0.095 166.913);
     --secondary: oklch(0.274 0.006 286.033);
     --secondary-foreground: oklch(0.985 0 0);
     --muted: oklch(0.269 0 0);
@@ -205,20 +214,25 @@ html:lang(zh) {
     --accent: oklch(0.269 0 0);
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
+    --destructive-text: oklch(0.75 0.18 22.216);
     --warning: oklch(0.78 0.17 75);
     --warning-foreground: oklch(0.18 0.05 75);
     --info: oklch(0.68 0.16 240);
     --info-foreground: oklch(0.15 0.04 240);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.432 0.095 166.913);
+    --ring: oklch(0.62 0.095 166.913);
     --chart-1: oklch(0.808 0.114 19.571);
     --chart-2: oklch(0.637 0.237 25.331);
     --chart-3: oklch(0.577 0.245 27.325);
     --chart-4: oklch(0.505 0.213 27.518);
     --chart-5: oklch(0.444 0.177 26.899);
     --bull: oklch(0.72 0.11 184);
+    --bull-foreground: oklch(0.145 0 0);
+    --bull-text: oklch(0.72 0.11 184);
     --bear: oklch(0.66 0.2 25);
+    --bear-foreground: oklch(0.145 0 0);
+    --bear-text: oklch(0.75 0.18 25);
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: oklch(0.696 0.17 162.48);
@@ -226,7 +240,7 @@ html:lang(zh) {
     --sidebar-accent: oklch(0.269 0 0);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.432 0.095 166.913);
+    --sidebar-ring: oklch(0.62 0.095 166.913);
 }
 
 @layer base {
@@ -242,6 +256,30 @@ html:lang(zh) {
   html {
     @apply font-sans;
     }
+}
+
+/*
+ * `--primary` is intentionally a control-fill color. In dark themes a fill
+ * dark enough for light text cannot also be bright enough for text on the
+ * page, so textual uses get a separate semantic color while `bg-primary` and
+ * `text-primary-foreground` remain paired for controls.
+ */
+@layer utilities {
+  .text-primary {
+    color: var(--primary-text, var(--primary));
+  }
+
+  .text-bull {
+    color: var(--bull-text, var(--bull));
+  }
+
+  .text-bear {
+    color: var(--bear-text, var(--bear));
+  }
+
+  .text-destructive {
+    color: var(--destructive-text, var(--destructive));
+  }
 }
 
 @keyframes ticker-flash-up {
@@ -286,4 +324,216 @@ html:lang(zh) {
 
 .flash-down {
   animation: flash-down 0.45s ease-out;
+}
+
+/* The visible splitter remains a dense 1px line, but coarse pointers get the
+   WCAG minimum 24px invisible hit area without changing desktop layout. */
+@media (pointer: coarse) {
+  [data-slot="resize-handle-hit-area"][data-axis="x"] {
+    left: -0.625rem;
+    right: -0.625rem;
+  }
+
+  [data-slot="resize-handle-hit-area"][data-axis="y"] {
+    top: -0.625rem;
+    bottom: -0.625rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  /* Scroll-linked masks are decorative affordances, not content. Removing the
+     mask avoids motion while making every row/cell unconditionally visible. */
+  [class*="scroll-fade"] {
+    animation: none !important;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }
+
+  [data-slot="button"]:active {
+    transform: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :where(
+    a,
+    button,
+    input,
+    select,
+    textarea,
+    summary,
+    [role="button"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="option"],
+    [role="switch"],
+    [role="checkbox"],
+    [role="radio"],
+    [role="slider"],
+    [role="separator"][tabindex],
+    [tabindex]:not([tabindex="-1"])
+  ):focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+    box-shadow: none !important;
+  }
+
+  [data-slot="button"] {
+    background-color: ButtonFace;
+    border-color: ButtonBorder;
+    color: ButtonText;
+  }
+
+  [data-slot="button"][aria-pressed="true"],
+  [data-slot="button"][aria-expanded="true"] {
+    background-color: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+
+  [data-slot="button"]:disabled,
+  [data-slot="button"][aria-disabled="true"] {
+    background-color: ButtonFace;
+    border-color: GrayText;
+    color: GrayText;
+    opacity: 1;
+  }
+
+  [data-slot="input"],
+  select,
+  textarea,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]) {
+    background-color: Field;
+    border-color: FieldText;
+    color: FieldText;
+  }
+
+  ::placeholder {
+    color: GrayText;
+    opacity: 1;
+  }
+
+  [data-slot="dropdown-menu-content"],
+  [data-slot="dropdown-menu-sub-content"],
+  [data-slot="context-menu-content"],
+  [data-slot="select-content"],
+  [data-slot="popover-content"],
+  [data-slot="dialog-content"],
+  [data-slot="tooltip-content"] {
+    background-color: Canvas;
+    border: 1px solid CanvasText;
+    box-shadow: none;
+    color: CanvasText;
+  }
+
+  [role="menuitem"],
+  [role="menuitemcheckbox"],
+  [role="menuitemradio"],
+  [role="option"] {
+    background-color: Canvas;
+    color: CanvasText;
+  }
+
+  [role="menuitem"]:focus,
+  [role="menuitemcheckbox"]:focus,
+  [role="menuitemradio"]:focus,
+  [role="option"]:focus,
+  [role="menuitem"][data-highlighted],
+  [role="menuitemcheckbox"][data-highlighted],
+  [role="menuitemradio"][data-highlighted],
+  [role="option"][data-highlighted] {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+
+  [role="menuitem"][data-disabled],
+  [role="menuitemcheckbox"][data-disabled],
+  [role="menuitemradio"][data-disabled],
+  [role="option"][data-disabled] {
+    color: GrayText;
+    opacity: 1;
+  }
+
+  table {
+    background-color: Canvas;
+    color: CanvasText;
+  }
+
+  th,
+  td {
+    border-color: CanvasText !important;
+  }
+
+  thead,
+  thead th {
+    background-color: Canvas;
+    color: CanvasText;
+  }
+
+  tr[aria-selected="true"] {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+
+  tr[aria-selected="true"] :where(th, td, div, span, button) {
+    color: HighlightText;
+  }
+
+  tr[aria-current="true"] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+
+  [data-slot="tabs-list"] {
+    background-color: Canvas;
+    border: 1px solid CanvasText;
+    color: CanvasText;
+  }
+
+  [data-slot="tabs-trigger"] {
+    background-color: Canvas;
+    color: CanvasText;
+  }
+
+  [data-slot="tabs-trigger"][data-state="active"] {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+
+  [role="separator"][tabindex]:hover,
+  [role="separator"][tabindex]:focus-visible {
+    background-color: Highlight;
+  }
+
+  [data-slot="resize-handle-visual"],
+  [data-slot="workspace-grid-separator-visual"] {
+    background-color: CanvasText !important;
+  }
+
+  [role="separator"][tabindex]:hover [data-slot="resize-handle-visual"],
+  [role="separator"][tabindex]:focus-visible [data-slot="resize-handle-visual"],
+  [role="separator"][tabindex]:hover [data-slot="workspace-grid-separator-visual"],
+  [role="separator"][tabindex]:focus-visible [data-slot="workspace-grid-separator-visual"] {
+    background-color: HighlightText !important;
+  }
+
+  [data-slot="scroll-area-thumb"] {
+    background-color: GrayText;
+  }
 }

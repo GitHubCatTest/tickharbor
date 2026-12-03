@@ -39,14 +39,15 @@ const symbol: SymbolInfo = {
 } as SymbolInfo;
 const period: TerminalPeriod = { span: 1, type: "hour", label: "1H" };
 
-function topicStates(
-  source: DataSource,
-): Array<{ refCount: number; callbacks: Set<unknown> }> {
+function topicSizes(source: DataSource): number[] {
   const internal = source as unknown as {
-    topics?: Map<string, { refCount: number; callbacks: Set<unknown> }>;
-    streams?: Map<string, { refCount: number; callbacks: Set<unknown> }>;
+    topics?: Map<string, { size: number }>;
+    streams?: Map<string, { subscribers: { size: number } }>;
   };
-  return [...(internal.topics?.values() ?? []), ...(internal.streams?.values() ?? [])];
+  return [
+    ...(internal.topics?.values() ?? []).map((state) => state.size),
+    ...(internal.streams?.values() ?? []).map((state) => state.subscribers.size),
+  ];
 }
 
 afterEach(() => {
@@ -68,15 +69,32 @@ describe("shared kline websocket subscriptions", () => {
     for (const source of sources) {
       source.subscribe(symbol, period, () => {});
       source.subscribe(symbol, period, () => {});
-      expect(topicStates(source).map((state) => state.refCount)).toEqual([2]);
-
-      expect(topicStates(source)[0].callbacks.size).toBe(2);
-      source.unsubscribe(symbol, period);
-      expect(topicStates(source).map((state) => state.refCount)).toEqual([1]);
-      expect(topicStates(source)[0].callbacks.size).toBe(1);
+      expect(topicSizes(source)).toEqual([2]);
 
       source.unsubscribe(symbol, period);
-      expect(topicStates(source)).toEqual([]);
+      expect(topicSizes(source)).toEqual([1]);
+
+      source.unsubscribe(symbol, period);
+      expect(topicSizes(source)).toEqual([]);
     }
+  });
+
+  it("shares one base stream between a native and an aggregated period", () => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    // 5m is native on Binance; 10m aggregates the same 5m base stream, so both
+    // subscriptions must share a single socket while keeping independent
+    // per-subscriber aggregation state.
+    const source = new BinanceDataSource();
+    const fiveMinute: TerminalPeriod = { span: 5, type: "minute", label: "5m" };
+    const tenMinute: TerminalPeriod = { span: 10, type: "minute", label: "10m" };
+
+    source.subscribe(symbol, fiveMinute, () => {});
+    source.subscribe(symbol, tenMinute, () => {});
+    expect(topicSizes(source)).toEqual([2]);
+
+    source.unsubscribe(symbol, fiveMinute);
+    expect(topicSizes(source)).toEqual([1]);
+    source.unsubscribe(symbol, tenMinute);
+    expect(topicSizes(source)).toEqual([]);
   });
 });

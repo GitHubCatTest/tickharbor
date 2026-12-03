@@ -65,6 +65,30 @@ export interface ScreenerSort {
   direction: SortDirection;
 }
 
+/**
+ * Browser-local table layout. `order` contains every known column (including
+ * hidden columns) so unhiding a column restores its previous position rather
+ * than moving it to the end.
+ */
+export interface ScreenerColumnLayout {
+  order: ScreenerSortKey[];
+  hidden: ScreenerSortKey[];
+  widths: Partial<Record<ScreenerSortKey, number>>;
+}
+
+export type ScreenerHeatmapSizeMetric = "volumeValue" | "volume";
+
+export type ScreenerHeatmapColorMetric =
+  | "change"
+  | "rangePercent"
+  | "volatilityProxy"
+  | "volumeValue";
+
+export interface ScreenerHeatmapSettings {
+  sizeMetric: ScreenerHeatmapSizeMetric;
+  colorMetric: ScreenerHeatmapColorMetric;
+}
+
 export type ScreenerNumericFilterField = Exclude<
   ScreenerSortKey,
   "symbol" | "source" | "exchange"

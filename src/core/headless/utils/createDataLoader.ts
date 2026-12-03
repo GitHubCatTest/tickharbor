@@ -1,7 +1,13 @@
 import type { Dispatch, MutableRefObject } from "react";
 import type { DataLoader, KLineData } from "klinecharts";
-import type { Datafeed, KlinechartsUIAction } from "../provider/types";
-import { detectPricePrecision } from "./pricePrecision";
+import type { Datafeed, KlinechartsUIAction, PartialSymbolInfo } from "../provider/types";
+import {
+  detectPricePrecision,
+  preferVenuePricePrecision,
+  readVenuePricePrecision,
+  validPricePrecision,
+  type VenuePricePrecisionDecision,
+} from "./pricePrecision";
 
 /**
  * Replay context. While `active` is true, the loader serves the saved buffer
@@ -16,6 +22,45 @@ export interface ReplayDataLoaderContext {
   active: MutableRefObject<boolean>;
   savedData: MutableRefObject<KLineData[]>;
   index: MutableRefObject<number>;
+}
+
+function normalizedSource(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+/**
+ * Resolve venue-authoritative price precision without letting metadata lookup
+ * failure affect candle loading. Embedded metadata covers symbols picked from
+ * search; `Datafeed.resolveSymbol` covers reduced URL/storage symbols. A
+ * resolved top-level precision counts as venue metadata, while the loader's
+ * own top-level precision deliberately does not: klinecharts merges its
+ * procedural default into the object passed here, so treating it as venue
+ * truth would mask the heuristic fallback.
+ */
+async function resolveVenuePricePrecision(
+  datafeed: Datafeed,
+  symbol: PartialSymbolInfo,
+): Promise<VenuePricePrecisionDecision | null> {
+  const embedded = readVenuePricePrecision(symbol);
+  if (typeof datafeed.resolveSymbol !== "function") return embedded;
+
+  try {
+    const match = await datafeed.resolveSymbol(symbol);
+    if (!match || match.ticker !== symbol.ticker) return embedded;
+
+    const requestedSource = normalizedSource(symbol.source);
+    const matchedSource = normalizedSource(match.source);
+    if (requestedSource && matchedSource && requestedSource !== matchedSource) {
+      return embedded;
+    }
+
+    const resolved = readVenuePricePrecision(match, {
+      includeSymbolPricePrecision: true,
+    });
+    return preferVenuePricePrecision(embedded, resolved);
+  } catch {
+    return embedded;
+  }
 }
 
 /**
@@ -66,11 +111,10 @@ export function createDataLoader(
 
   return {
     getBars: async (params) => {
-      // Generation captured by the init/forward branches; read by the catch
-      // path so a STALE request that rejects after a newer init delivered does
-      // not invoke its callback: an empty init response would wipe the freshly
-      // loaded chart, and an empty forward response would permanently disable
-      // forward pagination until the next resetData.
+      // Generation captured by the init/forward branches; read by every settle
+      // path so a STALE request never invokes its callback after a newer init
+      // reset the chart. Even an empty init callback would mutate the freshly
+      // loaded chart, while an empty forward callback would disable pagination.
       let gen: number | null = null;
       try {
         setLoading(true);
@@ -98,34 +142,59 @@ export function createDataLoader(
         if (params.type === "init") {
           oldestTimestamp = null;
           gen = ++genCounter.current;
-          const rawData = await datafeed.getHistoryKLineData(
-            params.symbol,
-            { ...params.period, label: "" },
-            0,
-            Date.now(),
-          );
+          const symbol = params.symbol as PartialSymbolInfo;
+          const [rawData, venuePrecision] = await Promise.all([
+            datafeed.getHistoryKLineData(
+              params.symbol,
+              { ...params.period, label: "" },
+              0,
+              Date.now(),
+            ),
+            resolveVenuePricePrecision(datafeed, symbol),
+          ]);
           if (gen !== genCounter.current) {
-            params.callback([], { forward: true, backward: false });
+            // A newer init has already reset the chart. Do not acknowledge the
+            // obsolete request at all: even an empty init callback mutates the
+            // freshly reset store, and transforming decorators cannot tell that
+            // synthetic empty batch apart from a legitimate empty feed response.
             return;
           }
           const data = [...rawData].sort((a, b) => a.timestamp - b.timestamp);
           if (data.length > 0) {
             oldestTimestamp = data[0].timestamp;
           }
-          // Sub-cent instruments (e.g. PEPE) squash into a flat line under the
-          // default pricePrecision=2; feed the detected precision back into
-          // the symbol so the renderer's symbol-key effect re-applies it
-          // (one extra init fetch, terminating — the reducer no-ops once the
-          // precision is set). The reducer no-ops for default-scale data
-          // (null), for symbols with an explicit precision, and when the
-          // ticker no longer matches (stale init from a previous symbol).
-          const detectedPrecision = detectPricePrecision(data as KLineData[]);
-          if (detectedPrecision !== null) {
+          // Deterministic display-precision chain: exact venue tick/precision
+          // metadata first, a valid explicit pricePrecision second, and only
+          // then the movement heuristic. No candle value is rounded or mutated;
+          // the dispatch only updates SymbolInfo display metadata, which
+          // klinecharts uses for its axis/crosshair/overlay formatters.
+          const precisionIdentity = {
+            ticker: params.symbol.ticker,
+            ...(typeof symbol.source === "string" ? { source: symbol.source } : {}),
+          };
+          if (venuePrecision) {
             dispatch({
               type: "ENSURE_PRICE_PRECISION",
-              ticker: params.symbol.ticker,
-              pricePrecision: detectedPrecision,
+              ...precisionIdentity,
+              pricePrecision: venuePrecision.precision,
+              authority: "venue",
             });
+          } else if (validPricePrecision(symbol.pricePrecision) === undefined) {
+            // Sub-cent instruments (e.g. PEPE) squash into a flat line under
+            // the default pricePrecision=2. The heuristic intentionally runs
+            // only when neither venue metadata nor a valid explicit precision
+            // exists; the reducer repeats that guard against the current
+            // provider symbol so a stale/default renderer object cannot make
+            // heuristic output authoritative.
+            const detectedPrecision = detectPricePrecision(data as KLineData[]);
+            if (detectedPrecision !== null) {
+              dispatch({
+                type: "ENSURE_PRICE_PRECISION",
+                ...precisionIdentity,
+                pricePrecision: detectedPrecision,
+                authority: "heuristic",
+              });
+            }
           }
           params.callback(data as KLineData[], {
             forward: data.length > 0,
@@ -146,7 +215,8 @@ export function createDataLoader(
             anchor - 1,
           );
           if (gen !== genCounter.current) {
-            params.callback([], { forward: true, backward: false });
+            // The forward request belongs to a data list that has since been
+            // reset. Its callback is obsolete rather than merely empty.
             return;
           }
           const sorted = [...rawData].sort((a, b) => a.timestamp - b.timestamp);
@@ -168,7 +238,6 @@ export function createDataLoader(
         }
       } catch (error) {
         if (gen !== null && gen !== genCounter.current) {
-          params.callback([], { forward: true, backward: false });
           return;
         }
         console.error("Failed to load chart data:", error);

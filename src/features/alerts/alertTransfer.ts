@@ -5,13 +5,14 @@ import type {
   AlertFrequency,
   AlertEvaluationGranularity,
   AlertTarget,
+  AlertComparison,
 } from "@/core/headless/provider/featureTypes";
 import { validateAlertSpec } from "@/core/headless/provider/featureTypes";
 import type { AlertLineExtendData } from "@/core/headless/extensions/overlays/alertLine";
 
 export const ALERTS_EXPORT_KIND = "tickharbor/alerts";
-export const ALERTS_EXPORT_SCHEMA_VERSION = 2;
-export const ALERTS_IMPORT_SCHEMA_VERSIONS = new Set([1, ALERTS_EXPORT_SCHEMA_VERSION]);
+export const ALERTS_EXPORT_SCHEMA_VERSION = 3;
+export const ALERTS_IMPORT_SCHEMA_VERSIONS = new Set([1, 2, ALERTS_EXPORT_SCHEMA_VERSION]);
 export const MAX_ALERTS_FILE_BYTES = 128 * 1024;
 export const MAX_ALERTS_IMPORT_COUNT = 200;
 export const MAX_ALERT_MESSAGE_CHARS = 500;
@@ -32,6 +33,7 @@ const CONTROLLED_ALERT_KEYS = [
   "expiresAt",
   "enabled",
   "target",
+  "comparison",
   "channel",
   "extendData",
 ];
@@ -44,6 +46,7 @@ const CONTROLLED_TARGET_KEYS = [
   "source",
   "lookbackBars",
 ];
+const CONTROLLED_COMPARISON_KEYS = ["type", "indicatorId", "figureKey"];
 const CONTROLLED_CHANNEL_KEYS = ["lower", "upper"];
 const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "prototype", "constructor"]);
 const SENSITIVE_KEY_PARTS = [
@@ -78,6 +81,7 @@ export interface PortableAlertDefinition {
   expiresAt?: number | null;
   enabled?: boolean;
   target?: AlertTarget;
+  comparison?: AlertComparison;
   channel?: AlertChannel;
   extendData?: AlertLineExtendData;
 }
@@ -291,6 +295,14 @@ function portableTarget(target: AlertTarget): AlertTarget {
   return { type: "price" };
 }
 
+function portableComparison(comparison: AlertComparison): AlertComparison {
+  return {
+    type: "indicator",
+    indicatorId: comparison.indicatorId,
+    figureKey: comparison.figureKey,
+  };
+}
+
 function toPortableDefinition(
   alert: Alert | PortableAlertDefinition,
   warnings: string[],
@@ -304,6 +316,7 @@ function toPortableDefinition(
     ...(alert.expiresAt !== undefined ? { expiresAt: alert.expiresAt } : {}),
     ...(alert.enabled !== undefined ? { enabled: alert.enabled } : {}),
     ...(alert.target !== undefined ? { target: portableTarget(alert.target) } : {}),
+    ...(alert.comparison !== undefined ? { comparison: portableComparison(alert.comparison) } : {}),
     ...(alert.channel !== undefined
       ? { channel: { lower: alert.channel.lower, upper: alert.channel.upper } }
       : {}),
@@ -332,6 +345,7 @@ function validatePortableDefinitionShape(value: unknown): string[] {
       condition: value.condition,
       frequency: value.frequency,
       target: value.target,
+      comparison: value.comparison,
       channel: value.channel,
       evaluation: value.evaluation,
       expiresAt: value.expiresAt,
@@ -368,6 +382,20 @@ function validatePortableDefinitionShape(value: unknown): string[] {
         targetKeys.size !== 3
       ) {
         addError(errors, "alert.target volume must not contain lookbackBars.");
+      }
+    }
+  }
+  if (value.comparison !== undefined) {
+    if (!isRecord(value.comparison)) {
+      addError(errors, "alert.comparison must be an object.");
+    } else {
+      validateAllowedKeys(value.comparison, CONTROLLED_COMPARISON_KEYS, "alert.comparison", errors);
+      const comparisonKeys = new Set(Object.keys(value.comparison));
+      if (
+        value.comparison.type === "indicator" &&
+        (comparisonKeys.size !== 3 || !comparisonKeys.has("indicatorId") || !comparisonKeys.has("figureKey"))
+      ) {
+        addError(errors, "alert.comparison indicator must contain exactly type, indicatorId, and figureKey.");
       }
     }
   }
@@ -448,7 +476,7 @@ export function parseAlertsImport(text: string): AlertsImportParseResult {
     typeof parsed.schemaVersion !== "number" ||
     !ALERTS_IMPORT_SCHEMA_VERSIONS.has(parsed.schemaVersion)
   ) {
-    addError(errors, `Alert file schema version must be 1 or ${ALERTS_EXPORT_SCHEMA_VERSION}.`);
+    addError(errors, `Alert file schema version must be 1, 2, or ${ALERTS_EXPORT_SCHEMA_VERSION}.`);
   }
   if (!Array.isArray(parsed.alerts)) {
     addError(errors, "alerts must be an array.");
@@ -494,6 +522,9 @@ export function parseAlertsImport(text: string): AlertsImportParseResult {
     if (candidate.enabled !== undefined) definition.enabled = candidate.enabled as boolean;
     if (candidate.target !== undefined) {
       definition.target = cloneJsonValue(candidate.target) as AlertTarget;
+    }
+    if (candidate.comparison !== undefined) {
+      definition.comparison = cloneJsonValue(candidate.comparison) as AlertComparison;
     }
     if (candidate.channel !== undefined) {
       definition.channel = cloneJsonValue(candidate.channel) as AlertChannel;

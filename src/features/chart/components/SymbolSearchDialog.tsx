@@ -20,6 +20,7 @@ import {
   ExchangeBadge,
   ExchangeIcon,
 } from "@/lib/market-icons";
+import { getSymbolMetadata } from "@/features/chart/datafeed/symbol-metadata";
 import { cn } from "@/lib/utils";
 import { isSameChartSymbol } from "@/features/chart/utils/chart-symbol-url";
 
@@ -31,10 +32,19 @@ interface SymbolSearchDialogProps {
 interface SymbolRowProps {
   sym: PartialSymbolInfo;
   isActive: boolean;
+  marketTypeLabel: string;
   onSelect: (sym: PartialSymbolInfo) => void;
 }
 
-const SymbolRow = memo(function SymbolRow({ sym, isActive, onSelect }: SymbolRowProps) {
+const SymbolRow = memo(function SymbolRow({ sym, isActive, marketTypeLabel, onSelect }: SymbolRowProps) {
+  // Venue metadata rides along on universe entries; the legacy top-level
+  // `marketType` covers entries that predate the nested metadata object.
+  const metadata = getSymbolMetadata(sym);
+  const marketType =
+    metadata.marketType ??
+    (sym.marketType === "perp" || sym.marketType === "spot"
+      ? sym.marketType
+      : undefined);
   return (
     <li>
       <button
@@ -52,6 +62,11 @@ const SymbolRow = memo(function SymbolRow({ sym, isActive, onSelect }: SymbolRow
             <div className="truncate text-xs text-muted-foreground">{sym.name}</div>
           )}
         </div>
+        {marketType === "perp" && (
+          <span className="shrink-0 rounded border border-primary/30 bg-primary/10 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-primary">
+            {marketTypeLabel}
+          </span>
+        )}
         <ExchangeBadge
           sourceId={String(sym.source ?? "")}
           label={String(sym.exchange ?? sym.source ?? "")}
@@ -215,6 +230,7 @@ export function SymbolSearchDialog({ open, onOpenChange }: SymbolSearchDialogPro
                     key={`${sym.source ?? ""}:${sym.ticker}`}
                     sym={sym}
                     isActive={isSameChartSymbol(activeSymbol, sym)}
+                    marketTypeLabel={t("sy.perp")}
                     onSelect={handleSelect}
                   />
                 ))}

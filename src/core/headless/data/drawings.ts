@@ -32,6 +32,12 @@ export const DRAWING_CATEGORIES: DrawingToolCategory[] = [
       { name: "parallelStraightLine", localeKey: "parallel_straight_line" },
       { name: "ray", localeKey: "ray" },
       { name: "parallelChannel", localeKey: "parallel_channel" },
+      { name: "pitchfork", localeKey: "pitchfork" },
+      { name: "schiffPitchfork", localeKey: "schiff_pitchfork" },
+      {
+        name: "modifiedSchiffPitchfork",
+        localeKey: "modified_schiff_pitchfork",
+      },
     ],
   },
   {
@@ -55,6 +61,7 @@ export const DRAWING_CATEGORIES: DrawingToolCategory[] = [
         localeKey: "fibonacci_speed_resistance_fan",
       },
       { name: "fibonacciExtension", localeKey: "fibonacci_extension" },
+      { name: "fibonacciTimeZone", localeKey: "fibonacci_time_zone" },
       { name: "fibRetracement", localeKey: "fib_retracement" },
       { name: "gannBox", localeKey: "gann_box" },
       { name: "gannFan", localeKey: "gann_fan" },
@@ -88,6 +95,9 @@ export const DRAWING_CATEGORIES: DrawingToolCategory[] = [
   {
     key: "annotation",
     tools: [
+      { name: "anchoredText", localeKey: "anchored_text" },
+      { name: "note", localeKey: "note" },
+      { name: "callout", localeKey: "callout" },
       { name: "brush", localeKey: "brush" },
     ],
   },

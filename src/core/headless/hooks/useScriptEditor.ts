@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef, useId } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef, useId } from "react";
 import { registerIndicator } from "klinecharts";
 import type { Chart, KLineData } from "klinecharts";
 import { useKlinechartsUI } from "../provider/ChartTerminalContext";
@@ -406,6 +406,14 @@ export interface UseScriptEditorReturn {
   importScript: (file: File) => void;
   /** The default template code */
   defaultScript: string;
+  /**
+   * Live validation of the current source, recomputed when the code changes.
+   * Surfaced in the UI so mistakes show before Run, not after. Validation is
+   * cheap relative to editing (regex scan + syntax compile, no execution).
+   */
+  sourceValidation: ScriptSourceValidation;
+  /** Param tokens that are not finite numbers (empty when all params parse). */
+  invalidParams: string[];
 }
 
 /**
@@ -435,6 +443,12 @@ export function useScriptEditor(initial?: ScriptEditorInitialState): UseScriptEd
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [isRunning, setIsRunning] = useState(false);
+
+  // Live validation so the UI can surface problems before Run. The scan is a
+  // regex pass plus a syntax-only compile of at most MAX_SCRIPT_SOURCE_CHARS —
+  // a few milliseconds worst case, and only recomputed when the text changes.
+  const sourceValidation = useMemo(() => validateScriptSource(code), [code]);
+  const invalidParams = useMemo(() => parseScriptParams(params).invalid, [params]);
 
   // The live script binding. `hasActiveScript` is reactive so the UI (e.g. a
   // "Remove" button) updates immediately when a script is run/removed. The
@@ -690,5 +704,7 @@ export function useScriptEditor(initial?: ScriptEditorInitialState): UseScriptEd
     exportScript,
     importScript,
     defaultScript: DEFAULT_SCRIPT,
+    sourceValidation,
+    invalidParams,
   };
 }

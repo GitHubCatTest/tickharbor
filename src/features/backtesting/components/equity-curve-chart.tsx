@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import { cn, formatPrice } from "@/lib/utils";
 import type { EquityCurvePoint } from "@/features/backtesting/engine";
+import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import { formatDateTime, formatMoney, formatSignedMoney } from "./format";
 
 const WIDTH = 640;
@@ -20,6 +21,7 @@ export function EquityCurveChart({
   initialCash: number;
   className?: string;
 }) {
+  const { t } = useChartT();
   const reactId = useId().replace(/:/g, "");
   const gradientId = `equity-gradient-${reactId}`;
   const titleId = `equity-title-${reactId}`;
@@ -61,10 +63,35 @@ export function EquityCurveChart({
       min + ((index + 1) / 5) * domain,
     );
 
+    const drawdownGeometry = (() => {
+      const stripHeight = 40;
+      const maxDd = Math.max(...points.map((point) => point.drawdownPct), 0);
+      if (!(maxDd > 0)) return null;
+      const ddCoordinates = points.map((point, index) => ({
+        x: xForIndex(index),
+        // drawdownPct is positive-down; zero hugs the top of the strip.
+        y: (point.drawdownPct / maxDd) * stripHeight,
+      }));
+      const ddLine = ddCoordinates
+        .map((coordinate, index) =>
+          `${index === 0 ? "M" : "L"}${coordinate.x.toFixed(2)},${coordinate.y.toFixed(2)}`,
+        )
+        .join(" ");
+      const firstX = ddCoordinates[0].x;
+      const lastX = ddCoordinates[ddCoordinates.length - 1].x;
+      return {
+        height: stripHeight,
+        maxDd,
+        areaPath: `${ddLine} L${lastX.toFixed(2)},0 L${firstX.toFixed(2)},0 Z`,
+        linePath: ddLine,
+      };
+    })();
+
     return {
       areaPath,
       bottom,
       coordinates,
+      drawdownGeometry,
       gridValues,
       linePath,
       plotWidth,
@@ -76,7 +103,7 @@ export function EquityCurveChart({
   if (!geometry) {
     return (
       <div className="flex h-52 items-center justify-center rounded-md border border-border/70 bg-muted/20 text-sm text-muted-foreground">
-        Not enough equity data to render a curve.
+        {t("bt.equity.empty")}
       </div>
     );
   }
@@ -108,7 +135,7 @@ export function EquityCurveChart({
           onPointerLeave={() => setHoverIndex(null)}
         >
           <title id={titleId}>
-            Equity curve ending at {formatMoney(finalPoint.equity)}
+            {t("bt.equity.endingAt", { value: formatMoney(finalPoint.equity) })}
           </title>
           <defs>
             <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
@@ -175,6 +202,42 @@ export function EquityCurveChart({
           )}
         </svg>
 
+        {geometry.drawdownGeometry && (
+          <svg
+            viewBox={`0 0 ${WIDTH} ${geometry.drawdownGeometry.height}`}
+            preserveAspectRatio="none"
+            role="img"
+            aria-label={t("bt.equity.underwater", {
+              value: `${geometry.drawdownGeometry.maxDd.toFixed(2)}%`,
+            })}
+            className="mt-1 block h-9 w-full text-bear/80"
+          >
+            <title>
+              {t("bt.equity.underwater", {
+                value: `${geometry.drawdownGeometry.maxDd.toFixed(2)}%`,
+              })}
+            </title>
+            <path d={geometry.drawdownGeometry.areaPath} fill="currentColor" opacity="0.22" />
+            <path
+              d={geometry.drawdownGeometry.linePath}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={PADDING.left}
+              x2={WIDTH - PADDING.right}
+              y1={0.5}
+              y2={0.5}
+              stroke="var(--muted-foreground)"
+              strokeWidth="1"
+              opacity="0.6"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+        )}
+
         {hover && (
           <div
             className="pointer-events-none absolute top-2 z-10 min-w-36 rounded-md border border-border bg-popover/95 px-2.5 py-2 text-xs shadow-lg backdrop-blur-sm"
@@ -190,11 +253,11 @@ export function EquityCurveChart({
               {formatDateTime(hover.point.timestamp)}
             </div>
             <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono tabular-nums">
-              <span className="text-muted-foreground">Close</span>
+              <span className="text-muted-foreground">{t("bt.equity.close")}</span>
               <span className="text-right">{formatPrice(hover.point.close)}</span>
-              <span className="text-muted-foreground">uPnL</span>
+              <span className="text-muted-foreground">{t("bt.equity.unrealizedPnl")}</span>
               <span className="text-right">{formatSignedMoney(hover.point.unrealizedPnl)}</span>
-              <span className="text-muted-foreground">DD</span>
+              <span className="text-muted-foreground">{t("bt.equity.drawdown")}</span>
               <span className="text-right">{hover.point.drawdownPct.toFixed(2)}%</span>
             </div>
           </div>
@@ -204,7 +267,7 @@ export function EquityCurveChart({
       <figcaption className="mt-1.5 flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
         <span>{formatDateTime(points[0].timestamp)}</span>
         <span>
-          Initial <b className="font-mono text-foreground">{formatMoney(initialCash)}</b>
+          {t("bt.equity.initial")} <b className="font-mono text-foreground">{formatMoney(initialCash)}</b>
         </span>
         <span>{formatDateTime(finalPoint.timestamp)}</span>
       </figcaption>

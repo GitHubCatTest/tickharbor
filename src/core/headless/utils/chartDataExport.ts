@@ -1,4 +1,5 @@
 import type { KLineData } from "klinecharts";
+import { isCompareIndicatorName } from "./compareSeries";
 
 export type ExportFormat = "csv" | "tsv" | "json";
 export type ChartExportScalar = string | number | null;
@@ -178,7 +179,7 @@ export function normalizeVisibleRangeBounds(
 }
 
 export function isCompareIndicator(indicator: ExportIndicator): boolean {
-  return typeof indicator.name === "string" && indicator.name.startsWith("__cmp_");
+  return isCompareIndicatorName(indicator.name);
 }
 
 function cleanText(value: unknown): string {
@@ -228,9 +229,19 @@ export function buildIndicatorColumnDescriptors(
   const descriptors: IndicatorColumnDescriptor[] = [];
   for (const indicator of indicators) {
     if (isCompareIndicator(indicator)) {
-      const base = `${indicatorBaseName(indicator)} %`;
+      // Compare series export their REAL market values: the raw compare close
+      // and the percent change from the anchor baseline. The projected `value`
+      // figure is an internal drawing device in the main symbol's price domain
+      // and must never leak into exported data.
+      const base = indicatorBaseName(indicator);
       descriptors.push({
-        columnName: dedupeColumnName(base, used),
+        columnName: dedupeColumnName(`${base} close`, used),
+        figureKey: "close",
+        indicator,
+        isCompare: true,
+      });
+      descriptors.push({
+        columnName: dedupeColumnName(`${base} %`, used),
         figureKey: "pct",
         indicator,
         isCompare: true,
@@ -343,8 +354,17 @@ export function buildDataWindowIndicatorSeries(
 ): DataWindowIndicatorSeries[] {
   return indicators.map((indicator, indicatorIndex) => {
     const compare = isCompareIndicator(indicator);
+    // Compare series surface their real values — raw close and percent change
+    // — never the internal projected drawing price. The color figure reuses
+    // the indicator's real first figure so its dynamic style callback (which
+    // carries the user's assigned series color) resolves correctly.
+    const compareColorFigure: ExportIndicatorFigure =
+      indicator.figures?.[0] ?? { key: "value", type: "line" };
     const figures: { key: string; label: string; figure: ExportIndicatorFigure }[] = compare
-      ? [{ key: "pct", label: "%", figure: { key: "pct", type: "line" } }]
+      ? [
+          { key: "close", label: "close", figure: compareColorFigure },
+          { key: "pct", label: "%", figure: compareColorFigure },
+        ]
       : (indicator.figures ?? [])
           .filter((figure): figure is ExportIndicatorFigure & { key: string } => typeof figure.key === "string" && figure.key.length > 0)
           .map((figure) => ({ key: figure.key, label: normalizeFigureLabel(figure), figure }));
@@ -353,7 +373,9 @@ export function buildDataWindowIndicatorSeries(
       id: indicator.id ?? `${indicator.name ?? "indicator"}-${indicatorIndex}`,
       name: indicator.name ?? indicatorBaseName(indicator),
       title: indicatorBaseName(indicator),
-      paramText: indicatorParamsText(indicator),
+      // Compare calcParams carry no user meaning (they are an internal
+      // realtime-recalc nonce) — never render them in the data window.
+      paramText: compare ? "" : indicatorParamsText(indicator),
       visible: indicator.visible !== false,
       isCompare: compare,
       precision: typeof indicator.precision === "number" && Number.isFinite(indicator.precision) ? indicator.precision : 2,

@@ -16,6 +16,12 @@ export interface UseAlertNotificationsReturn {
   notifications: AlertNotificationEntry[];
   /** Remove every in-app notification entry without touching alert definitions. */
   clearNotifications: () => void;
+  /** Remove one entry without touching its source alert or other history. */
+  removeNotification: (id: string) => boolean;
+  /** Mark one entry read (or unread when `read` is false). */
+  setNotificationRead: (id: string, read?: boolean) => boolean;
+  /** Mark every currently unread entry read at one shared timestamp. */
+  markAllNotificationsRead: () => void;
   /**
    * Add an explicit user-initiated test entry. Returns false when title or
    * message is empty after trimming; no browser permission is required because
@@ -32,6 +38,32 @@ export function useAlertNotifications(): UseAlertNotificationsReturn {
   const { state, dispatch } = useKlinechartsUI();
   const clearNotifications = useCallback(() => {
     dispatch({ type: "CLEAR_ALERT_NOTIFICATIONS" });
+  }, [dispatch]);
+
+  const removeNotification = useCallback(
+    (id: string): boolean => {
+      if (!state.alertNotifications.some((entry) => entry.id === id)) return false;
+      dispatch({ type: "REMOVE_ALERT_NOTIFICATION", id });
+      return true;
+    },
+    [state.alertNotifications, dispatch],
+  );
+
+  const setNotificationRead = useCallback(
+    (id: string, read = true): boolean => {
+      if (!state.alertNotifications.some((entry) => entry.id === id)) return false;
+      dispatch({
+        type: "SET_ALERT_NOTIFICATION_READ",
+        id,
+        readAt: read ? Date.now() : undefined,
+      });
+      return true;
+    },
+    [state.alertNotifications, dispatch],
+  );
+
+  const markAllNotificationsRead = useCallback(() => {
+    dispatch({ type: "MARK_ALL_ALERT_NOTIFICATIONS_READ", readAt: Date.now() });
   }, [dispatch]);
 
   const addTestNotification = useCallback(
@@ -58,6 +90,9 @@ export function useAlertNotifications(): UseAlertNotificationsReturn {
   return {
     notifications: state.alertNotifications.slice(0, MAX_ALERT_NOTIFICATION_HISTORY),
     clearNotifications,
+    removeNotification,
+    setNotificationRead,
+    markAllNotificationsRead,
     addTestNotification,
   };
 }

@@ -5,6 +5,7 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react";
+import type { Chart, FormatExtendText, Period, YAxisOverride } from "klinecharts";
 import { useKlinechartsUI, useKlinechartsUIDispatch } from "../provider/ChartTerminalContext";
 import type { SharedState } from "../provider/types";
 import {
@@ -18,37 +19,30 @@ import {
   type CompareRule,
   type TooltipShowRule,
 } from "../data/candle-types";
+import {
+  CHART_ZOOM_ANCHORS,
+  DEFAULT_KLINECHARTS_UI_SETTINGS,
+  buildChartInteractionBehavior,
+  buildKlinechartsSettingsStyles,
+  buildPriceAxisOverride,
+  createBarCountdownFormatter,
+  extendedSettingsStorageKey,
+  normalizeKlinechartsUISettings,
+  splitKlinechartsUISettingsForPersistence,
+  type ChartZoomAnchor,
+  type KlinechartsUISettingsState,
+} from "./klinechartsUISettingsModel";
+
+export type {
+  ChartZoomAnchor,
+  ExtendedKlinechartsUISettings,
+  KlinechartsUISettingsState,
+  LegacyKlinechartsUISettings,
+} from "./klinechartsUISettingsModel";
 
 export interface CandleTypeItem {
   key: string;
   localeKey: string;
-}
-
-export interface KlinechartsUISettingsState {
-  // Candle
-  candleType: string;
-  candleUpColor: string;
-  candleDownColor: string;
-  compareRule: CompareRule;
-  // Price marks
-  showLastPrice: boolean;
-  showLastPriceLine: boolean;
-  showHighPrice: boolean;
-  showLowPrice: boolean;
-  showIndicatorLastValue: boolean;
-  // Axis
-  priceAxisType: PriceAxisType;
-  yAxisPosition: YAxisPosition;
-  yAxisInside: boolean;
-  reverseCoordinate: boolean;
-  showTimeAxis: boolean;
-  // Chart elements
-  showGrid: boolean;
-  showCrosshair: boolean;
-  // Tooltips
-  showCandleTooltip: boolean;
-  showIndicatorTooltip: boolean;
-  tooltipShowRule: TooltipShowRule;
 }
 
 export interface UseKlinechartsUISettingsReturn extends KlinechartsUISettingsState {
@@ -57,6 +51,7 @@ export interface UseKlinechartsUISettingsReturn extends KlinechartsUISettingsSta
   yAxisPositions: { key: YAxisPosition; localeKey: string }[];
   compareRules: { key: CompareRule; localeKey: string }[];
   tooltipShowRules: { key: TooltipShowRule; localeKey: string }[];
+  zoomAnchors: { key: ChartZoomAnchor; localeKey: string }[];
   setCandleType: (type: string) => void;
   setCandleUpColor: (color: string) => void;
   setCandleDownColor: (color: string) => void;
@@ -76,76 +71,74 @@ export interface UseKlinechartsUISettingsReturn extends KlinechartsUISettingsSta
   setShowCandleTooltip: (show: boolean) => void;
   setShowIndicatorTooltip: (show: boolean) => void;
   setTooltipShowRule: (rule: TooltipShowRule) => void;
+  setShowPriceAxisLabels: (show: boolean) => void;
+  setShowTimeAxisLabels: (show: boolean) => void;
+  setShowHorizontalGrid: (show: boolean) => void;
+  setShowVerticalGrid: (show: boolean) => void;
+  setShowCrosshairHorizontalLine: (show: boolean) => void;
+  setShowCrosshairVerticalLine: (show: boolean) => void;
+  setShowCrosshairPriceLabel: (show: boolean) => void;
+  setShowCrosshairTimeLabel: (show: boolean) => void;
+  setShowBarCountdown: (show: boolean) => void;
+  setScrollEnabled: (enabled: boolean) => void;
+  setZoomEnabled: (enabled: boolean) => void;
+  setZoomAnchor: (anchor: ChartZoomAnchor) => void;
   resetToDefaults: () => void;
 }
 
-const defaultSettings: KlinechartsUISettingsState = {
-  candleType: "candle_solid",
-  candleUpColor: "#2DC08E",
-  candleDownColor: "#F92855",
-  compareRule: "current_open",
-  showLastPrice: true,
-  showLastPriceLine: true,
-  showHighPrice: true,
-  showLowPrice: true,
-  showIndicatorLastValue: true,
-  priceAxisType: "normal",
-  yAxisPosition: "right",
-  yAxisInside: false,
-  reverseCoordinate: false,
-  showTimeAxis: true,
-  showGrid: true,
-  showCrosshair: true,
-  showCandleTooltip: true,
-  showIndicatorTooltip: true,
-  tooltipShowRule: "always",
+const defaultSettings = DEFAULT_KLINECHARTS_UI_SETTINGS;
+
+function parseStoredJson(raw: string | null): unknown {
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+type CountdownFormatterEntry = {
+  original: FormatExtendText;
+  wrapped: FormatExtendText;
 };
 
 /**
- * Every setting that maps onto a klinecharts style, as one nested object.
- * Used when a fresh chart instance appears: the per-setting setters only ever
- * touch the chart they were called on, so without this a recreated chart would
- * silently keep the library defaults (colors, grid, tooltips, price marks…).
+ * Host-provided formatters captured before the countdown wrapper is installed.
+ * The entry is removed again when the feature is disabled, so a chart whose
+ * countdown has never been enabled keeps its formatter untouched.
  */
-function buildStyles(settings: KlinechartsUISettingsState): Record<string, unknown> {
-  return {
-    candle: {
-      type: settings.candleType,
-      bar: {
-        upColor: settings.candleUpColor,
-        upBorderColor: settings.candleUpColor,
-        upWickColor: settings.candleUpColor,
-        downColor: settings.candleDownColor,
-        downBorderColor: settings.candleDownColor,
-        downWickColor: settings.candleDownColor,
-        compareRule: settings.compareRule,
-      },
-      priceMark: {
-        last: {
-          show: settings.showLastPrice,
-          line: { show: settings.showLastPriceLine },
-        },
-        high: { show: settings.showHighPrice },
-        low: { show: settings.showLowPrice },
-      },
-      tooltip: {
-        show: settings.showCandleTooltip,
-        showRule: settings.tooltipShowRule,
-      },
-    },
-    indicator: {
-      // klinecharts defaults lastValueMark.show to false, while our default
-      // settings keep it on — the explicit write keeps chart and UI in sync.
-      lastValueMark: { show: settings.showIndicatorLastValue },
-      tooltip: {
-        show: settings.showIndicatorTooltip,
-        showRule: settings.tooltipShowRule,
-      },
-    },
-    grid: { show: settings.showGrid },
-    xAxis: { show: settings.showTimeAxis },
-    crosshair: { show: settings.showCrosshair },
-  };
+const countdownFormatterByChart = new WeakMap<Chart, CountdownFormatterEntry>();
+
+function applyBarCountdownFormatter(
+  chart: Chart,
+  enabled: boolean,
+  period: Period,
+): void {
+  if (!enabled) {
+    const entry = countdownFormatterByChart.get(chart);
+    if (!entry) return;
+    // If a host replaced the formatter while the countdown was active, do not
+    // clobber that newer formatter while cleaning up.
+    if (chart.getFormatter().formatExtendText === entry.wrapped) {
+      chart.setFormatter({ formatExtendText: entry.original });
+    }
+    countdownFormatterByChart.delete(chart);
+    return;
+  }
+
+  let entry = countdownFormatterByChart.get(chart);
+  if (!entry) {
+    const original = chart.getFormatter().formatExtendText;
+    entry = { original, wrapped: original };
+    countdownFormatterByChart.set(chart, entry);
+  }
+  const wrapped = createBarCountdownFormatter({
+    enabled,
+    period,
+    fallback: entry.original,
+  });
+  entry.wrapped = wrapped;
+  chart.setFormatter({ formatExtendText: wrapped });
 }
 
 export function useKlinechartsUISettings(): UseKlinechartsUISettingsReturn {
@@ -169,30 +162,30 @@ export function useKlinechartsUISettings(): UseKlinechartsUISettingsReturn {
     [store],
   );
 
-  // Hydrate the shared store once per provider (first instance wins) from the
-  // storage adapter, if the "settings" namespace is configured. Falls back to
-  // built-in defaults when storage is absent, the namespace is disabled, or the
-  // stored value is missing/corrupt.
+  // Hydrate the shared store once per provider (first instance wins). The
+  // legacy key remains exactly backup-compatible. Additive settings hydrate
+  // from a sidecar; if an early/in-progress build ever wrote them into the
+  // legacy object, normalization lifts them into memory and the first persist
+  // pass migrates them out of that strict legacy record.
   const hydratedRef = useRef(false);
   const lastNotifiedRef = useRef<string | null>(null);
-  const lastPersistedRef = useRef<string | null>(null);
+  const lastPersistedLegacyRef = useRef<string | null>(null);
+  const lastPersistedExtendedRef = useRef<string | null>(null);
   useEffect(() => {
     if (hydratedRef.current) return;
     hydratedRef.current = true;
     if (store.get() !== null) return;
     let initial = defaultSettings;
     if (storage && storage.persists("settings")) {
-      try {
-        const raw = storage.adapter.getItem(storage.key("settings"));
-        if (raw) {
-          initial = { ...defaultSettings, ...JSON.parse(raw) };
-          // Seed the persistence baseline with the value already in storage
-          // so the persist effect doesn't write the hydrated value back.
-          lastPersistedRef.current = JSON.stringify(initial);
-        }
-      } catch {
-        // corrupt entry — fall through to defaults
-      }
+      const legacyKey = storage.key("settings");
+      initial = normalizeKlinechartsUISettings(
+        parseStoredJson(storage.adapter.getItem(legacyKey)),
+        initial,
+      );
+      initial = normalizeKlinechartsUISettings(
+        parseStoredJson(storage.adapter.getItem(extendedSettingsStorageKey(legacyKey))),
+        initial,
+      );
     }
     store.set(initial);
   }, [store, storage]);
@@ -221,21 +214,33 @@ export function useKlinechartsUISettings(): UseKlinechartsUISettingsReturn {
     onSettingsChangeRef.current?.({ ...settings });
   }, [stored, settings]);
 
-  // Write the settings slice back through the storage adapter whenever it
-  // changes. Content-compared, so hydrating from storage does not immediately
-  // write the same value back. Guarded by the resolved storage config.
+  // Persist through the configured adapter whenever settings change. The
+  // legacy object is deliberately stripped to the original backup schema;
+  // additive interaction settings use `${key}.interaction` instead. Writing
+  // canonical normalized JSON is also the migration step that removes unknown
+  // or misplaced keys from an older/corrupt legacy record.
   useEffect(() => {
     if (!storage || !storage.persists("settings")) return;
-    // Same pre-hydration gate as the notify effect: without it the first
-    // commit wrote the DEFAULTS over the stored (about-to-be-hydrated) value.
     if (stored === null) return;
-    const json = JSON.stringify(settings);
-    if (lastPersistedRef.current === json) return;
-    lastPersistedRef.current = json;
-    try {
-      storage.adapter.setItem(storage.key("settings"), json);
-    } catch {
-      // adapter failure is non-fatal
+    const { legacy, extended } = splitKlinechartsUISettingsForPersistence(settings);
+    const legacyKey = storage.key("settings");
+    const legacyJson = JSON.stringify(legacy);
+    const extendedJson = JSON.stringify(extended);
+    if (lastPersistedLegacyRef.current !== legacyJson) {
+      try {
+        storage.adapter.setItem(legacyKey, legacyJson);
+        lastPersistedLegacyRef.current = legacyJson;
+      } catch {
+        // adapter failure is non-fatal; retry on the next settings change
+      }
+    }
+    if (lastPersistedExtendedRef.current !== extendedJson) {
+      try {
+        storage.adapter.setItem(extendedSettingsStorageKey(legacyKey), extendedJson);
+        lastPersistedExtendedRef.current = extendedJson;
+      } catch {
+        // adapter failure is non-fatal; retry on the next settings change
+      }
     }
   }, [stored, settings, storage]);
 
@@ -268,46 +273,53 @@ export function useKlinechartsUISettings(): UseKlinechartsUISettingsReturn {
     []
   );
 
-  const applyPaneAxis = useCallback(
-    (axis: Record<string, unknown>) => {
-      // klinecharts v10: axis configuration moved off setPaneOptions to
-      // overrideYAxis. NOTE: klinecharts beta2 .d.ts mistypes the parameter of
-      // `overrideYAxis` as `XAxisOverride` (the param names of overrideYAxis /
-      // overrideXAxis are swapped in the core typings), while the runtime
-      // correctly applies these fields to the Y (price) axis — hence the cast.
-      (
-        state.chart as unknown as {
-          overrideYAxis?: (axis: Record<string, unknown>) => void;
-        }
-      )?.overrideYAxis?.({ paneId: "candle_pane", ...axis });
-    },
-    [state.chart, setSettings]
+  const zoomAnchors = useMemo(
+    () => CHART_ZOOM_ANCHORS.map((anchor) => ({ key: anchor, localeKey: anchor })),
+    []
   );
 
-  // Single owner of the chart's style state. Re-applies whenever the chart
-  // instance, the theme OR the settings change — the old one-shot
-  // `appliedChartRef` guard left the chart at stale styles in three cases:
-  // (a) settings changed after the first apply (no re-apply at all),
-  // (b) a theme toggle: setTheme merges the full built-in preset over the
-  //     current styles, permanently clobbering custom colors — settings are
-  //     the persisted source of truth, so they re-apply ON TOP of the new
-  //     theme preset, and
-  // (c) a late-mounted first consumer whose bootstrap ran with pre-hydration
-  //     defaults.
+  const applyPaneAxis = useCallback(
+    (axis: YAxisOverride) => {
+      // klinecharts v10: axis configuration moved off setPaneOptions to
+      // overrideYAxis. The runtime parameter is a YAxisOverride (the 10.1.0
+      // typings merely misname the parameter variable `xAxis`).
+      state.chart?.overrideYAxis?.(axis);
+    },
+    [state.chart]
+  );
+
+  const applyAxisPatch = useCallback(
+    (patch: Partial<Pick<KlinechartsUISettingsState,
+      "priceAxisType" | "yAxisPosition" | "yAxisInside" | "reverseCoordinate"
+    >>) => {
+      const current = store.get() ?? defaultSettings;
+      applyPaneAxis(buildPriceAxisOverride({ ...current, ...patch }));
+    },
+    [applyPaneAxis, store]
+  );
+
+  // Single owner of the chart's style and interaction state. Re-applies
+  // whenever the chart instance, theme, settings OR countdown period changes:
+  // theme preset rebasing can clobber custom styles, a fresh chart starts with
+  // library defaults, and the bar countdown formatter closes over the active
+  // period.
   const settingsJson = JSON.stringify(settings);
+  const periodKey = `${state.period.type}:${state.period.span}`;
   const lastAppliedRef = useRef<{
     chart: unknown;
     theme: string;
     json: string;
+    periodKey: string;
   } | null>(null);
   useEffect(() => {
     const chart = state.chart;
     if (!chart) return;
     const prev = lastAppliedRef.current;
     const themeChanged = !prev || prev.chart !== chart || prev.theme !== state.theme;
-    const settingsChanged = !prev || prev.json !== settingsJson;
-    if (!themeChanged && !settingsChanged) return;
-    lastAppliedRef.current = { chart, theme: state.theme, json: settingsJson };
+    const behaviorChanged =
+      !prev || prev.json !== settingsJson || prev.periodKey !== periodKey;
+    if (!themeChanged && !behaviorChanged) return;
+    lastAppliedRef.current = { chart, theme: state.theme, json: settingsJson, periodKey };
 
     // Rebase the preset only on theme change / fresh chart: re-applying the
     // theme on every settings change would clobber unrelated `styles`-prop
@@ -315,27 +327,20 @@ export function useKlinechartsUISettings(): UseKlinechartsUISettingsReturn {
     if (themeChanged) {
       chart.setStyles(state.theme);
     }
-    // Everything expressible as styles, in one call.
-    chart.setStyles(buildStyles(settings));
+    chart.setStyles(buildKlinechartsSettingsStyles(settings));
+    applyPaneAxis(buildPriceAxisOverride(settings));
 
-    // Sync axis settings via overrideYAxis (klinecharts v10: setPaneOptions no
-    // longer handles axis configuration).
-    const needsAxisOverride =
-      settings.reverseCoordinate ||
-      settings.priceAxisType !== "normal" ||
-      settings.yAxisPosition !== "right" ||
-      settings.yAxisInside;
-    if (needsAxisOverride) {
-      applyPaneAxis({
-        ...(settings.priceAxisType !== "normal" && { name: settings.priceAxisType }),
-        ...(settings.reverseCoordinate && { reverse: true }),
-        ...(settings.yAxisPosition !== "right" && { position: settings.yAxisPosition }),
-        ...(settings.yAxisInside && { inside: true }),
-      });
-    }
-    // settingsJson covers `settings`; buildStyles(settings) is derived.
+    const behavior = buildChartInteractionBehavior(settings);
+    chart.setScrollEnabled(behavior.scrollEnabled);
+    chart.setZoomEnabled(behavior.zoomEnabled);
+    chart.setZoomAnchor(behavior.zoomAnchor);
+    const dom = chart.getDom();
+    if (dom) dom.style.cursor = behavior.cursor;
+
+    applyBarCountdownFormatter(chart, settings.showBarCountdown, state.period);
+    // settingsJson covers `settings`; state.period is represented by periodKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.chart, state.theme, settingsJson, applyPaneAxis]);
+  }, [state.chart, state.theme, settingsJson, periodKey, applyPaneAxis]);
 
   const applyStyle = useCallback(
     (path: string, value: unknown) => {
@@ -349,9 +354,8 @@ export function useKlinechartsUISettings(): UseKlinechartsUISettingsReturn {
       current[parts[parts.length - 1]] = value;
       state.chart?.setStyles(styleObj);
     },
-    [state.chart, setSettings]
+    [state.chart]
   );
-
 
   const setCandleType = useCallback(
     (type: string) => {
@@ -435,34 +439,34 @@ export function useKlinechartsUISettings(): UseKlinechartsUISettingsReturn {
 
   const setPriceAxisType = useCallback(
     (type: PriceAxisType) => {
-      applyPaneAxis({ name: type });
+      applyAxisPatch({ priceAxisType: type });
       setSettings((s) => ({ ...s, priceAxisType: type }));
     },
-    [applyPaneAxis, setSettings]
+    [applyAxisPatch, setSettings]
   );
 
   const setYAxisPosition = useCallback(
     (position: YAxisPosition) => {
-      applyPaneAxis({ position });
+      applyAxisPatch({ yAxisPosition: position });
       setSettings((s) => ({ ...s, yAxisPosition: position }));
     },
-    [applyPaneAxis, setSettings]
+    [applyAxisPatch, setSettings]
   );
 
   const setYAxisInside = useCallback(
     (inside: boolean) => {
-      applyPaneAxis({ inside });
+      applyAxisPatch({ yAxisInside: inside });
       setSettings((s) => ({ ...s, yAxisInside: inside }));
     },
-    [applyPaneAxis, setSettings]
+    [applyAxisPatch, setSettings]
   );
 
   const setReverseCoordinate = useCallback(
     (reverse: boolean) => {
-      applyPaneAxis({ reverse });
+      applyAxisPatch({ reverseCoordinate: reverse });
       setSettings((s) => ({ ...s, reverseCoordinate: reverse }));
     },
-    [applyPaneAxis, setSettings]
+    [applyAxisPatch, setSettings]
   );
 
   const setShowGrid = useCallback(
@@ -484,9 +488,11 @@ export function useKlinechartsUISettings(): UseKlinechartsUISettingsReturn {
   const setShowCrosshair = useCallback(
     (show: boolean) => {
       applyStyle("crosshair.show", show);
+      const dom = state.chart?.getDom();
+      if (dom) dom.style.cursor = show ? "crosshair" : "default";
       setSettings((s) => ({ ...s, showCrosshair: show }));
     },
-    [applyStyle, setSettings]
+    [applyStyle, state.chart, setSettings]
   );
 
   const setShowCandleTooltip = useCallback(
@@ -516,21 +522,70 @@ export function useKlinechartsUISettings(): UseKlinechartsUISettingsReturn {
     [state.chart, setSettings]
   );
 
+  const setShowPriceAxisLabels = useCallback(
+    (show: boolean) => setSettings((s) => ({ ...s, showPriceAxisLabels: show })),
+    [setSettings]
+  );
+  const setShowTimeAxisLabels = useCallback(
+    (show: boolean) => setSettings((s) => ({ ...s, showTimeAxisLabels: show })),
+    [setSettings]
+  );
+  const setShowHorizontalGrid = useCallback(
+    (show: boolean) => setSettings((s) => ({ ...s, showHorizontalGrid: show })),
+    [setSettings]
+  );
+  const setShowVerticalGrid = useCallback(
+    (show: boolean) => setSettings((s) => ({ ...s, showVerticalGrid: show })),
+    [setSettings]
+  );
+  const setShowCrosshairHorizontalLine = useCallback(
+    (show: boolean) => setSettings((s) => ({ ...s, showCrosshairHorizontalLine: show })),
+    [setSettings]
+  );
+  const setShowCrosshairVerticalLine = useCallback(
+    (show: boolean) => setSettings((s) => ({ ...s, showCrosshairVerticalLine: show })),
+    [setSettings]
+  );
+  const setShowCrosshairPriceLabel = useCallback(
+    (show: boolean) => setSettings((s) => ({ ...s, showCrosshairPriceLabel: show })),
+    [setSettings]
+  );
+  const setShowCrosshairTimeLabel = useCallback(
+    (show: boolean) => setSettings((s) => ({ ...s, showCrosshairTimeLabel: show })),
+    [setSettings]
+  );
+  const setShowBarCountdown = useCallback(
+    (show: boolean) => setSettings((s) => ({ ...s, showBarCountdown: show })),
+    [setSettings]
+  );
+  const setScrollEnabled = useCallback(
+    (enabled: boolean) => setSettings((s) => ({ ...s, scrollEnabled: enabled })),
+    [setSettings]
+  );
+  const setZoomEnabled = useCallback(
+    (enabled: boolean) => setSettings((s) => ({ ...s, zoomEnabled: enabled })),
+    [setSettings]
+  );
+  const setZoomAnchor = useCallback(
+    (anchor: ChartZoomAnchor) => setSettings((s) => ({ ...s, zoomAnchor: anchor })),
+    [setSettings]
+  );
+
   const resetToDefaults = useCallback(() => {
-    setSettings(() => defaultSettings);
+    setSettings(() => ({ ...defaultSettings }));
     state.chart?.setStyles(state.theme);
-    // setStyles(theme) restores klinecharts' built-in lastValueMark.show:
-    // false, while defaultSettings.showIndicatorLastValue is true (the
-    // bootstrap effect above exists for the same reason). Re-apply the
-    // library default so the UI toggle and the chart stay in sync.
-    if (defaultSettings.showIndicatorLastValue) {
-      state.chart?.setStyles({
-        indicator: { lastValueMark: { show: true } },
-      });
+    state.chart?.setStyles(buildKlinechartsSettingsStyles(defaultSettings));
+    applyPaneAxis(buildPriceAxisOverride(defaultSettings));
+    if (state.chart) {
+      const behavior = buildChartInteractionBehavior(defaultSettings);
+      state.chart.setScrollEnabled(behavior.scrollEnabled);
+      state.chart.setZoomEnabled(behavior.zoomEnabled);
+      state.chart.setZoomAnchor(behavior.zoomAnchor);
+      const dom = state.chart.getDom();
+      if (dom) dom.style.cursor = behavior.cursor;
+      applyBarCountdownFormatter(state.chart, defaultSettings.showBarCountdown, state.period);
     }
-    // Reset axis options to defaults
-    applyPaneAxis({ name: "normal", reverse: false, position: "right", inside: false });
-  }, [state.chart, state.theme, applyPaneAxis, setSettings]);
+  }, [state.chart, state.theme, state.period, applyPaneAxis, setSettings]);
 
   return {
     ...settings,
@@ -539,6 +594,7 @@ export function useKlinechartsUISettings(): UseKlinechartsUISettingsReturn {
     yAxisPositions,
     compareRules,
     tooltipShowRules,
+    zoomAnchors,
     setCandleType,
     setCandleUpColor,
     setCandleDownColor,
@@ -558,6 +614,18 @@ export function useKlinechartsUISettings(): UseKlinechartsUISettingsReturn {
     setShowCandleTooltip,
     setShowIndicatorTooltip,
     setTooltipShowRule,
+    setShowPriceAxisLabels,
+    setShowTimeAxisLabels,
+    setShowHorizontalGrid,
+    setShowVerticalGrid,
+    setShowCrosshairHorizontalLine,
+    setShowCrosshairVerticalLine,
+    setShowCrosshairPriceLabel,
+    setShowCrosshairTimeLabel,
+    setShowBarCountdown,
+    setScrollEnabled,
+    setZoomEnabled,
+    setZoomAnchor,
     resetToDefaults,
   };
 }

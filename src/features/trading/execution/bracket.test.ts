@@ -47,6 +47,31 @@ describe("chart paper bracket payload mapping", () => {
     expect(plan?.exits).toEqual([]);
   });
 
+  it("maps a limit-entry ticket to a resting limit parent while preserving bracket exits", () => {
+    const { plan, issues } = buildPaperBracketOrderPlan({
+      symbol: "btcusdt",
+      direction: "long",
+      quantity: 0.5,
+      entryPrice: 95,
+      entryType: "limit",
+      entryPostOnly: true,
+      stopLoss: 90,
+      takeProfit: 105,
+      ocoGroupId: "limit-bracket",
+    });
+    expect(issues).toEqual([]);
+    expect(plan?.entry).toEqual({
+      type: "limit",
+      symbol: "BTCUSDT",
+      side: "buy",
+      quantity: 0.5,
+      limitPrice: 95,
+      postOnly: true,
+    });
+    expect(plan?.exits).toHaveLength(2);
+    expect(plan?.exits.every((order) => order.reduceOnly && order.ocoGroupId === "limit-bracket")).toBe(true);
+  });
+
   it("rejects missing symbols and non-positive numeric payload fields", () => {
     const issues = validatePaperBracketTicket({
       symbol: " ",

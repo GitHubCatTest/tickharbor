@@ -1,5 +1,6 @@
 import { cn, formatPrice } from "@/lib/utils";
-import type { PaperTrade } from "@/features/trading/engine";
+import { useChartT } from "@/features/chart/hooks/use-chart-t";
+import type { ExecutionTradeSnapshot } from "@/features/trading/execution";
 import {
   formatDateTime,
   formatMoney,
@@ -11,34 +12,40 @@ export function PaperTradesTable({
   trades,
   className,
 }: {
-  trades: readonly PaperTrade[];
+  trades: readonly ExecutionTradeSnapshot[];
   className?: string;
 }) {
+  const { t } = useChartT();
   if (trades.length === 0) {
     return (
       <div className="flex h-32 flex-col items-center justify-center gap-1 px-4 text-center">
-        <p className="text-sm font-medium">No fills yet</p>
+        <p className="text-sm font-medium">{t("paper.trades.emptyTitle")}</p>
         <p className="text-xs text-muted-foreground">
-          Execution price, fees, position effect, and realized PnL are recorded here.
+          {t("paper.trades.emptyDescription")}
         </p>
       </div>
     );
   }
 
   return (
-    <div className={cn("overflow-x-auto", className)}>
-      <table className="w-full min-w-[620px] border-collapse text-xs">
-        <caption className="sr-only">Paper trading fill history</caption>
+    <div
+      tabIndex={0}
+      role="group"
+      aria-label={t("paper.trades.caption")}
+      className={cn("overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", className)}
+    >
+      <table className="w-full min-w-[680px] border-collapse text-xs">
+        <caption className="sr-only">{t("paper.trades.caption")}</caption>
         <thead>
           <tr className="border-b border-border text-left text-[10px] uppercase tracking-wide text-muted-foreground">
-            <th scope="col" className="px-3 py-2 font-medium">Time</th>
-            <th scope="col" className="px-2 py-2 font-medium">Symbol</th>
-            <th scope="col" className="px-2 py-2 font-medium">Side</th>
-            <th scope="col" className="px-2 py-2 font-medium">Effect</th>
-            <th scope="col" className="px-2 py-2 text-right font-medium">Qty</th>
-            <th scope="col" className="px-2 py-2 text-right font-medium">Price</th>
-            <th scope="col" className="px-2 py-2 text-right font-medium">Fee</th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">Realized</th>
+            <th scope="col" className="px-3 py-2 font-medium">{t("paper.trades.time")}</th>
+            <th scope="col" className="px-2 py-2 font-medium">{t("paper.trades.symbol")}</th>
+            <th scope="col" className="px-2 py-2 font-medium">{t("paper.trades.side")}</th>
+            <th scope="col" className="px-2 py-2 font-medium">{t("paper.trades.effect")}</th>
+            <th scope="col" className="px-2 py-2 text-right font-medium">{t("paper.trades.quantity")}</th>
+            <th scope="col" className="px-2 py-2 text-right font-medium">{t("paper.trades.price")}</th>
+            <th scope="col" className="px-2 py-2 text-right font-medium">{t("paper.trades.fee")}</th>
+            <th scope="col" className="px-3 py-2 text-right font-medium">{t("paper.trades.realized")}</th>
           </tr>
         </thead>
         <tbody>
@@ -54,10 +61,10 @@ export function PaperTradesTable({
                   trade.side === "buy" ? "text-bull" : "text-bear",
                 )}
               >
-                {trade.side}
+                {t(`paper.sides.${trade.side}`)}
               </td>
               <td className="px-2 py-2 capitalize text-muted-foreground">
-                {trade.positionEffect}
+                {t(`paper.trades.effects.${trade.positionEffect}`)}
               </td>
               <td className="px-2 py-2 text-right font-mono tabular-nums">
                 {formatQuantity(trade.quantity)}

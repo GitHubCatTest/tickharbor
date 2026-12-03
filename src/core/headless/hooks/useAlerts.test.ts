@@ -67,6 +67,7 @@ describe("alert status and frequency", () => {
     expect(isValidAlertCondition("crossing_up")).toBe(true);
     expect(isValidAlertCondition("up")).toBe(false);
     expect(isValidAlertFrequency("once")).toBe(true);
+    expect(isValidAlertFrequency("once_per_bar")).toBe(true);
     expect(isValidAlertFrequency("always")).toBe(false);
     expect(isValidAlertTarget({ type: "price" })).toBe(true);
     expect(
@@ -257,16 +258,17 @@ describe("expiration status", () => {
 describe("renderAlertMessage", () => {
   it("renders the supported vocabulary deterministically", () => {
     expect(renderAlertMessage(
-      "{{ticker}} close={{close}} value={{value}} figure={{figure}} time={{time}}",
+      "{{ticker}} close={{close}} value={{value}} figure={{figure}} comparison={{comparison}} time={{time}}",
       {
         ticker: "BTCUSDT",
         close: 1234.5,
         value: 71.23456,
         figure: 72.2,
+        comparison: 70.125,
         time: 0,
         precision: 2,
       },
-    )).toBe("BTCUSDT close=1234.5 value=71.23 figure=72.2 time=1970-01-01T00:00:00.000Z");
+    )).toBe("BTCUSDT close=1234.5 value=71.23 figure=72.2 comparison=70.13 time=1970-01-01T00:00:00.000Z");
   });
 
   it("uses empty strings for missing values and leaves unsupported placeholders literal", () => {
@@ -310,11 +312,29 @@ describe("aggregated alert notifications", () => {
     expect(isValidAlertNotificationEntry({ ...created, kind: "other" })).toBe(false);
     expect(isValidAlertNotificationEntry({ ...created, timestamp: Number.NaN })).toBe(false);
     expect(isValidAlertNotificationEntry({ ...created, alertId: undefined })).toBe(false);
+    expect(isValidAlertNotificationEntry({ ...created, readAt: 20 })).toBe(true);
+    expect(isValidAlertNotificationEntry({ ...created, readAt: Number.NaN })).toBe(false);
     expect(isValidAlertNotificationEntry({ ...created, extra: true })).toBe(false);
   });
 });
 
 describe("bar-close duplicate suppression", () => {
+  it("suppresses opposite-direction repeats in once-per-bar mode but not plain repeating mode", () => {
+    const trigger = {
+      timestamp: 10,
+      value: 101,
+      barTimestamp: 1000,
+      direction: "up" as const,
+    };
+    const oncePerBar = applyAlertTrigger(alert({ frequency: "once_per_bar" }), trigger);
+    expect(oncePerBar.triggered).toBe(false);
+    expect(isDuplicateAlertTrigger(oncePerBar, { ...trigger, direction: "down" })).toBe(true);
+
+    const repeating = applyAlertTrigger(alert({ frequency: "repeating" }), trigger);
+    expect(isDuplicateAlertTrigger(repeating, { ...trigger, direction: "down" })).toBe(false);
+    expect(isDuplicateAlertTrigger(repeating, trigger)).toBe(true);
+  });
+
   it("suppresses any second trigger on the same bar regardless of direction", () => {
     const fired = applyAlertTrigger(alert({ evaluation: "bar_close", frequency: "repeating" }), {
       timestamp: 10,

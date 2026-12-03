@@ -2,19 +2,31 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_VISIBLE_SCREENER_COLUMNS,
   buildScreenerCsv,
+  clampScreenerColumnWidth,
+  createDefaultScreenerColumnLayout,
   escapeCsvCell,
   filterScreenerRows,
   formatCsvNumber,
+  moveScreenerColumn,
+  nextScreenerSort,
+  normalizeScreenerColumnLayout,
   normalizeScreenerRefreshMs,
+  normalizeScreenerSort,
   normalizeVisibleScreenerColumns,
+  orderedScreenerColumns,
   pruneScreenerRowSelection,
   rangeScreenerRowSelection,
+  reorderScreenerColumn,
+  resizeScreenerColumn,
+  screenerColumnWidth,
   screenerCsvFilename,
   sortScreenerRows,
   squarifiedTreemap,
   toggleScreenerColumn,
+  toggleScreenerColumnLayout,
   toggleScreenerRowSelection,
   topRowsByVolume,
+  visibleScreenerColumns,
 } from "./screener-utils";
 import type { ScreenerTicker } from "./types";
 
@@ -145,6 +157,158 @@ describe("screener column visibility", () => {
     expect(toggleScreenerColumn(withoutHigh, "high")).toEqual(
       DEFAULT_VISIBLE_SCREENER_COLUMNS,
     );
+  });
+});
+
+
+describe("screener column layout", () => {
+  it("creates a default layout with compact columns visible in canonical order", () => {
+    const layout = createDefaultScreenerColumnLayout();
+    expect(visibleScreenerColumns(layout).map((column) => column.key)).toEqual(
+      DEFAULT_VISIBLE_SCREENER_COLUMNS,
+    );
+    expect(layout.hidden).not.toContain("symbol");
+    expect(orderedScreenerColumns(layout).map((column) => column.key)).toContain(
+      "volatilityProxy",
+    );
+  });
+
+  it("migrates legacy visible-column arrays without losing hidden columns", () => {
+    const layout = normalizeScreenerColumnLayout(["price", "change", "low", "invalid"]);
+    expect(visibleScreenerColumns(layout).map((column) => column.key)).toEqual([
+      "symbol",
+      "price",
+      "change",
+      "low",
+    ]);
+    expect(layout.order).toContain("volumeValue");
+    expect(layout.hidden).toContain("volumeValue");
+    expect(layout.order.indexOf("high")).toBeLessThan(layout.order.indexOf("low"));
+  });
+
+  it("uses default visibility for partial layout objects that omit visibility", () => {
+    const layout = normalizeScreenerColumnLayout({ widths: { price: 120 } });
+    expect(visibleScreenerColumns(layout).map((column) => column.key)).toEqual(
+      DEFAULT_VISIBLE_SCREENER_COLUMNS,
+    );
+    expect(screenerColumnWidth(layout, "price")).toBe(120);
+  });
+
+  it("normalizes persisted order, visibility, duplicates, and widths", () => {
+    const layout = normalizeScreenerColumnLayout({
+      order: ["volumeValue", "price", "symbol", "price"],
+      hidden: ["low", "symbol", "bogus"],
+      widths: {
+        price: 10,
+        volumeValue: 999,
+        symbol: 144.4,
+        bogus: 100,
+      },
+    });
+    expect(layout.order.slice(0, 3)).toEqual(["volumeValue", "price", "symbol"]);
+    expect(new Set(layout.order).size).toBe(layout.order.length);
+    expect(layout.hidden).toEqual(["low"]);
+    expect(screenerColumnWidth(layout, "price")).toBe(64);
+    expect(screenerColumnWidth(layout, "volumeValue")).toBe(190);
+    expect(screenerColumnWidth(layout, "symbol")).toBe(144);
+  });
+
+  it("toggles optional columns while keeping their prior order position", () => {
+    const initial = moveScreenerColumn(createDefaultScreenerColumnLayout(), "volume", 1);
+    const shown = toggleScreenerColumnLayout(initial, "volume");
+    expect(visibleScreenerColumns(shown).map((column) => column.key)).toContain("volume");
+    const hidden = toggleScreenerColumnLayout(shown, "volume");
+    expect(visibleScreenerColumns(hidden).map((column) => column.key)).not.toContain("volume");
+    expect(hidden.order).toEqual(initial.order);
+    expect(toggleScreenerColumnLayout(hidden, "symbol").hidden).toEqual(hidden.hidden);
+  });
+
+  it("moves and reorders columns deterministically", () => {
+    const initial = createDefaultScreenerColumnLayout();
+    expect(moveScreenerColumn(initial, "change", -1).order.slice(0, 3)).toEqual([
+      "symbol",
+      "change",
+      "price",
+    ]);
+    expect(reorderScreenerColumn(initial, "low", "price", "before").order.slice(0, 3)).toEqual([
+      "symbol",
+      "low",
+      "price",
+    ]);
+    expect(reorderScreenerColumn(initial, "symbol", "price", "after").order.slice(0, 3)).toEqual([
+      "price",
+      "symbol",
+      "change",
+    ]);
+  });
+
+  it("moves visible columns past hidden columns in one keyboard step", () => {
+    const initial = createDefaultScreenerColumnLayout();
+    const moved = moveScreenerColumn(initial, "volumeValue", 1);
+    expect(visibleScreenerColumns(moved).map((column) => column.key)).toEqual([
+      "symbol",
+      "price",
+      "change",
+      "high",
+      "volumeValue",
+      "low",
+    ]);
+  });
+
+  it("clamps resized columns to their column-specific bounds", () => {
+    const layout = resizeScreenerColumn(createDefaultScreenerColumnLayout(), "symbol", 999);
+    expect(screenerColumnWidth(layout, "symbol")).toBe(320);
+    expect(clampScreenerColumnWidth("change", 1)).toBe(60);
+    expect(clampScreenerColumnWidth("change", Number.NaN)).toBe(76);
+  });
+});
+
+describe("screener sort state", () => {
+  it("normalizes persisted sort state and falls back to turnover descending", () => {
+    expect(normalizeScreenerSort({ key: "price", direction: "asc" })).toEqual({
+      key: "price",
+      direction: "asc",
+    });
+    expect(normalizeScreenerSort({ key: "bogus", direction: "asc" })).toEqual({
+      key: "volumeValue",
+      direction: "desc",
+    });
+    expect(normalizeScreenerSort({ key: "price", direction: "sideways" })).toEqual({
+      key: "volumeValue",
+      direction: "desc",
+    });
+    expect(normalizeScreenerSort(null)).toEqual({
+      key: "volumeValue",
+      direction: "desc",
+    });
+  });
+
+  it("toggles the active column and chooses natural defaults for a new column", () => {
+    expect(nextScreenerSort({ key: "price", direction: "desc" }, "price")).toEqual({
+      key: "price",
+      direction: "asc",
+    });
+    expect(nextScreenerSort({ key: "price", direction: "asc" }, "source")).toEqual({
+      key: "source",
+      direction: "asc",
+    });
+    expect(nextScreenerSort({ key: "price", direction: "asc" }, "volume")).toEqual({
+      key: "volume",
+      direction: "desc",
+    });
+  });
+
+  it("keeps same-ticker venue rows distinct and deterministic on numeric ties", () => {
+    const tied = [
+      row({ ticker: "AAAUSDT", source: "okx", exchange: "OKX", changePercent: 2 }),
+      row({ ticker: "AAAUSDT", source: "binance", exchange: "Binance", changePercent: 2 }),
+    ];
+    for (const direction of ["asc", "desc"] as const) {
+      expect(sortScreenerRows(tied, { key: "change", direction }).map((r) => r.id)).toEqual([
+        "binance:AAAUSDT",
+        "okx:AAAUSDT",
+      ]);
+    }
   });
 });
 

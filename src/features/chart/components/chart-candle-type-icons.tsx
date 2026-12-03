@@ -7,6 +7,14 @@ export type CandleTypeKey =
   | "candle_down_stroke"
   | "ohlc"
   | "area"
+  | "line"
+  | "line_with_markers"
+  | "step_line"
+  | "baseline"
+  | "columns"
+  | "high_low"
+  | "hlc_bars"
+  | "hlc_area"
   | "heikin_ashi"
   | "renko"
   | "line_break"
@@ -155,6 +163,122 @@ function AreaIcon({ className }: IconProps) {
   );
 }
 
+/** Close-price line. */
+function LineIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path
+        d="M1.5 11.5 L4.5 8 L7.5 9.5 L10.5 5 L14.5 6.5"
+        stroke={up}
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </IconFrame>
+  );
+}
+
+/** Close-price line with a marker at every bar. */
+function LineWithMarkersIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path
+        d="M2 11.5 L5 8 L8 9.5 L11 5 L14 6.5"
+        stroke={up}
+        strokeWidth="1.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {[
+        [2, 11.5],
+        [5, 8],
+        [8, 9.5],
+        [11, 5],
+        [14, 6.5],
+      ].map(([cx, cy]) => (
+        <circle key={`${cx}:${cy}`} cx={cx} cy={cy} r="1.25" fill={up} />
+      ))}
+    </IconFrame>
+  );
+}
+
+/** Step line — horizontal holds with vertical transitions. */
+function StepLineIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path
+        d="M1.5 11 H5 V8 H8.5 V10 H12 V5.5 H14.5"
+        stroke={up}
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </IconFrame>
+  );
+}
+
+/** Baseline chart with opposing fills above and below a reference level. */
+function BaselineIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="M1.5 8 H14.5" stroke="var(--chart-icon-neutral, #76808F)" strokeWidth="1" strokeDasharray="2 1.5" />
+      <path d="M2 8 L4.5 4.5 L7 6 L9 8 Z" fill={up} opacity="0.28" />
+      <path d="M9 8 L11.5 11.5 L14 10 L14.5 8 Z" fill={down} opacity="0.28" />
+      <path
+        d="M2 8 L4.5 4.5 L7 6 L9 8 L11.5 11.5 L14 10 L14.5 8"
+        stroke={up}
+        strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+    </IconFrame>
+  );
+}
+
+/** Close-value columns rising from the bottom of the scale. */
+function ColumnsIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <rect x="2" y="8" width="2.7" height="6.5" fill={up} />
+      <rect x="6.65" y="5" width="2.7" height="9.5" fill={up} />
+      <rect x="11.3" y="7" width="2.7" height="7.5" fill={down} />
+    </IconFrame>
+  );
+}
+
+/** High-low range columns. */
+function HighLowIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <rect x="2.5" y="4" width="3" height="8" fill={down} opacity="0.85" />
+      <rect x="10.5" y="2.5" width="3" height="10" fill={up} opacity="0.85" />
+    </IconFrame>
+  );
+}
+
+/** HLC bars — range with only a right-facing close tick. */
+function HlcBarsIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <Wick x={4.5} y1={2} y2={14} color={down} />
+      <line x1={4.5} y1={10.25} x2={7} y2={10.25} stroke={down} strokeWidth={wick} strokeLinecap="round" />
+      <Wick x={11.5} y1={2.5} y2={13.5} color={up} />
+      <line x1={11.5} y1={7.5} x2={14} y2={7.5} stroke={up} strokeWidth={wick} strokeLinecap="round" />
+    </IconFrame>
+  );
+}
+
+/** HLC area — high/low band with close line. */
+function HlcAreaIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="M1.5 7 L5 4 L8 5.5 L11.5 3 L14.5 4.5 L14.5 10 L11.5 12.5 L8 11 L5 12.5 L1.5 10.5 Z" fill={up} opacity="0.18" />
+      <path d="M1.5 7 L5 4 L8 5.5 L11.5 3 L14.5 4.5" stroke={up} strokeWidth="0.9" />
+      <path d="M1.5 10.5 L5 12.5 L8 11 L11.5 12.5 L14.5 10" stroke={down} strokeWidth="0.9" />
+      <path d="M1.5 8.8 L5 8.2 L8 8.7 L11.5 7.4 L14.5 7.8" stroke="var(--chart-icon-line, #1677FF)" strokeWidth="1.15" strokeLinecap="round" />
+    </IconFrame>
+  );
+}
+
 /** Heikin Ashi — smoothed filled bodies with even wicks. */
 function HeikinAshiIcon({ className }: IconProps) {
   return (
@@ -230,6 +354,14 @@ const ICONS: Record<CandleTypeKey, React.ComponentType<IconProps>> = {
   candle_down_stroke: CandleDownStrokeIcon,
   ohlc: OhlcIcon,
   area: AreaIcon,
+  line: LineIcon,
+  line_with_markers: LineWithMarkersIcon,
+  step_line: StepLineIcon,
+  baseline: BaselineIcon,
+  columns: ColumnsIcon,
+  high_low: HighLowIcon,
+  hlc_bars: HlcBarsIcon,
+  hlc_area: HlcAreaIcon,
   heikin_ashi: HeikinAshiIcon,
   renko: RenkoIcon,
   line_break: LineBreakIcon,

@@ -1,4 +1,12 @@
 {
+  "pwa": {
+    "offline_title": "您当前处于离线状态",
+    "offline_body": "应用正在以缓存的外壳运行。实时行情数据不可用——任何仍显示的价格均为过期数据，不应作为依据。",
+    "update_available_title": "TickHarbor 有新版本可用",
+    "update_available_body": "重新加载即可更新。此页面将刷新到新版本。",
+    "reload": "重新加载",
+    "dismiss": "稍后"
+  },
   "save": "保存",
   "cancel": "取消",
   "edit": "编辑",

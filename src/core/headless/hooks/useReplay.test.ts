@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   clampReplayIndex,
+  replayAdvanceStep,
   replayBarsPerTick,
+  replayStartWouldLoseData,
   replayTickIntervalMs,
 } from "./useReplay";
 
@@ -37,5 +39,71 @@ describe("playback tick math", () => {
     expect(replayBarsPerTick(Number.NaN)).toBe(1);
     expect(replayBarsPerTick(0)).toBe(1);
     expect(replayTickIntervalMs(Number.NEGATIVE_INFINITY)).toBe(1000);
+  });
+});
+
+describe("replayAdvanceStep", () => {
+  it("advances within the buffer without reaching the end", () => {
+    expect(replayAdvanceStep(3, 1, 10)).toEqual({
+      nextIndex: 4,
+      reachedEnd: false,
+      noOp: false,
+    });
+  });
+
+  it("clamps grouped ticks at the buffer end and flags completion", () => {
+    expect(replayAdvanceStep(8, 5, 10)).toEqual({
+      nextIndex: 10,
+      reachedEnd: true,
+      noOp: false,
+    });
+  });
+
+  it("is a completed no-op once the index is at or past the end", () => {
+    expect(replayAdvanceStep(10, 1, 10)).toEqual({
+      nextIndex: 10,
+      reachedEnd: true,
+      noOp: true,
+    });
+    expect(replayAdvanceStep(12, 1, 10).noOp).toBe(true);
+  });
+
+  it("treats an empty buffer as already finished", () => {
+    expect(replayAdvanceStep(0, 1, 0)).toEqual({
+      nextIndex: 0,
+      reachedEnd: true,
+      noOp: true,
+    });
+  });
+
+  it("normalizes non-finite counts to a single bar step", () => {
+    expect(replayAdvanceStep(3, Number.NaN, 10).nextIndex).toBe(4);
+    expect(replayAdvanceStep(3, 0, 10).nextIndex).toBe(4);
+    expect(replayAdvanceStep(3, 2.9, 10).nextIndex).toBe(5);
+  });
+
+  it("clamps out-of-range current indexes before stepping", () => {
+    expect(replayAdvanceStep(-5, 1, 10).nextIndex).toBe(1);
+    expect(replayAdvanceStep(Number.NaN, 1, 10).nextIndex).toBe(1);
+  });
+});
+
+describe("replayStartWouldLoseData", () => {
+  it("allows starting when no session is active", () => {
+    expect(replayStartWouldLoseData(false, 100, 40)).toBe(false);
+  });
+
+  it("blocks restarting mid-playback to protect the unplayed tail", () => {
+    expect(replayStartWouldLoseData(true, 100, 40)).toBe(true);
+    expect(replayStartWouldLoseData(true, 100, 0)).toBe(true);
+  });
+
+  it("allows restarting a session that ran to completion", () => {
+    expect(replayStartWouldLoseData(true, 100, 100)).toBe(false);
+    expect(replayStartWouldLoseData(true, 100, 120)).toBe(false);
+  });
+
+  it("blocks restarting when the buffer was never populated", () => {
+    expect(replayStartWouldLoseData(true, 0, 0)).toBe(true);
   });
 });

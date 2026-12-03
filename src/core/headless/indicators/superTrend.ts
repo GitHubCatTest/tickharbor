@@ -1,9 +1,11 @@
 import type { IndicatorTemplate, KLineData, Indicator } from "klinecharts";
 import TA from "../utils/TA";
+import { isPositiveFiniteNumber, isPositiveInteger, nullResult } from "./indicatorUtils";
 
 const superTrend: IndicatorTemplate = {
   name: "SuperTrend",
   shortName: "SuperTrend",
+  series: "price",
   calcParams: [10, 3],
   figures: [
     { key: "up", title: "Up: ", type: "line" },
@@ -12,6 +14,9 @@ const superTrend: IndicatorTemplate = {
   calc: (dataList: KLineData[], indicator: Indicator) => {
     const period = indicator.calcParams[0] as number;
     const factor = indicator.calcParams[1] as number;
+    if (!isPositiveInteger(period) || !isPositiveFiniteNumber(factor)) {
+      return nullResult(dataList.length, ["up", "down"]);
+    }
 
     const highs = dataList.map((d) => d.high);
     const lows = dataList.map((d) => d.low);

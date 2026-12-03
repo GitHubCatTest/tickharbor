@@ -13,7 +13,7 @@ export interface StorageAdapter {
 }
 
 /**
- * Which slices of the provider store are persisted. Defaults to all four.
+ * Which slices of the provider store are persisted. Defaults to all supported slices.
  *
  * - `"alerts"` — the price-alert list (`state.alerts`, including each alert's
  *   `triggered` flag and `extendData`).
@@ -22,6 +22,8 @@ export interface StorageAdapter {
  * - `"indicators"` — the active main/sub indicator lists, their pane ids,
  *   custom Y-axis bindings, and visibility overrides.
  * - `"notifications"` — the aggregated in-app alert-notification history.
+ * - `"compare"` — the declarative compare-series list for the active
+ *   symbol/period (runtime anchors, tapes and subscriptions are never stored).
  * - `"layouts"` — saved chart layouts managed by `useLayoutManager`. Layouts
  *   need more than one key, so unlike the slices above they do not use
  *   `key("layouts")` directly: the index lives at
@@ -33,6 +35,7 @@ export type StorageNamespace =
   | "notifications"
   | "settings"
   | "indicators"
+  | "compare"
   | "layouts";
 
 export const DEFAULT_STORAGE_NAMESPACES: readonly StorageNamespace[] = [
@@ -40,6 +43,7 @@ export const DEFAULT_STORAGE_NAMESPACES: readonly StorageNamespace[] = [
   "notifications",
   "settings",
   "indicators",
+  "compare",
   "layouts",
 ];
 
@@ -59,7 +63,7 @@ export interface StorageOptions {
   adapter?: StorageAdapter;
   /** Key prefix. Default `"rkui:"`. */
   keyPrefix?: string;
-  /** Which namespaces to persist. Default: all four. */
+  /** Which namespaces to persist. Default: all supported namespaces. */
   namespaces?: readonly StorageNamespace[];
 }
 

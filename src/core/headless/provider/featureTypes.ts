@@ -22,8 +22,12 @@ export type AlertCondition =
   | "entering_channel"
   | "leaving_channel";
 
-/** How often an alert may fire. `"once"` is the backwards-compatible default. */
-export type AlertFrequency = "once" | "repeating";
+/**
+ * How often an alert may fire. `"once"` is the backwards-compatible default.
+ * `"once_per_bar"` remains armed like a repeating alert but suppresses every
+ * additional crossing observed on the same chart bar, regardless of direction.
+ */
+export type AlertFrequency = "once" | "once_per_bar" | "repeating";
 
 /**
  * When an alert is evaluated. `"intrabar"` is the backwards-compatible default
@@ -124,6 +128,20 @@ export type AlertTarget =
       overlayId: string;
     };
 
+/**
+ * Optional dynamic series compared with the observed target. Omitting this
+ * field preserves the legacy fixed numeric `price` threshold. The initial
+ * browser-local implementation supports an indicator figure because the chart
+ * already exposes aligned figure values for every loaded bar.
+ */
+export type AlertComparison = {
+  type: "indicator";
+  /** Indicator id as registered with klinecharts (or a bare indicator name). */
+  indicatorId: string;
+  /** Figure key whose value supplies the moving comparison level. */
+  figureKey: string;
+};
+
 export interface Alert {
   id: string;
   /**
@@ -143,6 +161,13 @@ export interface Alert {
    * for candle-derived percentage-move/volume observations.
    */
   target?: AlertTarget;
+  /**
+   * Optional moving comparison series. When present, `price` remains only the
+   * finite backwards-compatible display/ordering value and is not the level
+   * used by crossing/edge evaluation. Dynamic comparisons are intentionally
+   * disallowed for channel conditions and drawing targets.
+   */
+  comparison?: AlertComparison;
   /** Inclusive lower/upper bounds required by entering/leaving-channel alerts. */
   channel?: AlertChannel;
   /**
@@ -200,7 +225,9 @@ export function isAlertEnabled(alert: Alert): boolean {
 
 /** Frequency with backwards-compatible defaulting for persisted alerts. */
 export function getAlertFrequency(alert: Alert): AlertFrequency {
-  return alert.frequency === "repeating" ? "repeating" : "once";
+  return alert.frequency === "repeating" || alert.frequency === "once_per_bar"
+    ? alert.frequency
+    : "once";
 }
 
 /** Evaluation granularity with backwards-compatible defaulting. */
@@ -247,7 +274,20 @@ export function isValidAlertChannel(value: unknown): value is AlertChannel {
 
 /** Runtime guard for alert frequency values. */
 export function isValidAlertFrequency(value: unknown): value is AlertFrequency {
-  return value === "once" || value === "repeating";
+  return value === "once" || value === "once_per_bar" || value === "repeating";
+}
+
+/** Runtime guard for dynamic comparison series. */
+export function isValidAlertComparison(value: unknown): value is AlertComparison {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value).sort();
+  if (keys.join("\0") !== ["figureKey", "indicatorId", "type"].join("\0")) return false;
+  const comparison = value as Partial<AlertComparison>;
+  return (
+    comparison.type === "indicator" &&
+    isBoundedTargetText(comparison.indicatorId) &&
+    isBoundedTargetText(comparison.figureKey)
+  );
 }
 
 /** Runtime guard for evaluation granularity values. */
@@ -332,6 +372,7 @@ export interface AlertSpecValidationInput {
   condition?: unknown;
   frequency?: unknown;
   target?: unknown;
+  comparison?: unknown;
   channel?: unknown;
   evaluation?: unknown;
   expiresAt?: unknown;
@@ -371,6 +412,9 @@ export function validateAlertSpec(input: AlertSpecValidationInput): string[] {
   if (input.target !== undefined && !isValidAlertTarget(input.target)) {
     errors.push("target_invalid");
   }
+  if (input.comparison !== undefined && !isValidAlertComparison(input.comparison)) {
+    errors.push("comparison_invalid");
+  }
   if (
     input.evaluation !== undefined &&
     !isValidAlertEvaluationGranularity(input.evaluation)
@@ -397,6 +441,19 @@ export function validateAlertSpec(input: AlertSpecValidationInput): string[] {
     // Rejecting an unused channel is deliberate: otherwise an import could
     // look like a channel alert while behaving as a single-threshold alert.
     errors.push("channel_unexpected");
+  }
+
+  if (input.comparison !== undefined) {
+    if (channelCondition) {
+      // A channel is already a two-sided dynamic range; combining it with a
+      // moving comparison would make the persisted definition ambiguous.
+      errors.push("comparison_unexpected");
+    }
+    if (target?.type === "drawing") {
+      // A drawing target already means "price versus this moving drawing"; a
+      // second moving comparison cannot be represented honestly.
+      errors.push("comparison_target_invalid");
+    }
   }
 
   if (
@@ -477,9 +534,16 @@ export function isDuplicateAlertTrigger(
   if (trigger.barTimestamp === undefined) return false;
   if (alert.lastTriggerBarTimestamp !== trigger.barTimestamp) return false;
   // Bar-close granularity means one evaluation opportunity per bar, regardless
-  // of direction. Intrabar keeps the historical directional signature so a real
-  // opposite-direction crossing inside the same forming bar can still fire.
-  if (getAlertEvaluationGranularity(alert) === "bar_close") return true;
+  // of direction. The explicit once-per-bar frequency applies the same cap to
+  // intrabar evaluation. Plain repeating intrabar alerts keep the historical
+  // directional signature so a real opposite-direction crossing inside the
+  // same forming bar can still fire.
+  if (
+    getAlertEvaluationGranularity(alert) === "bar_close" ||
+    getAlertFrequency(alert) === "once_per_bar"
+  ) {
+    return true;
+  }
   return (
     trigger.direction !== undefined &&
     alert.lastTriggerDirection === trigger.direction
@@ -499,11 +563,13 @@ export interface AlertPlaceholderContext {
   value?: number | null;
   /** Observed indicator figure value. */
   figure?: number | null;
+  /** Observed dynamic-comparison value. */
+  comparison?: number | null;
   /** Symbol/display precision used for numeric placeholders. */
   precision?: number | null;
 }
 
-const ALERT_PLACEHOLDER_RE = /\{\{\s*(ticker|close|time|value|figure)\s*\}\}/gi;
+const ALERT_PLACEHOLDER_RE = /\{\{\s*(ticker|close|time|value|figure|comparison)\s*\}\}/gi;
 
 function formatPlaceholderNumber(value: number, precision: number | null | undefined): string {
   if (!Number.isFinite(value)) return "";
@@ -535,6 +601,9 @@ export function renderAlertMessage(
     if (name === "figure") {
       return formatPlaceholderNumber(context.figure ?? Number.NaN, context.precision);
     }
+    if (name === "comparison") {
+      return formatPlaceholderNumber(context.comparison ?? Number.NaN, context.precision);
+    }
     const time = context.time;
     if (typeof time !== "number" || !Number.isFinite(time)) return "";
     const date = new Date(time);
@@ -558,6 +627,12 @@ export interface AlertNotificationEntry {
   value?: number;
   barTimestamp?: number;
   direction?: AlertTriggerDirection;
+  /**
+   * Wall-clock time when the user marked the entry read. Omitted means unread;
+   * optional so notification histories written before status management remain
+   * valid without migration.
+   */
+  readAt?: number;
 }
 
 const MAX_ALERT_NOTIFICATION_TEXT_CHARS = 500;
@@ -585,6 +660,7 @@ export function isValidAlertNotificationEntry(
     "value",
     "barTimestamp",
     "direction",
+    "readAt",
   ]);
   if (Object.keys(value).some((key) => !allowedKeys.has(key))) return false;
   const entry = value as Partial<AlertNotificationEntry>;
@@ -609,6 +685,10 @@ export function isValidAlertNotificationEntry(
   if (
     entry.barTimestamp !== undefined &&
     (typeof entry.barTimestamp !== "number" || !Number.isFinite(entry.barTimestamp))
+  ) return false;
+  if (
+    entry.readAt !== undefined &&
+    (typeof entry.readAt !== "number" || !Number.isFinite(entry.readAt) || entry.readAt < 0)
   ) return false;
   return entry.direction === undefined || entry.direction === "up" || entry.direction === "down";
 }
@@ -690,6 +770,10 @@ export interface AlertOverlayLineSpec {
 export function getAlertOverlayLines(alert: Alert): AlertOverlayLineSpec[] {
   const target = alert.target ?? { type: "price" as const };
   if (target.type === "candle" || target.type === "drawing") return [];
+  // A dynamic comparison has no fixed price-axis level. Drawing `price` here
+  // would be especially misleading because that legacy field is only retained
+  // for finite backwards-compatible ordering/display.
+  if (alert.comparison !== undefined) return [];
   if (isAlertChannelCondition(alert.condition)) {
     if (!isValidAlertChannel(alert.channel)) return [];
     return [
@@ -725,6 +809,12 @@ export interface AlertEvaluationInput {
   bars: AlertEvaluationBar[];
   /** Latest previously sampled target value for this alert, when available. */
   previousValue?: number | null;
+  /**
+   * Latest previously sampled dynamic-comparison value for this alert. This is
+   * required for indicator/candle targets because those series are armed from
+   * the evaluator's first observation rather than retroactively from history.
+   */
+  previousComparisonValue?: number | null;
   /** Chart period, needed to decide whether the newest candle is complete. */
   period?: AlertEvaluationPeriod;
   /** Wall-clock evaluation time (ms epoch). */
@@ -760,6 +850,8 @@ export interface AlertEvaluationResult {
   value: number | null;
   /** Baseline value used for edge/crossing detection. */
   baseline: number | null;
+  /** Observed dynamic-comparison value when the alert uses one. */
+  comparison?: number | null;
   /** Bar whose observation was evaluated. */
   barTimestamp?: number;
   /** Firing details when the edge condition was met, otherwise null. */
@@ -866,6 +958,7 @@ export function evaluateAlert(
       condition: alert.condition,
       frequency: alert.frequency,
       target: alert.target,
+      comparison: alert.comparison,
       channel: alert.channel,
       evaluation: alert.evaluation,
       expiresAt: alert.expiresAt,
@@ -894,12 +987,35 @@ export function evaluateAlert(
   const bar = bars[observedIndex];
   if (!bar) return emptyEvaluation("no_data");
 
-  const levelAt = (index: number): number | null => {
-    if (target.type !== "drawing") return alert.price;
+  // Dynamic comparison values are cached within this single evaluation so the
+  // current level and (when applicable) the baseline level do not query the
+  // chart twice for the same bar.
+  const comparisonCache = new Map<number, number | null>();
+  const comparisonAt = (index: number): number | null => {
+    if (comparisonCache.has(index)) return comparisonCache.get(index) ?? null;
     const levelBar = bars[index];
-    if (!levelBar) return null;
-    const level = input.readDrawingValue?.(target.overlayId, levelBar.timestamp, index) ?? null;
-    return typeof level === "number" && Number.isFinite(level) ? level : null;
+    const raw = alert.comparison && levelBar
+      ? input.readIndicatorValue?.(
+          alert.comparison.indicatorId,
+          alert.comparison.figureKey,
+          index,
+        ) ?? null
+      : null;
+    const valueAtIndex =
+      typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+    comparisonCache.set(index, valueAtIndex);
+    return valueAtIndex;
+  };
+
+  const levelAt = (index: number): number | null => {
+    if (target.type === "drawing") {
+      const levelBar = bars[index];
+      if (!levelBar) return null;
+      const level = input.readDrawingValue?.(target.overlayId, levelBar.timestamp, index) ?? null;
+      return typeof level === "number" && Number.isFinite(level) ? level : null;
+    }
+    if (alert.comparison) return comparisonAt(index);
+    return alert.price;
   };
 
   let value: number | null = null;
@@ -912,8 +1028,14 @@ export function evaluateAlert(
     // the moving comparison level rather than the observed series.
     value = Number.isFinite(bar.close) ? bar.close : null;
   }
+  // Keep refreshing the comparison baseline even when the observed target is
+  // unavailable or the alert is inactive. Re-enabling/resetting therefore
+  // starts from the latest inactive-period observation rather than a stale one.
+  const comparisonValue = alert.comparison ? comparisonAt(observedIndex) : undefined;
+  const comparisonResult: Pick<AlertEvaluationResult, "comparison"> =
+    alert.comparison ? { comparison: comparisonValue ?? null } : {};
   if (value === null || !Number.isFinite(value)) {
-    return { value: null, baseline: null, barTimestamp: bar.timestamp, trigger: null, skipped: "no_data" };
+    return { value: null, baseline: null, ...comparisonResult, barTimestamp: bar.timestamp, trigger: null, skipped: "no_data" };
   }
 
   const usesPriceSeries = target.type === "price" || target.type === "drawing";
@@ -940,18 +1062,26 @@ export function evaluateAlert(
         ? "already_triggered"
         : null;
   if (inactiveSkip) {
-    return { value, baseline, barTimestamp: bar.timestamp, trigger: null, skipped: inactiveSkip };
+    return { value, baseline, ...comparisonResult, barTimestamp: bar.timestamp, trigger: null, skipped: inactiveSkip };
   }
   if (baseline === null || !Number.isFinite(baseline)) {
-    return { value, baseline, barTimestamp: bar.timestamp, trigger: null, skipped: "no_baseline" };
+    return { value, baseline, ...comparisonResult, barTimestamp: bar.timestamp, trigger: null, skipped: "no_baseline" };
   }
 
   const level = levelAt(observedIndex);
+  // Price observations are anchored to the prior bar close, so their dynamic
+  // comparison baseline is also read at the prior bar. Indicator/candle series
+  // deliberately use the evaluator's previous samples instead: reading prior
+  // indicator history here would let a newly armed alert fire retroactively.
   const baselineLevel = target.type === "drawing"
     ? levelAt(observedIndex - 1)
-    : alert.price;
-  if (level === null || baselineLevel === null) {
-    return { value, baseline, barTimestamp: bar.timestamp, trigger: null, skipped: "no_data" };
+    : alert.comparison
+      ? usesPriceSeries
+        ? comparisonAt(observedIndex - 1)
+        : input.previousComparisonValue ?? null
+      : alert.price;
+  if (level === null || baselineLevel === null || !Number.isFinite(baselineLevel)) {
+    return { value, baseline, ...comparisonResult, barTimestamp: bar.timestamp, trigger: null, skipped: "no_data" };
   }
 
   // Wick evidence is intrabar-only by design. Bar-close alerts answer "did the
@@ -1018,6 +1148,7 @@ export function evaluateAlert(
     return {
       value,
       baseline,
+      ...comparisonResult,
       barTimestamp: bar.timestamp,
       trigger: null,
       skipped: "condition_not_met",
@@ -1026,6 +1157,7 @@ export function evaluateAlert(
   return {
     value,
     baseline,
+    ...comparisonResult,
     barTimestamp: bar.timestamp,
     trigger: {
       timestamp: input.now,

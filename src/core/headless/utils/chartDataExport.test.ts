@@ -110,23 +110,87 @@ describe("indicator column naming", () => {
     expect(descriptors[0].columnName).toBe("close.close #2");
   });
 
-  it("maps compare indicators to their real percent series instead of the projected price helper", () => {
+  it("maps compare indicators to their real close and percent series instead of the projected price helper", () => {
     const compare: ExportIndicator = {
       id: "cmp-eth",
       name: "__cmp_ab_ETHUSDT",
       shortName: "ETHUSDT",
       figures: [{ key: "value", title: "ETHUSDT: " }],
       result: [
-        { value: 64000, pct: 0 },
-        { value: 70400, pct: 10 },
+        { value: 64000, pct: 0, close: 3000 },
+        { value: 70400, pct: 10, close: 3300 },
       ],
     };
-    const [descriptor] = buildIndicatorColumnDescriptors([compare]);
-    expect(descriptor.figureKey).toBe("pct");
-    expect(descriptor.columnName).toBe("ETHUSDT %");
+    const descriptors = buildIndicatorColumnDescriptors([compare]);
+    expect(descriptors.map((d) => [d.columnName, d.figureKey])).toEqual([
+      ["ETHUSDT close", "close"],
+      ["ETHUSDT %", "pct"],
+    ]);
 
     const prepared = buildChartDataExport({ dataList: bars.slice(0, 2), indicators: [compare] });
+    expect(prepared.rows.map((row) => row["ETHUSDT close"])).toEqual([3000, 3300]);
     expect(prepared.rows.map((row) => row["ETHUSDT %"])).toEqual([0, 10]);
+  });
+
+  it("never leaks the internal projected drawing price into exported compare data", () => {
+    const compare: ExportIndicator = {
+      id: "cmp-eth",
+      name: "__cmp_ab_ETHUSDT",
+      shortName: "ETHUSDT",
+      figures: [{ key: "value", title: "ETHUSDT: " }],
+      result: [
+        { value: 64000, pct: 0, close: 3000 },
+        { value: 70400, pct: 10, close: 3300 },
+      ],
+    };
+    const prepared = buildChartDataExport({ dataList: bars.slice(0, 2), indicators: [compare] });
+    // No column carries the projected `value` figure…
+    expect(prepared.columns.map((c) => c.key)).not.toContain("value");
+    expect(prepared.columns.some((c) => c.key.includes("value"))).toBe(false);
+    // …and no exported cell contains the synthetic main-scale prices.
+    for (const row of prepared.rows) {
+      expect(Object.values(row)).not.toContain(64000);
+      expect(Object.values(row)).not.toContain(70400);
+    }
+  });
+
+  it("keeps same-ticker multi-source comparisons as distinct deduplicated columns", () => {
+    const makeCompare = (source: string): ExportIndicator => ({
+      id: `cmp-${source}`,
+      name: `__cmp_ab_ETHUSDT@${source}`,
+      shortName: `ETHUSDT@${source}`,
+      figures: [{ key: "value", title: "ETHUSDT: " }],
+      result: [{ value: 64000, pct: 1, close: 3000 }],
+    });
+    const descriptors = buildIndicatorColumnDescriptors([
+      makeCompare("binance"),
+      makeCompare("bybit"),
+    ]);
+    expect(descriptors.map((d) => d.columnName)).toEqual([
+      "ETHUSDT@binance close",
+      "ETHUSDT@binance %",
+      "ETHUSDT@bybit close",
+      "ETHUSDT@bybit %",
+    ]);
+  });
+
+  it("exports malformed compare values as empty cells without throwing", () => {
+    const compare: ExportIndicator = {
+      id: "cmp-eth",
+      name: "__cmp_ab_ETHUSDT",
+      shortName: "ETHUSDT",
+      figures: [{ key: "value", title: "ETHUSDT: " }],
+      result: [
+        { value: null, pct: null, close: null },
+        { value: Number.NaN, pct: Number.NaN, close: Number.NaN },
+        null as never,
+      ],
+    };
+    const prepared = buildChartDataExport({ dataList: bars.slice(0, 3), indicators: [compare] });
+    expect(prepared.rows.map((row) => row["ETHUSDT close"])).toEqual([null, null, null]);
+    expect(prepared.rows.map((row) => row["ETHUSDT %"])).toEqual([null, null, null]);
+    const csv = serializeChartDataExport(prepared, "csv");
+    expect(csv).toContain("ETHUSDT close");
   });
 });
 
@@ -276,21 +340,29 @@ describe("data window extraction", () => {
     expect(series.values[0].color).toBe("#abcdef");
   });
 
-  it("extracts compare percent values as compare series", () => {
+  it("extracts compare close and percent values as compare series, never the projected price", () => {
     const [series] = buildDataWindowIndicatorSeries(
       [
         {
           id: "cmp",
           name: "__cmp_x_ETHUSDT",
           shortName: "ETHUSDT",
-          figures: [{ key: "value" }],
-          result: [{ value: 70000, pct: 9.5 }],
+          calcParams: [7], // internal realtime-recalc nonce — must not surface
+          figures: [{ key: "value", styles: () => ({ color: "#2196f3" }) }],
+          result: [{ value: 70000, pct: 9.5, close: 3275 }],
         },
       ],
       0,
     );
     expect(series.isCompare).toBe(true);
-    expect(series.values[0]).toMatchObject({ key: "pct", label: "%", value: 9.5 });
+    expect(series.paramText).toBe("");
+    expect(series.values.map((v) => v.key)).toEqual(["close", "pct"]);
+    expect(series.values[0]).toMatchObject({ key: "close", label: "close", value: 3275 });
+    expect(series.values[1]).toMatchObject({ key: "pct", label: "%", value: 9.5 });
+    // Neither row may carry the internal projected drawing price.
+    expect(series.values.some((v) => v.value === 70000)).toBe(false);
+    // The series color resolves through the real figure's dynamic style callback.
+    expect(series.values[0].color).toBe("#2196f3");
   });
 
   it("finds exact timestamps in sorted chart data without nearest-bar guessing", () => {

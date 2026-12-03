@@ -14,6 +14,7 @@ import type {
   ExecutionPositionSnapshot,
   ExecutionPositionUpdateKind,
   ExecutionRequestContext,
+  ExecutionTradeSnapshot,
   ExecutionValidationIssue,
   TradingAdapter,
   TradingAdapterDescriptor,
@@ -45,6 +46,10 @@ function copyOrder(order: PaperTradingOrder): ExecutionOrderSnapshot {
 
 function copyPosition(position: ExecutionPositionSnapshot): ExecutionPositionSnapshot {
   return { ...position };
+}
+
+function copyTrade(trade: ExecutionTradeSnapshot): ExecutionTradeSnapshot {
+  return { ...trade };
 }
 
 function flatRecordsEqual(a: object, b: object): boolean {
@@ -192,6 +197,14 @@ export class PaperTradingAdapter implements TradingAdapter {
 
   listPositions(): readonly ExecutionPositionSnapshot[] {
     return this.engine.getState().positions.map(copyPosition);
+  }
+
+  listTrades(symbol?: string): readonly ExecutionTradeSnapshot[] {
+    const normalized = symbol?.trim().toUpperCase();
+    return this.engine
+      .getTrades()
+      .filter((trade) => !normalized || trade.symbol === normalized)
+      .map(copyTrade);
   }
 
   async submitOrder(

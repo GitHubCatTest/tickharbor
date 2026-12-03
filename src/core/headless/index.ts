@@ -142,6 +142,7 @@ export {
   isAlertExpired,
   isDuplicateAlertTrigger,
   isValidAlertChannel,
+  isValidAlertComparison,
   isValidAlertCondition,
   isValidAlertEvaluationGranularity,
   isValidAlertExpiration,
@@ -161,6 +162,7 @@ export {
   type AlertChannel,
   type AlertCandleMetric,
   type AlertCandleSource,
+  type AlertComparison,
   type AlertCondition,
   type AlertEvaluationBar,
   type AlertEvaluationGranularity,
@@ -211,7 +213,36 @@ export {
   useCompare,
   type UseCompareReturn,
   type CompareSymbol,
+  type AddCompareSymbolOptions,
+  type CompareIndicatorResult,
 } from "./hooks/useCompare";
+export {
+  buildCompareSeriesResults,
+  compareDisplayName,
+  comparePercentChange,
+  compareSeriesKey,
+  findCompareAnchor,
+  isSelfComparison,
+  normalizeCompareSource,
+  normalizeCompareTicker,
+  parseCompareInput,
+  parseCompareSeriesKey,
+  projectCompareClose,
+  type CompareAnchor,
+  type CompareBarResult,
+} from "./utils/compareSeries";
+export {
+  COMPARE_STATE_VERSION,
+  MAX_COMPARE_SERIES,
+  compareSeriesEntriesFromSymbols,
+  compareSeriesSnapshotMatches,
+  createCompareSeriesSnapshot,
+  normalizeCompareSeriesEntries,
+  normalizeCompareSeriesEntry,
+  normalizeCompareSeriesSnapshot,
+  type CompareSeriesEntry,
+  type CompareSeriesSnapshot,
+} from "./utils/compareState";
 export {
   useMeasure,
   type UseMeasureReturn,
@@ -233,6 +264,13 @@ export {
   INDICATOR_PARAMS,
   DRAWING_CATEGORIES,
   CANDLE_TYPES,
+  TIME_SERIES_CHART_TYPES,
+  TIME_SERIES_CHART_TYPE_KEYS,
+  CHART_TYPE_RENDERER_INDICATOR_NAME,
+  isChartTypeRendererIndicator,
+  isTimeSeriesChartTypeKey,
+  nativeCandleTypeForChartType,
+  usesCustomTimeSeriesRenderer,
   PRICE_AXIS_TYPES,
   YAXIS_POSITIONS,
   COMPARE_RULES,
@@ -246,6 +284,7 @@ export type {
   DrawingToolCategory,
   MagnetMode,
   CandleTypeOption,
+  TimeSeriesChartTypeKey,
   PriceAxisType,
   YAxisPosition,
   CompareRule,
@@ -255,7 +294,18 @@ export type {
 // Utils
 export { createDataLoader } from "./utils/createDataLoader";
 export type { ReplayDataLoaderContext } from "./utils/createDataLoader";
-export { detectPricePrecision } from "./utils/pricePrecision";
+export {
+  MAX_SYMBOL_PRICE_PRECISION,
+  decimalPlacesFromTickSize,
+  detectPricePrecision,
+  preferVenuePricePrecision,
+  readVenuePricePrecision,
+  validPricePrecision,
+} from "./utils/pricePrecision";
+export type {
+  VenuePricePrecisionDecision,
+  VenuePricePrecisionSource,
+} from "./utils/pricePrecision";
 export {
   LAYOUT_EXPORT_KIND,
   LAYOUT_EXPORT_SCHEMA_VERSION,

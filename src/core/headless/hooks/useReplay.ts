@@ -51,6 +51,60 @@ export function replayTickIntervalMs(
   return (1000 * replayBarsPerTick(speed, maxReloadsPerSecond)) / normalizedSpeed;
 }
 
+export interface ReplayAdvanceStep {
+  /** Clamped index the window should move to. */
+  nextIndex: number;
+  /** True when the step reveals the final bar of the buffer. */
+  reachedEnd: boolean;
+  /**
+   * True when there is nothing to render — either the session already reached
+   * the end or the clamped index equals the current one. Callers must skip
+   * the O(n) chart reload in this case.
+   */
+  noOp: boolean;
+}
+
+/**
+ * Pure state-machine step for forward playback: given the current window
+ * index, a requested bar count and the buffer length, decide the next index.
+ * Extracted so the boundary behavior (clamp at the end, no-op detection,
+ * non-finite input normalization) is unit-testable without a chart.
+ */
+export function replayAdvanceStep(
+  currentIndex: number,
+  count: number,
+  totalBars: number,
+): ReplayAdvanceStep {
+  const total = Number.isFinite(totalBars) ? Math.max(0, Math.floor(totalBars)) : 0;
+  const idx = clampReplayIndex(currentIndex, total);
+  if (idx >= total) {
+    return { nextIndex: idx, reachedEnd: true, noOp: true };
+  }
+  const step = Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1;
+  const next = clampReplayIndex(idx + step, total);
+  return {
+    nextIndex: next,
+    reachedEnd: next === total,
+    noOp: next === idx,
+  };
+}
+
+/**
+ * Whether a new session may re-save the chart data. Starting mid-playback
+ * would overwrite the saved buffer with the truncated (partially played)
+ * chart data, permanently losing the unplayed tail — but a session that ran
+ * to completion shows the full buffer, so re-saving it loses nothing.
+ */
+export function replayStartWouldLoseData(
+  isReplaying: boolean,
+  savedLength: number,
+  currentIndex: number,
+): boolean {
+  if (!isReplaying) return false;
+  const finishedNaturally = savedLength > 0 && currentIndex >= savedLength;
+  return !finishedNaturally;
+}
+
 export interface UseReplayOptions {
   /**
    * Replay at most the last N bars of the loaded history (opt-in).
@@ -73,6 +127,13 @@ export interface UseReplayReturn {
   barIndex: number;
   /** Total number of bars in the saved data */
   totalBars: number;
+  /**
+   * Timestamp (ms epoch) of the newest revealed bar, or `null` before the
+   * first bar is revealed / outside a session. Derived from the provider-owned
+   * saved buffer, so it stays correct no matter which mounted instance drove
+   * the last advance.
+   */
+  currentBarTimestamp: number | null;
   /** Start replaying from the beginning */
   startReplay: () => void;
   /** Stop replay and restore original data */
@@ -132,26 +193,24 @@ export function useReplay(options?: UseReplayOptions): UseReplayReturn {
       const data = replaySavedDataRef.current;
       const idx = replayIndexRef.current;
 
-      if (idx >= data.length) {
-        // Replay finished — stop the interval but keep replay state
-        clearInterval_();
-        dispatch({ type: "SET_REPLAY", replay: { isPaused: true } });
+      const { nextIndex, reachedEnd, noOp } = replayAdvanceStep(idx, count, data.length);
+      if (noOp) {
+        if (reachedEnd) {
+          // Replay finished — stop the interval but keep replay state
+          clearInterval_();
+          dispatch({ type: "SET_REPLAY", replay: { isPaused: true } });
+        }
+        // Nothing to render — skip the reload (a no-op resetData still
+        // rebuilds the whole dataList and recalculates every indicator).
         return;
       }
 
-      const step = Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1;
-      const next = clampReplayIndex(idx + step, data.length);
-      // Nothing to render — skip the reload (a no-op resetData still rebuilds
-      // the whole dataList and recalculates every indicator).
-      if (next === idx) return;
-
-      replayIndexRef.current = next;
+      replayIndexRef.current = nextIndex;
       state.chart.resetData();
-      const reachedEnd = next === data.length;
       if (reachedEnd) clearInterval_();
       dispatch({
         type: "SET_REPLAY",
-        replay: { barIndex: next, ...(reachedEnd ? { isPaused: true } : {}) },
+        replay: { barIndex: nextIndex, ...(reachedEnd ? { isPaused: true } : {}) },
       });
     },
     [state.chart, clearInterval_, replaySavedDataRef, replayIndexRef, dispatch],
@@ -187,17 +246,17 @@ export function useReplay(options?: UseReplayOptions): UseReplayReturn {
 
   const startReplay = useCallback(() => {
     if (!state.chart) return;
-    // Guard against double-start: calling startReplay while a session is
-    // still playing would overwrite replaySavedDataRef with the truncated
-    // (partially-played) chart data, permanently losing the unplayed tail.
-    // A replay that ran to completion is safe to restart: the chart currently
-    // shows the full buffer (index reached the end), so re-saving it loses
-    // nothing.
-    const finishedNaturally =
-      isReplaying &&
-      replaySavedDataRef.current.length > 0 &&
-      replayIndexRef.current >= replaySavedDataRef.current.length;
-    if (isReplaying && !finishedNaturally) return;
+    // Guard against double-start: re-saving mid-playback would truncate the
+    // buffer (see replayStartWouldLoseData).
+    if (
+      replayStartWouldLoseData(
+        isReplaying,
+        replaySavedDataRef.current.length,
+        replayIndexRef.current,
+      )
+    ) {
+      return;
+    }
 
     const dataList = state.chart.getDataList();
     if (!dataList || dataList.length === 0) return;
@@ -329,12 +388,20 @@ export function useReplay(options?: UseReplayOptions): UseReplayReturn {
     [isReplaying, isPaused, startInterval, dispatch],
   );
 
+  // barIndex is reducer state, so this recomputes exactly when the revealed
+  // window changes; the saved buffer itself is immutable during a session.
+  const currentBarTimestamp =
+    isReplaying && barIndex > 0
+      ? replaySavedDataRef.current[barIndex - 1]?.timestamp ?? null
+      : null;
+
   return {
     isReplaying,
     isPaused,
     speed,
     barIndex,
     totalBars,
+    currentBarTimestamp,
     startReplay,
     stopReplay,
     togglePause,

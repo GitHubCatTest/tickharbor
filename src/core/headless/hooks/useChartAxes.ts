@@ -37,19 +37,10 @@ export interface UseChartAxesReturn {
   getYAxes: (filter?: YAxisFilter) => YAxis[];
 }
 
-// klinecharts 10.0.0 ships `overrideXAxis` / `overrideYAxis` with their
-// parameter types crossed in the published `.d.ts` (`overrideXAxis` is typed to
-// accept `YAxisOverride` and vice-versa). The runtime is correct, so we cast
-// through this shape to expose semantically-correct signatures to consumers.
-// Verified still present in the 10.0.0 stable release.
-type AxisOverrideChart = {
-  overrideXAxis: (override: XAxisOverride) => void;
-  overrideYAxis: (override: YAxisOverride) => void;
-  createYAxis: (yAxis: YAxisOverride) => Nullable<string>;
-  removeYAxis: (filter: YAxisFilter) => boolean;
-  getYAxes: (filter: YAxisFilter) => YAxis[];
-};
-
+// klinecharts 10.1.0's published `.d.ts` still uses confusing parameter
+// *names* (`overrideYAxis: (xAxis: YAxisOverride)`), but the types themselves
+// are correct and match the runtime. The calls below therefore use the public
+// Chart API directly rather than a compatibility cast.
 /**
  * Headless hook for the chart's X / Y axes (klinecharts v10 `overrideXAxis` /
  * `overrideYAxis` plus the 10.0.0 multi-YAxis management API:
@@ -62,7 +53,7 @@ export function useChartAxes(): UseChartAxesReturn {
   const overrideXAxis = useCallback(
     (override: XAxisOverride) => {
       if (!state.chart) return;
-      (state.chart as unknown as AxisOverrideChart).overrideXAxis(override);
+      state.chart.overrideXAxis(override);
     },
     [state.chart],
   );
@@ -70,7 +61,7 @@ export function useChartAxes(): UseChartAxesReturn {
   const overrideYAxis = useCallback(
     (override: YAxisOverride) => {
       if (!state.chart) return;
-      (state.chart as unknown as AxisOverrideChart).overrideYAxis(override);
+      state.chart.overrideYAxis(override);
     },
     [state.chart],
   );
@@ -78,7 +69,7 @@ export function useChartAxes(): UseChartAxesReturn {
   const createYAxis = useCallback(
     (yAxis: YAxisOverride) => {
       if (!state.chart) return null;
-      return (state.chart as unknown as AxisOverrideChart).createYAxis(yAxis);
+      return state.chart.createYAxis(yAxis);
     },
     [state.chart],
   );
@@ -86,7 +77,7 @@ export function useChartAxes(): UseChartAxesReturn {
   const removeYAxis = useCallback(
     (filter: YAxisFilter) => {
       if (!state.chart) return false;
-      return (state.chart as unknown as AxisOverrideChart).removeYAxis(filter);
+      return state.chart.removeYAxis(filter);
     },
     [state.chart],
   );
@@ -94,9 +85,7 @@ export function useChartAxes(): UseChartAxesReturn {
   const getYAxes = useCallback(
     (filter?: YAxisFilter) => {
       if (!state.chart) return [];
-      return (state.chart as unknown as AxisOverrideChart).getYAxes(
-        filter ?? {},
-      );
+      return state.chart.getYAxes(filter ?? {});
     },
     [state.chart],
   );

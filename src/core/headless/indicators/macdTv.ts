@@ -1,5 +1,6 @@
 import type { IndicatorTemplate, KLineData, Indicator } from "klinecharts";
 import TA from "../utils/TA";
+import { isPositiveInteger, nullResult } from "./indicatorUtils";
 
 const macdTv: IndicatorTemplate = {
   name: "MACD_TV",
@@ -46,6 +47,14 @@ const macdTv: IndicatorTemplate = {
     const fast = indicator.calcParams[0] as number;
     const slow = indicator.calcParams[1] as number;
     const signalLen = indicator.calcParams[2] as number;
+    if (
+      !isPositiveInteger(fast) ||
+      !isPositiveInteger(slow) ||
+      !isPositiveInteger(signalLen) ||
+      fast >= slow
+    ) {
+      return nullResult(dataList.length, ["histogram", "macd", "signal"]);
+    }
 
     const closes = dataList.map((d) => d.close);
     const { dif, dea, macd } = TA.macd(closes, fast, slow, signalLen);

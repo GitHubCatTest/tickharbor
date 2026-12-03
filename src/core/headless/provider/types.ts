@@ -15,6 +15,10 @@ import type {
   ReplayState,
 } from "./featureTypes";
 import type { StorageOptions, ResolvedStorage } from "../storage";
+import type {
+  CompareSeriesEntry,
+  CompareSeriesSnapshot,
+} from "../utils/compareState";
 
 /**
  * Explicit partial symbol type — avoids `PickPartial<SymbolInfo, ...>` which
@@ -27,6 +31,28 @@ export interface PartialSymbolInfo {
   [key: string]: unknown;
 }
 
+/** Public reactive view of one provider-owned compare series. */
+export interface CompareSymbol {
+  /**
+   * Source-aware series identity: the normalized ticker for source-less
+   * comparisons (backwards compatible) or `TICKER@source`. All mutators take this key.
+   */
+  key: string;
+  ticker: string;
+  /** Venue/source tag when known — same ticker on two sources are distinct series. */
+  source?: string;
+  /** Compare-symbol close at the runtime anchor bar (not persisted). */
+  basePrice: number | null;
+  color: string;
+  visible: boolean;
+}
+
+export interface AddCompareSymbolOptions {
+  color?: string;
+  /** Venue/source id routing the fetch/subscription (see the datafeed registry). */
+  source?: string;
+}
+
 export interface Datafeed {
   /**
    * Search symbols by a query string. Optional — when omitted,
@@ -37,6 +63,17 @@ export interface Datafeed {
     search: string,
     signal?: AbortSignal,
   ): Promise<PartialSymbolInfo[]>;
+  /**
+   * Resolve a reduced/restored symbol (`{ticker, source}`) against the feed's
+   * symbol universe. Implementations must keep the venue identity intact:
+   * same-ticker instruments on different sources are distinct markets. The
+   * result is advisory metadata enrichment only; it must not redirect the
+   * caller to a different market.
+   */
+  resolveSymbol?(
+    symbol: PartialSymbolInfo,
+    signal?: AbortSignal,
+  ): Promise<PartialSymbolInfo | undefined>;
   /**
    * Load historical bars.
    *
@@ -92,6 +129,13 @@ export interface KlinechartsUIOptions {
    * persisted — see the roadmap.
    */
   storage?: StorageOptions;
+  /**
+   * Optional host routing predicate for provider-owned window keyboard
+   * shortcuts (currently undo/redo). Multi-chart shells use this to limit the
+   * listener to the focused/active cell. Defaults to accepting every event,
+   * preserving standalone terminal behavior.
+   */
+  keyboardShortcutFilter?: (event: KeyboardEvent) => boolean;
   children: ReactNode;
   /** Called on every dispatched action with the resulting new state and previous state. */
   onStateChange?: (
@@ -183,7 +227,19 @@ export interface KlinechartsUIState {
 export type KlinechartsUIAction =
   | { type: "SET_CHART"; chart: Chart | null }
   | { type: "SET_SYMBOL"; symbol: PartialSymbolInfo }
-  | { type: "ENSURE_PRICE_PRECISION"; ticker: string; pricePrecision: number }
+  | {
+      type: "ENSURE_PRICE_PRECISION";
+      ticker: string;
+      /** Venue/source identity when known; prevents same-ticker cross-venue writes. */
+      source?: string;
+      pricePrecision: number;
+      /**
+       * `venue` is authoritative metadata and may replace a heuristic or stale
+       * hint. Omitted/`heuristic` only fills a symbol that has no valid
+       * precision, preserving the historical auto-detect behavior.
+       */
+      authority?: "venue" | "heuristic";
+    }
   | { type: "SET_PERIOD"; period: TerminalPeriod }
   | { type: "SET_THEME"; theme: string }
   | { type: "SET_TIMEZONE"; timezone: string }
@@ -204,6 +260,14 @@ export type KlinechartsUIAction =
   | { type: "CLEAR_ALERTS" }
   | { type: "UPDATE_ALERT"; id: string; updates: Partial<Omit<Alert, "id">> }
   | { type: "ADD_ALERT_NOTIFICATION"; entry: AlertNotificationEntry }
+  | { type: "REMOVE_ALERT_NOTIFICATION"; id: string }
+  | {
+      type: "SET_ALERT_NOTIFICATION_READ";
+      id: string;
+      /** Wall-clock read time; undefined marks the entry unread again. */
+      readAt?: number;
+    }
+  | { type: "MARK_ALL_ALERT_NOTIFICATIONS_READ"; readAt: number }
   | { type: "CLEAR_ALERT_NOTIFICATIONS" }
   | {
       type: "MARK_ALERT_TRIGGERED";
@@ -247,8 +311,10 @@ export interface SharedState<T> {
 
 export type UndoRedoActionType =
   | "overlay_added"
+  | "overlays_added"
   | "overlays_removed"
   | "overlays_style_patched"
+  | "overlays_data_patched"
   | "indicator_toggled";
 
 export interface UndoRedoAction {
@@ -367,6 +433,29 @@ export interface KlinechartsUIDispatchValue {
    * one value while the sweep itself stays provider-owned.
    */
   layoutAutoSaveStore: SharedState<boolean>;
+  /**
+   * Provider-owned compare-series list. The comparison tapes, anchors,
+   * subscriptions and indicator instances are runtime state owned by the same
+   * provider runtime; every `useCompare` instance is a facade over this one
+   * store rather than opening parallel subscriptions.
+   */
+  compareStore: SharedState<CompareSymbol[]>;
+  addCompareSymbol: (
+    ticker: string,
+    colorOrOptions?: string | AddCompareSymbolOptions,
+  ) => Promise<boolean>;
+  removeCompareSymbol: (key: string) => void;
+  toggleCompareSymbol: (key: string) => void;
+  moveCompareSymbol: (key: string, direction: "up" | "down") => void;
+  clearCompareSeries: () => void;
+  /**
+   * Replace the desired compare list after validating its context at the
+   * caller. Restoration is asynchronous because each series must be refetched
+   * and re-anchored; ordering in the input array is preserved.
+   */
+  replaceCompareSeries: (entries: CompareSeriesEntry[]) => void;
+  /** Exact live declarative compare snapshot for layout serialization. */
+  getCompareSeriesSnapshot: () => CompareSeriesSnapshot | null;
   /**
    * Provider-owned watchlist (see `watchlist.ts`), shared by every
    * `useWatchlist` instance: the quote subscriptions are a property of the

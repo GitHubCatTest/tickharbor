@@ -15,9 +15,27 @@ import type {
  * source and provides a fully offline fallback (prefixed with "SIM:").
  */
 const SYMBOLS: PartialSymbolInfo[] = [
-  { ticker: "SIM:TREND", name: "Simulated Uptrend", pricePrecision: 2, volumePrecision: 2 },
-  { ticker: "SIM:RANGE", name: "Simulated Range", pricePrecision: 2, volumePrecision: 2 },
-  { ticker: "SIM:VOLATILE", name: "Simulated Volatile", pricePrecision: 2, volumePrecision: 2 },
+  {
+    ticker: "SIM:TREND",
+    name: "Simulated Uptrend",
+    pricePrecision: 2,
+    volumePrecision: 2,
+    metadata: { baseAsset: "SIM", quoteAsset: "USD", marketType: "spot", tickSize: 0.01, stepSize: 0.01, venueSymbol: "SIM:TREND", status: "trading" },
+  },
+  {
+    ticker: "SIM:RANGE",
+    name: "Simulated Range",
+    pricePrecision: 2,
+    volumePrecision: 2,
+    metadata: { baseAsset: "SIM", quoteAsset: "USD", marketType: "spot", tickSize: 0.01, stepSize: 0.01, venueSymbol: "SIM:RANGE", status: "trading" },
+  },
+  {
+    ticker: "SIM:VOLATILE",
+    name: "Simulated Volatile",
+    pricePrecision: 2,
+    volumePrecision: 2,
+    metadata: { baseAsset: "SIM", quoteAsset: "USD", marketType: "spot", tickSize: 0.01, stepSize: 0.01, venueSymbol: "SIM:VOLATILE", status: "trading" },
+  },
 ];
 
 function periodMs(period: TerminalPeriod): number {

@@ -1,9 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
 import { KLineChart } from "@/core/klinechart";
 import type { Chart } from "@/core/klinechart";
-import { useKlinechartsUI } from "@/core/headless";
-import { createChartDataLoader } from "@/features/chart/lib/create-chart-data-loader";
-import { useChartCandleTypes } from "@/features/chart/hooks/use-chart-candle-types";
+import { useKlinechartsUI, validPricePrecision } from "@/core/headless";
+import { ensureChartTypeRendererIndicator } from "@/features/chart/lib/chart-types/time-series-controller";
+import { useChartTypeDataLoader } from "@/features/chart/hooks/use-chart-type-data-loader";
 import {
   BarChart3,
   Bell,
@@ -38,7 +38,11 @@ import { ensureVpvrIndicatorRegistered } from "@/features/chart/lib/volume-profi
 import { ensureFrvpOverlayRegistered } from "@/features/chart/lib/volume-profile/frvp-overlay";
 import { useVpvrVisibleRangeRefresh } from "@/features/chart/hooks/use-vpvr-visible-range-refresh";
 import { useChartTradeOverlays } from "@/features/chart/hooks/use-chart-trade-overlays";
-import { getPersistedIndicatorParams } from "@/features/chart/utils/chart-indicator-persistence";
+import {
+  getPersistedIndicatorParams,
+  getPersistedIndicatorVisibility,
+  savePersistedIndicatorVisibility,
+} from "@/features/chart/utils/chart-indicator-persistence";
 import { applyChartLegendLayout } from "@/features/chart/utils/chart-pane-legend-layout";
 import { useIsChartPhoneLayout } from "@/features/chart/hooks/use-is-chart-phone-layout";
 
@@ -59,15 +63,10 @@ interface ChartViewProps {
  */
 export function ChartView({ className }: ChartViewProps) {
   const { t } = useChartT();
-  const { state, dispatch, datafeed } = useKlinechartsUI();
-  const { transform } = useChartCandleTypes();
+  const { state, dispatch } = useKlinechartsUI();
   const { open, screenshot, tradeMode, rrMode } = useTerminalActions();
   const isPhone = useIsChartPhoneLayout();
-
-  const dataLoader = useMemo(
-    () => createChartDataLoader(datafeed, dispatch, transform),
-    [datafeed, dispatch, transform],
-  );
+  const dataLoader = useChartTypeDataLoader();
 
   // Read latest indicator lists in onReady without re-creating the callback.
   const mainIndicatorsRef = useRef(state.mainIndicators);
@@ -92,16 +91,33 @@ export function ChartView({ className }: ChartViewProps) {
       ensurePositionOverlaysRegistered();
       upgradePositionOverlays(chart);
       applyChartLegendLayout(chart, isPhone);
+      // Keep the internal chart-type painter below user-created main-pane
+      // indicators; it is display plumbing, not an analytical overlay.
+      ensureChartTypeRendererIndicator(chart);
       dispatch({ type: "SET_CHART", chart });
+
+      // Hidden-indicator overrides persist browser-locally (share links and
+      // backup carry them too). Applied at creation time — klinecharts has no
+      // reactive re-read — and mirrored into provider state so every UI
+      // checkbox agrees with the chart.
+      const persistedVisibility = getPersistedIndicatorVisibility() ?? {};
+      const appliedVisibility: Record<string, boolean> = {};
+      const visibilityOverride = (id: string) => {
+        if (persistedVisibility[id] !== false) return {};
+        appliedVisibility[id] = false;
+        return { visible: false };
+      };
 
       mainIndicatorsRef.current.forEach((name) => {
         const calcParams = getPersistedIndicatorParams(name);
+        const id = `main_${name}`;
         chart.createIndicator(
           {
             name,
-            id: `main_${name}`,
+            id,
             paneId: "candle_pane",
             ...(calcParams ? { calcParams } : {}),
+            ...visibilityOverride(id),
           },
           true,
         );
@@ -115,6 +131,7 @@ export function ChartView({ className }: ChartViewProps) {
           name,
           id,
           ...(calcParams ? { calcParams } : {}),
+          ...visibilityOverride(id),
         });
         const ind = chart.getIndicators({ id })[0];
         if (ind?.paneId) subUpdates[name] = ind.paneId;
@@ -125,9 +142,21 @@ export function ChartView({ className }: ChartViewProps) {
           indicators: { ...subIndicatorsRef.current, ...subUpdates },
         });
       }
+      if (Object.keys(appliedVisibility).length > 0) {
+        dispatch({ type: "SET_INDICATOR_VISIBILITY", visibility: appliedVisibility });
+      }
     },
     [dispatch, isPhone],
   );
+
+  // Mirror visibility overrides into browser-local persistence so a reload —
+  // or a share link / backup built from this browser — carries the hidden
+  // indicators. Guarded on the chart existing: the pre-hydration mount render
+  // still carries the empty initial map and must never wipe stored overrides.
+  useEffect(() => {
+    if (!state.chart) return;
+    savePersistedIndicatorVisibility(state.indicatorVisibility);
+  }, [state.chart, state.indicatorVisibility]);
 
   // Price under the last right-click, used to prefill the alert / order-line dialogs.
   const containerRef = useRef<HTMLDivElement>(null);
@@ -140,7 +169,7 @@ export function ChartView({ className }: ChartViewProps) {
     const res = chart.convertFromPixel([{ x: e.clientX - rect.left, y: e.clientY - rect.top }]);
     const pt = Array.isArray(res) ? res[0] : res;
     if (typeof pt?.value === "number") {
-      const prec = state.symbol?.pricePrecision ?? 2;
+      const prec = validPricePrecision(state.symbol?.pricePrecision) ?? 2;
       clickPriceRef.current = Number(pt.value.toFixed(prec));
     } else {
       clickPriceRef.current = null;

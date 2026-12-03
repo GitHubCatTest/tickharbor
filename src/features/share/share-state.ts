@@ -1,5 +1,16 @@
 import { DEFAULT_PERIODS } from "@/core/headless/data/periods";
-import { CANDLE_TYPES } from "@/core/headless/data/candle-types";
+import {
+  CANDLE_TYPES,
+  COMPARE_RULES,
+  PRICE_AXIS_TYPES,
+  TOOLTIP_SHOW_RULES,
+  YAXIS_POSITIONS,
+  isTimeSeriesChartTypeKey,
+  type CompareRule,
+  type PriceAxisType,
+  type TooltipShowRule,
+  type YAxisPosition,
+} from "@/core/headless/data/candle-types";
 import {
   ADVANCED_CHART_TYPE_KEYS,
   parseStrictAdvancedChartTypeConfigs,
@@ -15,8 +26,18 @@ import {
 } from "@/features/workspace/workspace-layout";
 import type { ChartCell } from "@/core/headless/workspace/types";
 import type { PersistedChartIndicators } from "@/features/chart/utils/chart-indicator-persistence";
+import {
+  normalizeCompareSeriesEntries,
+  type CompareSeriesEntry,
+} from "@/core/headless/utils/compareState";
 
-export const SHARE_STATE_VERSION = 1;
+/**
+ * Current wire version. Version 1 payloads are still accepted and migrated:
+ * they carry the original chart/workspace state (plus the later optional `iv`
+ * visibility extension) but no chart-settings slice.
+ */
+export const SHARE_STATE_VERSION = 2;
+export const SHARE_STATE_LEGACY_VERSION = 1;
 export const SHARE_HASH_PARAM = "s";
 export const MAX_SHARE_ENCODED_CHARS = 8_000;
 
@@ -24,7 +45,10 @@ const MAX_INDICATORS = 100;
 const MAX_INDICATOR_NAME_CHARS = 80;
 const MAX_INDICATOR_PARAMS = 100;
 const MAX_CALC_PARAMS = 50;
+const MAX_VISIBILITY_ENTRIES = 200;
+const INDICATOR_ID_PATTERN = /^(main|sub)_.{1,80}$/;
 const MAX_SHARE_CELLS = 6;
+const MAX_SHARE_COMPARE_SERIES = 12;
 const MAX_TICKER_CHARS = 64;
 const MAX_SOURCE_CHARS = 32;
 const SOURCE_PATTERN = /^[a-z0-9_-]{1,32}$/;
@@ -34,12 +58,73 @@ const WORKSPACE_CELL_IDS = new Set(
   WORKSPACE_LAYOUTS.flatMap((layout) => layout.cellIds),
 );
 
+/**
+ * Provider-owned chart settings that are durable in browser storage. This is
+ * deliberately the same semantic shape as the backup `settings.chart` slice;
+ * share links encode it as one compact tuple instead of duplicating key names.
+ */
+export interface ShareChartSettings {
+  candleType: string;
+  candleUpColor: string;
+  candleDownColor: string;
+  compareRule: CompareRule;
+  showLastPrice: boolean;
+  showLastPriceLine: boolean;
+  showHighPrice: boolean;
+  showLowPrice: boolean;
+  showIndicatorLastValue: boolean;
+  priceAxisType: PriceAxisType;
+  yAxisPosition: YAxisPosition;
+  yAxisInside: boolean;
+  reverseCoordinate: boolean;
+  showTimeAxis: boolean;
+  showGrid: boolean;
+  showCrosshair: boolean;
+  showCandleTooltip: boolean;
+  showIndicatorTooltip: boolean;
+  tooltipShowRule: TooltipShowRule;
+}
+
+export const DEFAULT_SHARE_CHART_SETTINGS: ShareChartSettings = {
+  candleType: "candle_solid",
+  candleUpColor: "#2DC08E",
+  candleDownColor: "#F92855",
+  compareRule: "current_open",
+  showLastPrice: true,
+  showLastPriceLine: true,
+  showHighPrice: true,
+  showLowPrice: true,
+  showIndicatorLastValue: true,
+  priceAxisType: "normal",
+  yAxisPosition: "right",
+  yAxisInside: false,
+  reverseCoordinate: false,
+  showTimeAxis: true,
+  showGrid: true,
+  showCrosshair: true,
+  showCandleTooltip: true,
+  showIndicatorTooltip: true,
+  tooltipShowRule: "always",
+};
+
 export interface ShareChartState {
   symbol: { source: string; ticker: string };
   period: string;
   chartType: string;
   chartTypeConfigs: AdvancedChartTypeConfigs;
   indicators: PersistedChartIndicators;
+  /**
+   * Optional ordered declarative compare entries. Undefined means the link
+   * does not represent compare state (notably migrated v1 links); an empty
+   * array is an explicit "no comparisons" snapshot.
+   */
+  compareSeries?: CompareSeriesEntry[];
+  /**
+   * Version-2 extension. Undefined means "not represented by this link" (in
+   * particular every migrated v1 link), so application must leave the receiving
+   * browser's current settings untouched rather than inventing defaults.
+   */
+  settings?: ShareChartSettings;
 }
 
 export interface ShareWorkspaceState {
@@ -76,6 +161,129 @@ function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[])
   return Object.keys(value).every((key) => allowedKeys.has(key));
 }
 
+const CHART_SETTINGS_KEYS = Object.keys(DEFAULT_SHARE_CHART_SETTINGS) as (
+  keyof ShareChartSettings
+)[];
+const CHART_SETTINGS_BOOLEAN_KEYS = [
+  "showLastPrice",
+  "showLastPriceLine",
+  "showHighPrice",
+  "showLowPrice",
+  "showIndicatorLastValue",
+  "yAxisInside",
+  "reverseCoordinate",
+  "showTimeAxis",
+  "showGrid",
+  "showCrosshair",
+  "showCandleTooltip",
+  "showIndicatorTooltip",
+] as const;
+const CHART_SETTINGS_MAX_FLAGS = (1 << CHART_SETTINGS_BOOLEAN_KEYS.length) - 1;
+
+function inStringSet(value: unknown, values: readonly string[]): boolean {
+  return typeof value === "string" && values.includes(value);
+}
+
+function validSettingsColor(value: unknown): value is string {
+  // Keep parity with backup validation: colors may be hex, rgb/hsl or a theme
+  // variable, so this is a bounded string check rather than a hex-only rule.
+  return typeof value === "string" && value.length <= 64;
+}
+
+/** Validate a complete settings object without copying attacker-controlled keys. */
+export function normalizeShareChartSettings(input: unknown): ShareChartSettings | null {
+  if (!isRecord(input) || !hasOnlyKeys(input, CHART_SETTINGS_KEYS)) return null;
+  if (!CANDLE_TYPES.some((type) => type.key === input.candleType)) return null;
+  if (!validSettingsColor(input.candleUpColor) || !validSettingsColor(input.candleDownColor)) {
+    return null;
+  }
+  if (!inStringSet(input.compareRule, COMPARE_RULES)) return null;
+  if (!inStringSet(input.priceAxisType, PRICE_AXIS_TYPES)) return null;
+  if (!inStringSet(input.yAxisPosition, YAXIS_POSITIONS)) return null;
+  if (!inStringSet(input.tooltipShowRule, TOOLTIP_SHOW_RULES)) return null;
+  for (const key of CHART_SETTINGS_BOOLEAN_KEYS) {
+    if (typeof input[key] !== "boolean") return null;
+  }
+
+  return {
+    candleType: input.candleType as string,
+    candleUpColor: input.candleUpColor,
+    candleDownColor: input.candleDownColor,
+    compareRule: input.compareRule as CompareRule,
+    showLastPrice: input.showLastPrice as boolean,
+    showLastPriceLine: input.showLastPriceLine as boolean,
+    showHighPrice: input.showHighPrice as boolean,
+    showLowPrice: input.showLowPrice as boolean,
+    showIndicatorLastValue: input.showIndicatorLastValue as boolean,
+    priceAxisType: input.priceAxisType as PriceAxisType,
+    yAxisPosition: input.yAxisPosition as YAxisPosition,
+    yAxisInside: input.yAxisInside as boolean,
+    reverseCoordinate: input.reverseCoordinate as boolean,
+    showTimeAxis: input.showTimeAxis as boolean,
+    showGrid: input.showGrid as boolean,
+    showCrosshair: input.showCrosshair as boolean,
+    showCandleTooltip: input.showCandleTooltip as boolean,
+    showIndicatorTooltip: input.showIndicatorTooltip as boolean,
+    tooltipShowRule: input.tooltipShowRule as TooltipShowRule,
+  };
+}
+
+function chartSettingsFlags(settings: ShareChartSettings): number {
+  return CHART_SETTINGS_BOOLEAN_KEYS.reduce(
+    (flags, key, index) => (settings[key] ? flags | (1 << index) : flags),
+    0,
+  );
+}
+
+/** Compact v2 settings tuple; booleans are bit-packed in declaration order. */
+function encodeChartSettings(settings: ShareChartSettings): unknown[] {
+  return [
+    settings.candleType,
+    settings.candleUpColor,
+    settings.candleDownColor,
+    settings.compareRule,
+    settings.priceAxisType,
+    settings.yAxisPosition,
+    settings.tooltipShowRule,
+    chartSettingsFlags(settings),
+  ];
+}
+
+function decodeChartSettings(value: unknown): ShareChartSettings | null {
+  if (!Array.isArray(value) || value.length !== 8) return null;
+  const [
+    candleType,
+    candleUpColor,
+    candleDownColor,
+    compareRule,
+    priceAxisType,
+    yAxisPosition,
+    tooltipShowRule,
+    flags,
+  ] = value;
+  if (
+    typeof flags !== "number" ||
+    !Number.isInteger(flags) ||
+    flags < 0 ||
+    flags > CHART_SETTINGS_MAX_FLAGS
+  ) {
+    return null;
+  }
+  const booleans = Object.fromEntries(
+    CHART_SETTINGS_BOOLEAN_KEYS.map((key, index) => [key, (flags & (1 << index)) !== 0]),
+  );
+  return normalizeShareChartSettings({
+    candleType,
+    candleUpColor,
+    candleDownColor,
+    compareRule,
+    priceAxisType,
+    yAxisPosition,
+    tooltipShowRule,
+    ...booleans,
+  });
+}
+
 function normalizeSource(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const source = value.trim().toLowerCase();
@@ -102,6 +310,7 @@ function validChartType(value: unknown): value is string {
   return (
     typeof value === "string" &&
     (CANDLE_TYPES.some((type) => type.key === value) ||
+      isTimeSeriesChartTypeKey(value) ||
       value === "heikin_ashi" ||
       ADVANCED_CHART_TYPE_KEYS.includes(value as never))
   );
@@ -153,6 +362,39 @@ function normalizeIndicatorParams(value: unknown): Record<string, number[]> | nu
     });
   }
   return output;
+}
+
+/**
+ * Decode the compact `iv` visibility tuple: an array of hidden indicator ids
+ * (`main_<name>` / `sub_<name>`). Presence of an id means hidden; anything
+ * absent is the visible default, so the sparse record never stores `true`.
+ */
+function normalizeVisibilityIds(value: unknown): Record<string, boolean> | null {
+  if (!Array.isArray(value) || value.length > MAX_VISIBILITY_ENTRIES) return null;
+  const output: Record<string, boolean> = {};
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== "string" || !INDICATOR_ID_PATTERN.test(entry) || seen.has(entry)) {
+      return null;
+    }
+    seen.add(entry);
+    // defineProperty: even though the id pattern forces a main_/sub_ prefix,
+    // never assign prototype-flavoured keys through a plain object literal.
+    Object.defineProperty(output, entry, {
+      value: false,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return output;
+}
+
+function visibilityIdsFromRecord(visibility: Record<string, boolean> | undefined): string[] {
+  if (!visibility) return [];
+  return Object.keys(visibility)
+    .filter((id) => visibility[id] === false && INDICATOR_ID_PATTERN.test(id))
+    .sort();
 }
 
 function normalizeCells(value: unknown): ChartCell[] | null {
@@ -213,6 +455,41 @@ function normalizeRatios(value: unknown): WorkspaceRatiosSnapshot | null {
   return normalizeWorkspaceRatiosSnapshot(asObjects);
 }
 
+/** Compact compare tuple: ticker, source ("" for bare), color, visibility flag. */
+function encodeCompareSeriesEntries(entries: CompareSeriesEntry[]): unknown[] {
+  return entries.map((entry) => [
+    entry.ticker,
+    entry.source ?? "",
+    entry.color,
+    entry.visible ? 1 : 0,
+  ]);
+}
+
+function decodeCompareSeriesEntries(value: unknown): CompareSeriesEntry[] | null {
+  if (!Array.isArray(value) || value.length > MAX_SHARE_COMPARE_SERIES) return null;
+  const entries: Array<Record<string, unknown>> = [];
+  for (const row of value) {
+    if (!Array.isArray(row) || row.length !== 4) return null;
+    const [ticker, source, color, visible] = row;
+    if (
+      typeof ticker !== "string" ||
+      typeof source !== "string" ||
+      typeof color !== "string" ||
+      typeof visible !== "number" ||
+      (visible !== 0 && visible !== 1)
+    ) {
+      return null;
+    }
+    entries.push({
+      ticker,
+      ...(source ? { source } : {}),
+      color,
+      visible: visible === 1,
+    });
+  }
+  return normalizeCompareSeriesEntries(entries);
+}
+
 function encodeCompactState(state: ShareState): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     v: SHARE_STATE_VERSION,
@@ -225,6 +502,12 @@ function encodeCompactState(state: ShareState): Record<string, unknown> {
     i: [state.chart.indicators.main, state.chart.indicators.sub, state.chart.indicators.params],
     cc: state.chart.chartTypeConfigs,
   };
+  // Hidden indicator ids stay sparse: anything absent is the visible default,
+  // so the common case does not pay for a visibility map.
+  const visibilityIds = visibilityIdsFromRecord(state.chart.indicators.visibility);
+  if (visibilityIds.length > 0) payload.iv = visibilityIds;
+  if (state.chart.settings !== undefined) payload.cs = encodeChartSettings(state.chart.settings);
+  if (state.chart.compareSeries !== undefined) payload.cmp = encodeCompareSeriesEntries(state.chart.compareSeries);
   if (state.workspace) {
     const ratios: Record<string, unknown> = {};
     for (const [layoutId, ratio] of Object.entries(state.workspace.ratios)) {
@@ -246,10 +529,24 @@ function encodeCompactState(state: ShareState): Record<string, unknown> {
 }
 
 function validateCompactPayload(input: unknown): ShareValidationResult {
-  if (!isRecord(input) || !hasOnlyKeys(input, ["v", "c", "i", "cc", "w"])) {
-    return fail(["share.rootInvalid"]);
+  if (!isRecord(input)) return fail(["share.rootInvalid"]);
+  const wireVersion = input.v;
+  if (wireVersion !== SHARE_STATE_LEGACY_VERSION && wireVersion !== SHARE_STATE_VERSION) {
+    return fail(["share.unsupportedVersion"]);
   }
-  if (input.v !== SHARE_STATE_VERSION) return fail(["share.unsupportedVersion"]);
+  // v1 is intentionally frozen: a `cs`/`cmp` key in a v1 payload is malformed
+  // input, not an extension to strip. v2 adds the optional settings tuple and
+  // declarative compare tuples.
+  const allowedKeys = [
+    "v",
+    "c",
+    "i",
+    "cc",
+    "w",
+    "iv",
+    ...(wireVersion === SHARE_STATE_VERSION ? ["cs", "cmp"] : []),
+  ];
+  if (!hasOnlyKeys(input, allowedKeys)) return fail(["share.rootInvalid"]);
 
   if (!Array.isArray(input.c) || input.c.length !== 4) return fail(["share.chartInvalid"]);
   const source = normalizeSource(input.c[0]);
@@ -266,6 +563,27 @@ function validateCompactPayload(input: unknown): ShareValidationResult {
   const params = normalizeIndicatorParams(input.i[2]);
   if (!main || !sub || !params) return fail(["share.indicatorsInvalid"]);
 
+  let visibility: Record<string, boolean> | undefined;
+  if (input.iv !== undefined) {
+    const decoded = normalizeVisibilityIds(input.iv);
+    if (!decoded) return fail(["share.indicatorsInvalid"]);
+    if (Object.keys(decoded).length > 0) visibility = decoded;
+  }
+
+  let settings: ShareChartSettings | undefined;
+  if (wireVersion === SHARE_STATE_VERSION && input.cs !== undefined) {
+    const decoded = decodeChartSettings(input.cs);
+    if (!decoded) return fail(["share.chartSettingsInvalid"]);
+    settings = decoded;
+  }
+
+  let compareSeries: CompareSeriesEntry[] | undefined;
+  if (wireVersion === SHARE_STATE_VERSION && input.cmp !== undefined) {
+    const decoded = decodeCompareSeriesEntries(input.cmp);
+    if (!decoded) return fail(["share.compareSeriesInvalid"]);
+    compareSeries = decoded;
+  }
+
   const chartTypeConfigs = parseStrictAdvancedChartTypeConfigs(input.cc);
   if (!chartTypeConfigs) return fail(["share.chartTypeConfigInvalid"]);
 
@@ -281,17 +599,22 @@ function validateCompactPayload(input: unknown): ShareValidationResult {
     workspace = { layout: layoutInput, cells, sync, ratios };
   }
 
-  return pass({
-    version: SHARE_STATE_VERSION,
-    chart: {
-      symbol: { source, ticker },
-      period,
-      chartType,
-      chartTypeConfigs,
-      indicators: { main, sub, params },
+  return pass(
+    {
+      version: SHARE_STATE_VERSION,
+      chart: {
+        symbol: { source, ticker },
+        period,
+        chartType,
+        chartTypeConfigs,
+        indicators: { main, sub, params, ...(visibility ? { visibility } : {}) },
+        ...(settings ? { settings } : {}),
+        ...(compareSeries !== undefined ? { compareSeries } : {}),
+      },
+      ...(workspace ? { workspace } : {}),
     },
-    ...(workspace ? { workspace } : {}),
-  });
+    wireVersion === SHARE_STATE_LEGACY_VERSION ? ["share.migratedFromV1"] : [],
+  );
 }
 
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -328,8 +651,16 @@ function base64UrlToBytes(encoded: string): Uint8Array | null {
 }
 
 export function encodeShareState(state: ShareState): string {
+  // Encoding is fail-closed too: a caller must not be able to mint a link the
+  // receiving validator would reject (or one containing unsanitized optional
+  // slices). Validation is intentionally repeated even for typed callers
+  // because runtime localStorage data crosses this boundary as `unknown`.
+  const validated = validateShareState(state);
+  if (!validated.ok) {
+    throw new Error(`invalid share state: ${validated.errors.join(",")}`);
+  }
   return bytesToBase64Url(
-    new TextEncoder().encode(JSON.stringify(encodeCompactState(state))),
+    new TextEncoder().encode(JSON.stringify(encodeCompactState(validated.state))),
   );
 }
 

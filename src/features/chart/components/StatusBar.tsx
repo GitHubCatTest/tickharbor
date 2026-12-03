@@ -36,12 +36,12 @@ export function StatusBar() {
   const { advancedType } = useChartCandleTypes();
 
   return (
-    <footer className="flex min-h-6 shrink-0 items-center gap-2 border-t border-border bg-card px-2 text-xs text-muted-foreground max-md:min-h-8 max-md:py-1">
+    <footer className="flex h-[26px] shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap border-t border-border bg-card px-2 text-xs text-muted-foreground max-md:h-[24px]">
       <span className="shrink-0 font-medium text-foreground max-md:hidden">
         {state.symbol?.ticker ?? "—"}
       </span>
       <span className="shrink-0 max-md:hidden">{state.period?.label ?? ""}</span>
-      <div className="mx-1 hidden h-3 w-px shrink-0 bg-border max-md:hidden" />
+      <div className="mx-1 hidden h-3 w-px shrink-0 bg-border sm:block" />
       <CrosshairDataPanel />
       <div className="hidden flex-1 md:block" />
 
@@ -77,7 +77,7 @@ export function StatusBar() {
         </>
       )}
 
-      <div className="mx-1 hidden h-3 w-px shrink-0 bg-border max-md:hidden" />
+      <div className="mx-1 hidden h-3 w-px shrink-0 bg-border md:block" />
       <span className="shrink-0 max-md:hidden">
         <Clock timeZone={state.timezone} />
       </span>

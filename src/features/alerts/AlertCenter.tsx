@@ -2,6 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import {
   BellRing,
   Download,
+  Pause,
+  Play,
   Search,
   Upload,
   Volume2,
@@ -13,9 +15,14 @@ import {
   playAlertSound,
   testAlertNotification,
 } from "@/features/chart/components/AlertSound";
+import {
+  useAlertSoundPreferences,
+  type AlertSoundPreset,
+} from "./alertSoundPreferences";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { AlertEditor } from "./AlertEditor";
 import { AlertList } from "./AlertList";
@@ -55,6 +62,10 @@ export function AlertCenter({ initialPrice }: AlertCenterProps) {
     notificationPermission,
     requestNotificationPermission,
   } = useAlerts();
+  const {
+    preferences: soundPreferences,
+    updatePreferences: updateSoundPreferences,
+  } = useAlertSoundPreferences();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<AlertStatusFilter>("all");
   const [targetFilter, setTargetFilter] = useState<AlertTargetFilter>("all");
@@ -70,6 +81,22 @@ export function AlertCenter({ initialPrice }: AlertCenterProps) {
     [alerts, query, statusFilter, targetFilter],
   );
   const editingAlert = editingId ? alerts.find((alert) => alert.id === editingId) ?? null : null;
+  const enabledAlertCount = alerts.filter((alert) => alert.enabled !== false).length;
+  const pausedAlertCount = alerts.length - enabledAlertCount;
+
+  const setAllAlertsEnabled = (enabled: boolean) => {
+    let changed = 0;
+    for (const alert of alerts) {
+      if ((alert.enabled !== false) === enabled) continue;
+      if (setAlertEnabled(alert.id, enabled)) changed += 1;
+    }
+    setFeedback({
+      tone: "info",
+      text: enabled
+        ? tt("al.resumedCount", "Resumed {{count}} alerts.", { count: changed })
+        : tt("al.pausedCount", "Paused {{count}} alerts.", { count: changed }),
+    });
+  };
 
   const permissionText =
     notificationPermission === "granted"
@@ -136,6 +163,7 @@ export function AlertCenter({ initialPrice }: AlertCenterProps) {
           evaluation: definition.evaluation,
           expiresAt: definition.expiresAt,
           enabled: definition.enabled,
+          comparison: definition.comparison,
           channel: definition.channel,
         },
       );
@@ -247,28 +275,77 @@ export function AlertCenter({ initialPrice }: AlertCenterProps) {
         </div>
       </div>
 
-      <div className="flex flex-col gap-2 rounded-md border border-border px-2 py-2 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-xs text-muted-foreground">{permissionText}</p>
-        <div className="flex flex-wrap items-center gap-1">
+      <div className="space-y-2 rounded-md border border-border px-2 py-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-muted-foreground">{permissionText}</p>
+          <div className="flex flex-wrap items-center gap-1">
+            <Button type="button" variant="outline" size="xs" onClick={() => void runNotificationTest()}>
+              <BellRing className="size-3" /> {tt("al.testNotification", "Test notification")}
+            </Button>
+            {notificationPermission === "default" && (
+              <Button type="button" variant="outline" size="xs" onClick={() => void requestNotificationPermission()}>
+                {tt("al.enableNotifications", "Enable")}
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-col gap-2 border-t border-border/60 pt-2 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <label className="flex items-center gap-2">
+              <Switch
+                size="sm"
+                checked={soundPreferences.enabled}
+                onCheckedChange={(enabled) => updateSoundPreferences({ enabled })}
+                aria-label={tt("al.soundEnabled", "Alert sound")}
+              />
+              {tt("al.soundEnabled", "Alert sound")}
+            </label>
+            <label className="flex items-center gap-1.5">
+              {tt("al.soundPreset", "Sound")}
+              <select
+                value={soundPreferences.preset}
+                onChange={(event) => updateSoundPreferences({ preset: event.target.value as AlertSoundPreset })}
+                aria-label={tt("al.soundPreset", "Sound")}
+                className={filterSelectClass}
+                disabled={!soundPreferences.enabled}
+              >
+                <option value="beep" className="bg-popover">{tt("al.soundBeep", "Beep")}</option>
+                <option value="chime" className="bg-popover">{tt("al.soundChime", "Chime")}</option>
+                <option value="pulse" className="bg-popover">{tt("al.soundPulse", "Pulse")}</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5">
+              {tt("al.soundVolume", "Volume")}
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={Math.round(soundPreferences.volume * 100)}
+                onChange={(event) => updateSoundPreferences({ volume: Number(event.target.value) / 100 })}
+                aria-label={tt("al.soundVolume", "Volume")}
+                className="h-1.5 w-24 accent-primary disabled:opacity-50"
+                disabled={!soundPreferences.enabled}
+              />
+              <span className="w-8 tabular-nums">{Math.round(soundPreferences.volume * 100)}%</span>
+            </label>
+          </div>
           <Button
             type="button"
             variant="outline"
             size="xs"
             onClick={() => {
-              playAlertSound();
-              setFeedback({ tone: "info", text: tt("al.testSoundPlayed", "Test sound requested.") });
+              playAlertSound(soundPreferences);
+              setFeedback({
+                tone: "info",
+                text: soundPreferences.enabled
+                  ? tt("al.testSoundPlayed", "Test sound requested.")
+                  : tt("al.testSoundMuted", "Alert sound is currently muted; no sound was played."),
+              });
             }}
           >
             <Volume2 className="size-3" /> {tt("al.testSound", "Test sound")}
           </Button>
-          <Button type="button" variant="outline" size="xs" onClick={() => void runNotificationTest()}>
-            <BellRing className="size-3" /> {tt("al.testNotification", "Test notification")}
-          </Button>
-          {notificationPermission === "default" && (
-            <Button type="button" variant="outline" size="xs" onClick={() => void requestNotificationPermission()}>
-              {tt("al.enableNotifications", "Enable")}
-            </Button>
-          )}
         </div>
       </div>
 
@@ -302,9 +379,27 @@ export function AlertCenter({ initialPrice }: AlertCenterProps) {
           })}
         </span>
         {alerts.length > 0 && (
-          <Button variant="ghost" size="xs" onClick={clearAlerts}>
-            {tt("al.clearAll", "Clear all")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-1">
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setAllAlertsEnabled(false)}
+              disabled={enabledAlertCount === 0}
+            >
+              <Pause className="size-3" /> {tt("al.pauseAll", "Pause all")}
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setAllAlertsEnabled(true)}
+              disabled={pausedAlertCount === 0}
+            >
+              <Play className="size-3" /> {tt("al.resumeAll", "Resume all")}
+            </Button>
+            <Button variant="ghost" size="xs" onClick={clearAlerts}>
+              {tt("al.clearAll", "Clear all")}
+            </Button>
+          </div>
         )}
       </div>
 

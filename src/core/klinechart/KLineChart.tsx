@@ -33,6 +33,35 @@ function updateForwardedRef(ref: Ref<Chart> | undefined, chart: Chart | null) {
   }
 }
 
+type SymbolProp = NonNullable<KLineChartProps["symbol"]>;
+
+/**
+ * klinecharts `setSymbol` merges the incoming object into its previous
+ * internal SymbolInfo. That is useful for partial updates but wrong for market
+ * switches: metadata/source/tick fields from the previous venue survive when
+ * the next reduced symbol omits them. Build a replacement that explicitly
+ * shadows every stale key with `undefined` (Object.assign copies own undefined
+ * values) and preserves explicit undefined precision so klinecharts' procedural
+ * default is not mistaken for user/venue metadata by the data loader.
+ */
+export function buildReplacementSymbol(
+  current: unknown,
+  next: SymbolProp,
+): SymbolProp {
+  const nextRecord = next as Record<string, unknown>;
+  const replacement: Record<string, unknown> = {
+    ...nextRecord,
+    pricePrecision: nextRecord.pricePrecision,
+    volumePrecision: nextRecord.volumePrecision,
+  };
+  if (current && typeof current === "object") {
+    for (const key of Object.keys(current as Record<string, unknown>)) {
+      if (!(key in replacement)) replacement[key] = undefined;
+    }
+  }
+  return replacement as SymbolProp;
+}
+
 /**
  * Subscribes to a chart action using a stable handler.
  * The latest callback is always read from a ref to avoid re-subscribing on
@@ -190,7 +219,7 @@ const KLineChartInner = forwardRef<Chart, KLineChartProps>(
 
     useEffect(() => {
       if (!chart || !symbol) return;
-      chart.setSymbol(symbol);
+      chart.setSymbol(buildReplacementSymbol(chart.getSymbol(), symbol));
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [chart, symbolKey]);
 

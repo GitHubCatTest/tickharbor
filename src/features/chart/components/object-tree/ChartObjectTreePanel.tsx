@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from "react";
+import { useKlinechartsUI } from "@/core/headless";
 import { useChartInteraction } from "@/features/chart/context/chart-interaction-context";
 import { getChartToolIcon } from "@/features/chart/components/chart-tool-icons";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
@@ -77,13 +78,30 @@ export function ChartObjectTreePanel({
       collapseGroup: t("objectTree.collapseGroup"),
       confirmDeleteTitle: t("objectTree.confirmDeleteTitle"),
       confirmClearTitle: t("objectTree.confirmClearTitle"),
+      confirmDeleteSelectionTitle: t("objectTree.confirmDeleteSelectionTitle"),
       cancel: t("objectTree.cancel"),
       deleteAction: t("objectTree.deleteAction"),
       clearAction: t("objectTree.clearAction"),
+      bulkHide: t("objectTree.bulkHide"),
+      bulkShow: t("objectTree.bulkShow"),
+      bulkLock: t("objectTree.bulkLock"),
+      bulkUnlock: t("objectTree.bulkUnlock"),
+      bulkDuplicate: t("objectTree.bulkDuplicate"),
+      bulkDelete: t("objectTree.bulkDelete"),
+      bringToFront: t("objectTree.bringToFront"),
+      sendToBack: t("objectTree.sendToBack"),
+      bringForward: t("objectTree.bringForward"),
+      sendBackward: t("objectTree.sendBackward"),
+      clearSelection: t("objectTree.clearSelection"),
+      allHiddenHint: t("objectTree.allHiddenHint"),
       objectSummary: (total, visible) =>
         t("objectTree.summary", { total, visible }),
+      selectionSummary: (count) =>
+        t("objectTree.selectionSummary", { count }),
       deleteDescription: (label) =>
         t("objectTree.deleteDescription", { label }),
+      deleteSelectionDescription: (count) =>
+        t("objectTree.deleteSelectionDescription", { count }),
       clearDescription: (count) =>
         t("objectTree.clearDescription", { count }),
     }),
@@ -95,6 +113,8 @@ export function ChartObjectTreePanel({
   );
 
   const tree = useObjectTree({ formatTypeLabel, formatCategoryLabel });
+  const { state } = useKlinechartsUI();
+  const pricePrecision = state.symbol?.pricePrecision;
 
   const renderObjectIcon = useCallback((item: ObjectTreeItem) => {
     const Icon = getChartToolIcon(item.name);
@@ -115,18 +135,30 @@ export function ChartObjectTreePanel({
     [interaction, onSelectObject],
   );
 
-  const handleDeleteObject = useCallback(
-    (id: string) => {
-      const removed = tree.removeObject(id);
-      if (
-        removed &&
-        interaction.focusedTarget?.kind === "overlay" &&
-        interaction.focusedTarget.id === id
-      ) {
+  const clearFocusIfRemoved = useCallback(
+    (removedIds: readonly string[]) => {
+      const focused = interaction.focusedTarget;
+      if (focused?.kind === "overlay" && removedIds.includes(focused.id)) {
         interaction.clearFocus();
       }
     },
-    [tree, interaction],
+    [interaction],
+  );
+
+  const handleDeleteObject = useCallback(
+    (id: string) => {
+      const removed = tree.removeObject(id);
+      if (removed) clearFocusIfRemoved([id]);
+    },
+    [tree, clearFocusIfRemoved],
+  );
+
+  const handleDeleteObjects = useCallback(
+    (ids: string[]) => {
+      const removed = tree.removeObjects(ids);
+      if (removed > 0) clearFocusIfRemoved(ids);
+    },
+    [tree, clearFocusIfRemoved],
   );
 
   const handleClearVisibleObjects = useCallback(() => {
@@ -145,10 +177,24 @@ export function ChartObjectTreePanel({
       ? interaction.focusedTarget.id
       : undefined;
 
+  const mergedLabels = useMemo<Partial<ObjectTreePanelLabels>>(
+    () => ({
+      ...panelLabels,
+      // Precision-aware price badge for single-point drawings (horizontal
+      // lines). Falls back to the raw number when the symbol is unknown.
+      formatPointValue: (value) =>
+        pricePrecision !== undefined && Number.isFinite(value)
+          ? value.toFixed(pricePrecision)
+          : String(value),
+      ...(labels?.formatPointValue ? { formatPointValue: labels.formatPointValue } : {}),
+    }),
+    [panelLabels, pricePrecision, labels],
+  );
+
   return (
     <ObjectTreePanel
       className={className}
-      labels={panelLabels}
+      labels={mergedLabels}
       groups={tree.groups}
       symbolLabel={tree.symbolTicker}
       focusedObjectId={focusedObjectId}
@@ -160,6 +206,14 @@ export function ChartObjectTreePanel({
       onRenameObject={tree.renameObject}
       onDeleteObject={handleDeleteObject}
       onClearVisibleObjects={handleClearVisibleObjects}
+      onSetObjectsVisibility={tree.setObjectsVisible}
+      onSetObjectsLock={tree.setObjectsLocked}
+      onDeleteObjects={handleDeleteObjects}
+      onDuplicateObjects={tree.duplicateObjects}
+      onBringObjectsToFront={tree.bringObjectsToFront}
+      onSendObjectsToBack={tree.sendObjectsToBack}
+      onBringObjectsForward={tree.bringObjectsForward}
+      onSendObjectsBackward={tree.sendObjectsBackward}
     />
   );
 }

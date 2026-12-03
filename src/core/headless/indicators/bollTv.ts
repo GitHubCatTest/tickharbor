@@ -1,9 +1,11 @@
 import type { IndicatorTemplate, KLineData, Indicator } from "klinecharts";
 import TA from "../utils/TA";
+import { isPositiveFiniteNumber, isPositiveInteger, nullResult } from "./indicatorUtils";
 
 const bollTv: IndicatorTemplate = {
   name: "BOLL_TV",
   shortName: "BOLL (TV)",
+  series: "price",
   calcParams: [20, 2],
   figures: [
     { key: "mid", title: "Mid: ", type: "line" },
@@ -13,6 +15,9 @@ const bollTv: IndicatorTemplate = {
   calc: (dataList: KLineData[], indicator: Indicator) => {
     const period = indicator.calcParams[0] as number;
     const multiplier = indicator.calcParams[1] as number;
+    if (!isPositiveInteger(period) || !isPositiveFiniteNumber(multiplier)) {
+      return nullResult(dataList.length, ["mid", "upper", "lower"]);
+    }
     const closes = dataList.map((d) => d.close);
     const { mid, upper, lower } = TA.bollinger(closes, period, multiplier);
     return dataList.map((_, i) => ({

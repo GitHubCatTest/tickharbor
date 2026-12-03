@@ -1,8 +1,28 @@
-import { ManagedSocket, notifyListeners, removeLatestListener } from "./ws";
+import { ManagedSocket } from "./ws";
 import { filterSymbolUniverse, SEARCH_MATCH_LIMIT } from "./search-utils";
+import type { VenueSymbolMetadata } from "./symbol-metadata";
 import { postJson } from "./http";
 import { InFlightCache, UniverseCache } from "./cache";
-import { approximatePeriodMs, filterCandleWindow, sortAndDedupeCandles } from "./candles";
+import {
+  aggregateCandlesByBucket,
+  alignedLookbackStartMs,
+  bucketKey,
+  expandFromForBucket,
+  expandToForBucket,
+  filterCandleWindow,
+  CandleAggregator,
+  mergeBaseCandleCache,
+  partsPerBucketBound,
+  sortAndDedupeCandles,
+} from "./candles";
+import {
+  fixedBucket,
+  type NativePeriodPlan,
+  pickFixedBase,
+  planCalendarTarget,
+  resolvePeriodTarget,
+} from "./period-plan";
+import { BarSubscriberSet } from "./subscribers";
 import type {
   DataSource,
   DepthLevel,
@@ -18,40 +38,61 @@ const WS = "wss://api.hyperliquid.xyz/ws";
 const CANDLE_LOOKBACK_LIMIT = 5000;
 
 const POPULAR: PartialSymbolInfo[] = [
-  { ticker: "BTC", name: "Bitcoin Perpetual", volumePrecision: 5, coin: "BTC", marketType: "perp" },
-  { ticker: "ETH", name: "Ethereum Perpetual", volumePrecision: 4, coin: "ETH", marketType: "perp" },
-  { ticker: "SOL", name: "Solana Perpetual", volumePrecision: 2, coin: "SOL", marketType: "perp" },
-  { ticker: "HYPE", name: "Hyperliquid Perpetual", volumePrecision: 2, coin: "HYPE", marketType: "perp" },
+  { ticker: "BTC", name: "Bitcoin Perpetual", volumePrecision: 5, coin: "BTC", marketType: "perp", metadata: { baseAsset: "BTC", quoteAsset: "USDC", marketType: "perp", venueSymbol: "BTC", stepSize: 1e-5, status: "unknown" } },
+  { ticker: "ETH", name: "Ethereum Perpetual", volumePrecision: 4, coin: "ETH", marketType: "perp", metadata: { baseAsset: "ETH", quoteAsset: "USDC", marketType: "perp", venueSymbol: "ETH", stepSize: 1e-4, status: "unknown" } },
+  { ticker: "SOL", name: "Solana Perpetual", volumePrecision: 2, coin: "SOL", marketType: "perp", metadata: { baseAsset: "SOL", quoteAsset: "USDC", marketType: "perp", venueSymbol: "SOL", stepSize: 1e-2, status: "unknown" } },
+  { ticker: "HYPE", name: "Hyperliquid Perpetual", volumePrecision: 2, coin: "HYPE", marketType: "perp", metadata: { baseAsset: "HYPE", quoteAsset: "USDC", marketType: "perp", venueSymbol: "HYPE", stepSize: 1e-2, status: "unknown" } },
 ];
 
 /**
  * Hyperliquid-supported intervals, documented for both REST candleSnapshot
- * and the websocket candle subscription.
+ * and the websocket candle subscription:
+ * 1m 3m 5m 15m 30m 1h 2h 4h 8h 12h 1d 3d 1w 1M. 1440/4320 represent the daily
+ * candles inside the solver grid so multi-day spans aggregate exactly.
  * Sources:
  * https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint
  * https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/subscriptions
  */
+const NATIVE_MINUTES = [1, 3, 5, 15, 30, 60, 120, 240, 480, 720, 1440, 4320];
+
+function formatNativeMinutes(minutes: number): string {
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1440) return `${minutes / 60}h`;
+  return `${minutes / 1440}d`;
+}
+
+/**
+ * Exact period plan for Hyperliquid. Native intervals are used verbatim;
+ * missing ones (10m, 45m, 3h, 6h, years, ...) are aggregated deterministically
+ * from the largest documented base interval that evenly divides the target.
+ */
+export function hyperliquidPeriodPlan(period: TerminalPeriod): NativePeriodPlan<string> {
+  const target = resolvePeriodTarget(period);
+  if (target.kind === "fixed") {
+    const choice = pickFixedBase(target.minutes, NATIVE_MINUTES);
+    const base = formatNativeMinutes(choice.baseMinutes);
+    return {
+      rest: base,
+      ws: base,
+      baseMs: choice.baseMinutes * 60_000,
+      bucket: choice.factor > 1 ? fixedBucket(target.minutes) : undefined,
+    };
+  }
+  if (target.kind === "week") {
+    return { rest: "1w", ws: "1w", baseMs: 7 * 86_400_000 };
+  }
+  const calendar = planCalendarTarget(target, { month: true });
+  return {
+    rest: "1M",
+    ws: "1M",
+    baseMs: calendar.baseMs,
+    bucket: calendar.bucket,
+  };
+}
+
+/** Native base interval string used for REST/WS (see {@link hyperliquidPeriodPlan}). */
 export function hyperliquidPeriodToInterval(period: TerminalPeriod): string {
-  const { span, type } = period;
-  if (type === "minute" || type === "hour") {
-    const supported = [1, 3, 5, 15, 30, 60, 120, 240, 480, 720];
-    const total = type === "hour" ? span * 60 : span;
-    const minutes = supported.includes(total)
-      ? total
-      : [...supported].reverse().find((m) => m < total) ?? 1;
-    return minutes < 60 ? `${minutes}m` : `${minutes / 60}h`;
-  }
-  switch (type) {
-    case "day":
-      return span === 3 ? "3d" : "1d";
-    case "week":
-      return "1w";
-    case "month":
-    case "year":
-      return "1M";
-    default:
-      return "1d";
-  }
+  return hyperliquidPeriodPlan(period).rest;
 }
 
 interface HyperliquidPerpAsset {
@@ -120,11 +161,10 @@ export class HyperliquidDataSource implements DataSource {
     ttlMs: 30 * 60_000,
   });
   private readonly historyCache = new InFlightCache();
+  /** Latest base candles per `<coin>|<baseMs>`, used to seed live aggregators. */
+  private readonly baseCandleCache = new Map<string, KLineData[]>();
   private socket: ManagedSocket | null = null;
-  private readonly topics = new Map<
-    string,
-    { callbacks: Set<(data: KLineData) => void>; refCount: number }
-  >();
+  private readonly topics = new Map<string, BarSubscriberSet>();
   /** Display ticker -> exchange subscription coin, populated by the cached universe. */
   private readonly coinsByTicker = new Map<string, string>();
 
@@ -143,14 +183,38 @@ export class HyperliquidDataSource implements DataSource {
 
       const perps = (perpResult.value.universe ?? [])
         .filter((asset) => asset.name && !asset.isDelisted)
-        .map<PartialSymbolInfo>((asset) => ({
-          ticker: asset.name,
-          name: `${asset.name} Perpetual`,
-          shortName: asset.name,
-          volumePrecision: asset.szDecimals ?? 4,
-          coin: asset.name,
-          marketType: "perp",
-        }));
+        .map<PartialSymbolInfo>((asset) => {
+          // szDecimals is the documented size precision; the quantity step is
+          // exactly 10^-szDecimals. Perps are USDC-margined per the official
+          // docs. Hyperliquid's price tick is a significant-figures rule (not
+          // a static increment), so no static tickSize is exported rather
+          // than emitting a wrong one. No minimum notional or listing date is
+          // exposed in the public meta payload.
+          const szDecimals =
+            typeof asset.szDecimals === "number" &&
+            Number.isInteger(asset.szDecimals) &&
+            asset.szDecimals >= 0 &&
+            asset.szDecimals <= 32
+              ? asset.szDecimals
+              : 4;
+          const metadata: VenueSymbolMetadata = {
+            baseAsset: asset.name,
+            quoteAsset: "USDC",
+            marketType: "perp",
+            venueSymbol: asset.name,
+            stepSize: 1 / 10 ** szDecimals,
+            status: "trading",
+          };
+          return {
+            ticker: asset.name,
+            name: `${asset.name} Perpetual`,
+            shortName: asset.name,
+            volumePrecision: szDecimals,
+            coin: asset.name,
+            marketType: "perp",
+            metadata,
+          };
+        });
 
       const spots: PartialSymbolInfo[] = [];
       if (spotResult.status === "fulfilled") {
@@ -163,15 +227,32 @@ export class HyperliquidDataSource implements DataSource {
           const baseName = base?.name ?? `Token ${pair.tokens[0]}`;
           const quoteName = quote?.name ?? `Token ${pair.tokens[1]}`;
           const canonical = pair.isCanonical === true || pair.name.includes("/");
+          const szDecimals =
+            typeof base?.szDecimals === "number" &&
+            Number.isInteger(base.szDecimals) &&
+            base.szDecimals >= 0 &&
+            base.szDecimals <= 32
+              ? base.szDecimals
+              : 4;
+          // Official spot rule: PURR/USDC uses its literal name; every other
+          // pair uses @{index} in candle/book subscriptions.
+          const coin = canonical ? pair.name : `@${pair.index}`;
+          const metadata: VenueSymbolMetadata = {
+            baseAsset: base?.name,
+            quoteAsset: quote?.name,
+            marketType: "spot",
+            venueSymbol: coin,
+            stepSize: 1 / 10 ** szDecimals,
+            status: "trading",
+          };
           spots.push({
             ticker: canonical ? pair.name : `${baseName}/${quoteName}`,
             name: `${baseName} / ${quoteName} Spot`,
             shortName: baseName,
-            volumePrecision: base?.szDecimals ?? 4,
-            // Official spot rule: PURR/USDC uses its literal name; every other
-            // pair uses @{index} in candle/book subscriptions.
-            coin: canonical ? pair.name : `@${pair.index}`,
+            volumePrecision: szDecimals,
+            coin,
             marketType: "spot",
+            metadata,
           });
         }
       }
@@ -236,31 +317,50 @@ export class HyperliquidDataSource implements DataSource {
     from: number,
     to: number,
   ): Promise<KLineData[]> {
-    const interval = hyperliquidPeriodToInterval(period);
+    const plan = hyperliquidPeriodPlan(period);
     const coin = await this.resolveCoin(symbol);
+    const cacheId = `${coin}|${plan.rest}|${plan.bucket ? bucketKey(plan.bucket) : "native"}|${from}|${to}`;
     return this.historyCache.load(
-      `${coin}|${interval}|${from}|${to}`,
+      cacheId,
       async () => {
         // endTime is inclusive in practice, while the Datafeed `to` bound is
         // exclusive. Only the newest 5000 candles are available, so size the
-        // initial lookback instead of asking from epoch zero. Source:
+        // initial lookback instead of asking from epoch zero. Widening the
+        // lower bound to the start of its bucket keeps the first aggregated
+        // candle complete instead of silently dropping early parts. Source:
         // https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint
-        const endTime = Math.max(0, to - 1);
-        const startTime = from > 0
-          ? from
-          : Math.max(0, endTime - CANDLE_LOOKBACK_LIMIT * approximatePeriodMs(period));
+        // The end widens to the bucket boundary so a straddling final candle
+        // is complete rather than silently partial.
+        const endTime = Math.max(0, expandToForBucket(plan.bucket, to) - 1);
+        const expandedFrom = expandFromForBucket(plan.bucket, from);
+        // Unbounded windows are row-limit anchored; align their start to the
+        // bucket grid so the oldest aggregate is complete, never partial.
+        const alignedStart = plan.bucket
+          ? alignedLookbackStartMs(plan.bucket, plan.baseMs, CANDLE_LOOKBACK_LIMIT, endTime)
+          : Math.max(0, endTime - CANDLE_LOOKBACK_LIMIT * plan.baseMs);
+        const startTime = expandedFrom > 0
+          ? expandedFrom
+          : alignedStart;
         const rows = await postJson<HyperliquidCandle[]>(INFO, {
           type: "candleSnapshot",
-          req: { coin, interval, startTime, endTime },
+          req: { coin, interval: plan.rest, startTime, endTime },
         });
         if (!Array.isArray(rows)) {
           throw new Error("Unexpected Hyperliquid candleSnapshot response");
         }
-        return filterCandleWindow(
-          sortAndDedupeCandles(rows.map(mapHyperliquidCandle)),
-          from,
-          to,
-        );
+        const candles = sortAndDedupeCandles(rows.map(mapHyperliquidCandle));
+        if (plan.bucket) {
+          mergeBaseCandleCache(
+            this.baseCandleCache,
+            `${coin}|${plan.baseMs}`,
+            candles,
+            partsPerBucketBound(plan.bucket, plan.baseMs) + 1,
+          );
+        }
+        const output = plan.bucket
+          ? aggregateCandlesByBucket(candles, plan.bucket)
+          : candles;
+        return filterCandleWindow(output, from, to);
       },
     );
   }
@@ -293,7 +393,7 @@ export class HyperliquidDataSource implements DataSource {
           for (const candle of candles) {
             const topic = this.topics.get(subscriptionKey(candle.s, candle.i));
             if (!topic) continue;
-            notifyListeners(topic.callbacks, mapHyperliquidCandle(candle));
+            topic.publish(mapHyperliquidCandle(candle));
           }
         },
       });
@@ -308,42 +408,46 @@ export class HyperliquidDataSource implements DataSource {
     callback: (data: KLineData) => void,
   ): void {
     const coin = this.knownCoinForSymbol(symbol);
-    const interval = hyperliquidPeriodToInterval(period);
-    const key = subscriptionKey(coin, interval);
+    const plan = hyperliquidPeriodPlan(period);
+    const key = subscriptionKey(coin, plan.ws);
+    let aggregator: CandleAggregator | undefined;
+    if (plan.bucket) {
+      aggregator = new CandleAggregator(plan.bucket);
+      const seed = this.baseCandleCache.get(`${coin}|${plan.baseMs}`);
+      if (seed) aggregator.seed(seed);
+    }
     const existing = this.topics.get(key);
     if (existing) {
-      existing.callbacks.add(callback);
-      existing.refCount += 1;
+      existing.add(callback, aggregator);
       return;
     }
-    this.topics.set(key, { callbacks: new Set([callback]), refCount: 1 });
+    const subscribers = new BarSubscriberSet();
+    subscribers.add(callback, aggregator);
+    this.topics.set(key, subscribers);
     const socket = this.ensureSocket();
     if (socket.isOpen()) {
       socket.send({
         method: "subscribe",
-        subscription: { type: "candle", coin, interval },
+        subscription: { type: "candle", coin, interval: plan.ws },
       });
     }
   }
 
   unsubscribe(symbol: SymbolInfo, period: TerminalPeriod): void {
     const coin = this.knownCoinForSymbol(symbol);
-    const interval = hyperliquidPeriodToInterval(period);
-    const key = subscriptionKey(coin, interval);
+    const plan = hyperliquidPeriodPlan(period);
+    const key = subscriptionKey(coin, plan.ws);
     const state = this.topics.get(key);
     if (!state) return;
-    state.refCount -= 1;
-    if (state.refCount > 0) {
-      removeLatestListener(state.callbacks);
-      return;
-    }
+    state.removeLatest();
+    if (state.size > 0) return;
     this.topics.delete(key);
     if (this.socket?.isOpen()) {
       // Hyperliquid requires the unsubscribe subscription object to match the
       // original subscribe object exactly.
       this.socket.send({
         method: "unsubscribe",
-        subscription: { type: "candle", coin, interval },
+        subscription: { type: "candle", coin, interval: plan.ws },
       });
     }
     if (this.topics.size === 0) {

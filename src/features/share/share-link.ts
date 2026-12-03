@@ -14,7 +14,13 @@ import {
   isAdvancedChartTypeKey,
   normalizeAdvancedChartTypeConfigs,
 } from "@/features/chart/lib/chart-types";
-import { CANDLE_TYPES } from "@/core/headless/data/candle-types";
+import { CANDLE_TYPES, isTimeSeriesChartTypeKey } from "@/core/headless/data/candle-types";
+import { DEFAULT_PERIODS } from "@/core/headless/data/periods";
+import {
+  compareSeriesSnapshotMatches,
+  createCompareSeriesSnapshot,
+  normalizeCompareSeriesSnapshot,
+} from "@/core/headless/utils/compareState";
 import {
   DEFAULT_WORKSPACE_SYNC_SETTINGS,
   normalizeWorkspaceCellSnapshot,
@@ -23,17 +29,23 @@ import {
   normalizeWorkspaceSyncSettings,
 } from "@/features/workspace/workspace-layout";
 import {
+  DEFAULT_SHARE_CHART_SETTINGS,
+  SHARE_STATE_VERSION,
   buildShareUrl,
   decodeShareStateFromUrl,
+  normalizeShareChartSettings,
   validateShareState,
+  type ShareChartSettings,
   type ShareState,
 } from "./share-state";
 
 const WORKSPACE_RATIOS_STORAGE_KEY = "workspace.grid-ratios";
+const CHART_SETTINGS_STORAGE_KEY = "settings";
 
 function normalizeChartType(value: unknown): string {
   return typeof value === "string" &&
     (CANDLE_TYPES.some((type) => type.key === value) ||
+      isTimeSeriesChartTypeKey(value) ||
       value === HEIKIN_ASHI_KEY ||
       isAdvancedChartTypeKey(value))
     ? value
@@ -45,28 +57,73 @@ function normalizeIndicators(input: PersistedChartIndicators): PersistedChartInd
     main: input.main.filter((entry) => typeof entry === "string" && entry.trim()).slice(0, 100),
     sub: input.sub.filter((entry) => typeof entry === "string" && entry.trim()).slice(0, 100),
     params: input.params,
+    // Visibility overrides are already sanitized by loadPersistedIndicators;
+    // pass them through so a share link carries the hidden-indicator state.
+    ...(input.visibility ? { visibility: input.visibility } : {}),
   };
 }
 
-/** Collect the durable browser-local state represented by a share link. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Read provider chart settings with the same missing-key semantics as the
+ * settings hook (defaults first, persisted values overlaid), then validate the
+ * complete object. Unknown future keys are not carried into a v2 link.
+ */
+function collectChartSettings(): ShareChartSettings | null {
+  const persisted = loadPersisted<unknown>(CHART_SETTINGS_STORAGE_KEY, null);
+  const merged: Record<string, unknown> = { ...DEFAULT_SHARE_CHART_SETTINGS };
+  if (isRecord(persisted)) {
+    for (const key of Object.keys(DEFAULT_SHARE_CHART_SETTINGS)) {
+      if (Object.prototype.hasOwnProperty.call(persisted, key)) merged[key] = persisted[key];
+    }
+  }
+  return normalizeShareChartSettings(merged);
+}
+
+/**
+ * Collect the durable browser-local state represented by a share link.
+ *
+ * Compare entries use the same durable, source-aware handoff the provider
+ * restores on boot. Projected values, anchors and live drawings remain absent:
+ * those are runtime artifacts rather than portable declarative state.
+ */
 export function collectShareState(): ShareState | null {
   const persistedSymbol = ensureChartSymbolSource(
     loadPersisted<PartialSymbolInfo>("symbol", defaultSymbol),
   );
   const source = String(persistedSymbol.source ?? "").trim().toLowerCase();
   const ticker = String(persistedSymbol.ticker ?? "").trim().toUpperCase();
-  const period = loadPersisted("period", "15m");
+  const persistedPeriod = loadPersisted("period", "15m");
+  const period = typeof persistedPeriod === "string" ? persistedPeriod : "15m";
   const indicators = normalizeIndicators(loadPersistedIndicators());
+  const settings = collectChartSettings();
+  if (!settings) return null;
+  const persistedCompare = normalizeCompareSeriesSnapshot(loadPersisted("compare", null));
+  const terminalPeriod = DEFAULT_PERIODS.find((candidate) => candidate.label === period) ?? null;
+  const compareSeries =
+    persistedCompare &&
+    compareSeriesSnapshotMatches(
+      persistedCompare,
+      { source, ticker },
+      terminalPeriod,
+    )
+      ? persistedCompare.series
+      : [];
   const candidate: ShareState = {
-    version: 1,
+    version: SHARE_STATE_VERSION,
     chart: {
       symbol: { source, ticker },
-      period: typeof period === "string" ? period : "15m",
+      period,
       chartType: normalizeChartType(loadPersisted("candleType", "candle_solid")),
       chartTypeConfigs: normalizeAdvancedChartTypeConfigs(
         loadPersisted(CHART_TYPE_CONFIGS_STORAGE_KEY, DEFAULT_ADVANCED_CHART_TYPE_CONFIGS),
       ),
       indicators,
+      settings,
+      compareSeries,
     },
     workspace: {
       layout: normalizeWorkspaceLayoutId(loadPersisted("workspace.layout", "1x1")),
@@ -101,6 +158,25 @@ export function applyShareState(state: ShareState): void {
   savePersisted("candleType", state.chart.chartType);
   savePersisted(CHART_TYPE_CONFIGS_STORAGE_KEY, state.chart.chartTypeConfigs);
   savePersisted("indicators", state.chart.indicators);
+  // Migrated v1 links deliberately have no settings slice. Leave the receiving
+  // browser's settings untouched for those links instead of overwriting them
+  // with defaults the sender never expressed.
+  if (state.chart.settings) {
+    savePersisted(CHART_SETTINGS_STORAGE_KEY, state.chart.settings);
+  }
+  // Compare entries are context-bound by construction: persist the same full
+  // snapshot shape the provider owns so boot can validate symbol/period before
+  // restoring them.
+  if (state.chart.compareSeries !== undefined) {
+    savePersisted(
+      "compare",
+      createCompareSeriesSnapshot(
+        state.chart.symbol,
+        DEFAULT_PERIODS.find((candidate) => candidate.label === state.chart.period) ?? null,
+        state.chart.compareSeries,
+      ),
+    );
+  }
 
   if (state.workspace) {
     savePersisted("workspace.layout", state.workspace.layout);

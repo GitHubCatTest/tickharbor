@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { KLineChart } from "../../klinechart";
-import type { Chart, Options, DeepPartial, Styles } from "klinecharts";
+import type { Chart, DataLoader, Options, DeepPartial, Styles } from "klinecharts";
 import {
   useKlinechartsUI,
 } from "../provider/ChartTerminalContext";
@@ -39,6 +39,19 @@ export interface ChartCanvasProps {
    * `<KLineChart>` as the `styles` prop.
    */
   styles?: string | DeepPartial<Styles>;
+  /**
+   * Optional pre-composed data loader. When omitted, ChartCanvas creates the
+   * standard provider/datafeed loader (including replay interception and
+   * stale-init protection). Feature layers can pass a decorated loader here
+   * without replacing the chart lifecycle or indicator bootstrap.
+   */
+  dataLoader?: DataLoader;
+  /**
+   * Runs immediately after chart creation and before the provider's default
+   * indicators are created. Use this for internal paint plumbing whose z-order
+   * must stay below user-created main-pane indicators.
+   */
+  prepareChart?: (chart: Chart) => void;
 }
 
 /**
@@ -63,7 +76,7 @@ export interface ChartCanvasProps {
  */
 export const ChartCanvas = forwardRef<Chart, ChartCanvasProps>(
   function ChartCanvas(
-    { className, style, children, options, styles },
+    { className, style, children, options, styles, dataLoader: dataLoaderOverride, prepareChart },
     ref,
   ): ReactNode {
     const {
@@ -94,9 +107,10 @@ export const ChartCanvas = forwardRef<Chart, ChartCanvasProps>(
       }
     }, []);
 
-    const dataLoader = useMemo(
-      () =>
-        createDataLoader(
+    const generatedDataLoader = useMemo(
+      () => {
+        if (dataLoaderOverride) return null;
+        return createDataLoader(
           datafeed,
           dispatch,
           {
@@ -109,9 +123,18 @@ export const ChartCanvas = forwardRef<Chart, ChartCanvasProps>(
           // async getBars callbacks, long after render has committed.
           // eslint-disable-next-line react-hooks/refs
           loaderGenRef,
-        ),
-      [datafeed, dispatch, replayActiveRef, replaySavedDataRef, replayIndexRef],
+        );
+      },
+      [
+        dataLoaderOverride,
+        datafeed,
+        dispatch,
+        replayActiveRef,
+        replaySavedDataRef,
+        replayIndexRef,
+      ],
     );
+    const dataLoader = dataLoaderOverride ?? generatedDataLoader ?? undefined;
 
     // Keep the latest default indicator lists in refs so `handleReady` stays
     // stable (only depends on `dispatch`) yet reads current values when the
@@ -157,6 +180,11 @@ export const ChartCanvas = forwardRef<Chart, ChartCanvasProps>(
 
     const handleReady = useCallback(
       (chart: Chart) => {
+        // Internal render plumbing must exist before default user indicators
+        // so same-zLevel paint order stays stable. The chart is not yet exposed
+        // through provider state at this point.
+        prepareChart?.(chart);
+
         // The bridge: register the chart instance so every hook can drive it.
         dispatch({ type: "SET_CHART", chart });
 
@@ -222,7 +250,7 @@ export const ChartCanvas = forwardRef<Chart, ChartCanvasProps>(
           }, 1500);
         }
       },
-      [dispatch, clearHeightWarnTimer, axisOverride],
+      [dispatch, clearHeightWarnTimer, axisOverride, prepareChart],
     );
 
     // Clear the registered chart on unmount: react-klinecharts disposes the

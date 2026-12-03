@@ -9,6 +9,7 @@ import { SyntheticDataSource } from "./synthetic";
 import type { PartialSymbolInfo } from "./types";
 
 export * from "./types";
+export * from "./symbol-metadata";
 export { DatafeedRegistry, createDatafeed } from "./registry";
 export { BinanceDataSource } from "./binance";
 export { BybitDataSource } from "./bybit";

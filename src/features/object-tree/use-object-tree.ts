@@ -12,6 +12,7 @@ import {
   writeObjectTreeLabel,
   type ObjectTreeGroup,
 } from "./model";
+import { useObjectOperations } from "./use-object-operations";
 
 
 // Object-tree metadata does not affect visibility/lock and therefore cannot be
@@ -68,29 +69,70 @@ export interface UseObjectTreeReturn {
   removeObjects: (ids: readonly string[]) => number;
   /** Remove every currently visible drawing object. Hidden objects are left untouched. */
   clearVisibleObjects: () => number;
+  /**
+   * Batch visibility change recorded as ONE undoable `overlays_style_patched`
+   * action carrying exact before/after visibility flags. Objects already in
+   * the target state are skipped; returns the number actually changed.
+   */
+  setObjectsVisible: (ids: readonly string[], visible: boolean) => number;
+  /** Batch lock change — same undoable batch semantics as setObjectsVisible. */
+  setObjectsLocked: (ids: readonly string[], locked: boolean) => number;
+  /**
+   * Duplicate drawing objects in place. Each copy is an exact clone (points,
+   * styles, extendData including the object-tree label, lock/visible/mode)
+   * created on the same pane and stacked on top; no geometry offset is
+   * invented. The whole batch is ONE undoable `overlays_added` action.
+   * Returns the ids of the created copies in input order.
+   */
+  duplicateObjects: (ids: readonly string[]) => string[];
+  /**
+   * Move objects in front of every other overlay in their pane (zLevel
+   * override — no overlay is recreated). One undoable batch; no-op when the
+   * objects already sit in front. Returns the number repacked.
+   */
+  bringObjectsToFront: (ids: readonly string[]) => number;
+  /** Move objects behind every other overlay in their pane. Same undo semantics. */
+  sendObjectsToBack: (ids: readonly string[]) => number;
+  /**
+   * Move objects exactly one stacking position up (crossing the nearest
+   * non-target overlay above them). One undoable batch; no-op when nothing
+   * is left to cross. See computeObjectTreeZOrderStepPatches for the honest
+   * step and tie semantics.
+   */
+  bringObjectsForward: (ids: readonly string[]) => number;
+  /** Move objects exactly one stacking position down. Same undo semantics. */
+  sendObjectsBackward: (ids: readonly string[]) => number;
 }
 
 interface OverlaySnapshotSource {
   id: string;
   name: string;
+  paneId?: string;
   points?: unknown;
   styles?: unknown;
   extendData?: unknown;
   lock?: boolean;
   visible?: boolean;
   mode?: unknown;
+  zLevel?: number;
 }
 
 function snapshotOverlayForUndo(overlay: OverlaySnapshotSource) {
   return {
     name: overlay.name,
     id: overlay.id,
+    // paneId rides along so undo restores sub-pane drawings onto their own
+    // pane instead of defaulting them back onto the candle pane.
+    paneId: overlay.paneId,
     points: overlay.points,
     styles: overlay.styles,
     extendData: overlay.extendData,
     lock: overlay.lock,
     visible: overlay.visible,
     mode: overlay.mode,
+    // zLevel too: an undone removal must restore the drawing at its exact
+    // stacking position, not stacked on top of everything.
+    zLevel: overlay.zLevel,
   };
 }
 
@@ -129,6 +171,12 @@ export function useObjectTree(
   // scoped revision; structural and visibility/lock changes still arrive through
   // the shared snapshot.
   const [labelRevision, setLabelRevision] = useState(0);
+  // Point metadata (anchor count, single-point price) changes when the user
+  // drags a drawing, which the provider snapshot cannot diff either. This slow
+  // per-panel tick re-reads live overlays so displayed metadata converges
+  // within ~1.5s of a drag without making the shared snapshot pay a deep
+  // points comparison on every one of its 1s polls.
+  const [metaRevision, setMetaRevision] = useState(0);
 
   useEffect(
     () =>
@@ -137,6 +185,12 @@ export function useObjectTree(
       ),
     [state.chart],
   );
+
+  useEffect(() => {
+    if (!state.chart) return;
+    const timer = setInterval(() => setMetaRevision((revision) => revision + 1), 1500);
+    return () => clearInterval(timer);
+  }, [state.chart]);
 
   // The provider poller refreshes on chart creation and then once per second.
   // Force one scoped read when this consumer mounts/switches chart so the dock
@@ -147,12 +201,19 @@ export function useObjectTree(
 
   const groups = useMemo(() => {
     void labelRevision;
+    void metaRevision;
     const liveOverlays = state.chart?.getOverlays({ groupId: DRAWING_GROUP_ID }) ?? [];
     const liveById = new Map(liveOverlays.map((overlay) => [overlay.id, overlay]));
-    const overlays = drawingTools.overlays.map((overlay) => ({
-      ...overlay,
-      extendData: liveById.get(overlay.id)?.extendData,
-    }));
+    const overlays = drawingTools.overlays.map((overlay) => {
+      const live = liveById.get(overlay.id) as
+        | { extendData?: unknown; points?: unknown }
+        | undefined;
+      return {
+        ...overlay,
+        extendData: live?.extendData,
+        points: live?.points,
+      };
+    });
     return buildObjectTreeGroups(overlays, {
       formatTypeLabel: options.formatTypeLabel,
       formatCategoryLabel: options.formatCategoryLabel,
@@ -161,6 +222,7 @@ export function useObjectTree(
     drawingTools.overlays,
     state.chart,
     labelRevision,
+    metaRevision,
     options.formatTypeLabel,
     options.formatCategoryLabel,
   ]);
@@ -287,6 +349,37 @@ export function useObjectTree(
     return removeObjects(ids);
   }, [state.chart, removeObjects]);
 
+  // Visibility/lock/z-order/duplication mutations live in the shared
+  // operations hook (same undo-aware engine the single-object context menu
+  // and clipboard hotkeys use). The tree only adds selection-oriented
+  // aliases; there is exactly one implementation of the batch semantics.
+  const operations = useObjectOperations();
+  const duplicateObjects = operations.duplicateObjects;
+  const bringObjectsToFront = operations.bringObjectsToFront;
+  const sendObjectsToBack = operations.sendObjectsToBack;
+  const bringObjectsForward = operations.bringObjectsForward;
+  const sendObjectsBackward = operations.sendObjectsBackward;
+
+  // These are stable useCallbacks inside the operations hook — alias them
+  // directly instead of wrapping (a wrapper depending on the re-created
+  // operations object would invalidate every render).
+  const setObjectsVisible = operations.setObjectsVisible;
+  const setObjectsLocked = operations.setObjectsLocked;
+
+  const setObjectVisible = useCallback(
+    (id: string, visible: boolean) => {
+      setObjectsVisible([id], visible);
+    },
+    [setObjectsVisible],
+  );
+
+  const setObjectLocked = useCallback(
+    (id: string, locked: boolean) => {
+      setObjectsLocked([id], locked);
+    },
+    [setObjectsLocked],
+  );
+
   return {
     groups,
     totalCount: counts.totalCount,
@@ -294,11 +387,18 @@ export function useObjectTree(
     hiddenCount: counts.hiddenCount,
     lockedCount: counts.lockedCount,
     symbolTicker: state.symbol?.ticker,
-    setObjectVisible: drawingTools.setDrawingVisible,
-    setObjectLocked: drawingTools.setDrawingLocked,
+    setObjectVisible,
+    setObjectLocked,
     renameObject,
     removeObject,
     removeObjects,
     clearVisibleObjects,
+    setObjectsVisible,
+    setObjectsLocked,
+    duplicateObjects,
+    bringObjectsToFront,
+    sendObjectsToBack,
+    bringObjectsForward,
+    sendObjectsBackward,
   };
 }

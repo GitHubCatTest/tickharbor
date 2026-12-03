@@ -336,6 +336,7 @@ export interface TradingAdapter {
   ): ExecutionAccountSnapshot;
   listOrders(symbol?: string): readonly ExecutionOrderSnapshot[];
   listPositions(): readonly ExecutionPositionSnapshot[];
+  listTrades(symbol?: string): readonly ExecutionTradeSnapshot[];
   submitOrder(
     request: ExecutionOrderRequest,
     context?: ExecutionRequestContext,

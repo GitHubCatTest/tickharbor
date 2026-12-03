@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { Check, X } from "lucide-react";
-import { useKlinechartsUI, useAlerts, useDrawingTools } from "@/core/headless";
+import { useKlinechartsUI, useAlerts, useDrawingTools, isChartTypeRendererIndicator } from "@/core/headless";
 import type { Alert, AlertCondition } from "@/core/headless/provider/featureTypes";
 import { isAlertChannelCondition } from "@/core/headless/provider/featureTypes";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
@@ -9,10 +9,12 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
+  applyAlertTemplate,
   buildAlertSpec,
   createAlertDraft,
   type AlertDraft,
   type AlertEditorTargetKind,
+  type AlertTemplateId,
 } from "./alertEditorModel";
 
 interface AlertEditorProps {
@@ -69,6 +71,10 @@ function validationFallback(code: string): string {
     case "channel_invalid": return "Channel lower bound must be below the upper bound.";
     case "channel_unexpected": return "A channel is only valid for channel conditions.";
     case "channel_target_invalid": return "Channels are available for price and indicator targets.";
+    case "comparison_required": return "Choose the comparison indicator and figure.";
+    case "comparison_invalid": return "The comparison series is invalid.";
+    case "comparison_unexpected": return "A moving comparison cannot be combined with a channel condition.";
+    case "comparison_target_invalid": return "A moving comparison cannot be combined with a drawing target.";
     case "indicator_required": return "Choose an indicator and figure.";
     case "lookback_invalid": return "Lookback must be a whole number of bars.";
     case "drawing_required": return "Choose a horizontal or trend line drawing.";
@@ -109,6 +115,7 @@ export function AlertEditor({
     const seen = new Set<string>();
     const indicators = state.chart?.getIndicators() ?? [];
     return indicators.flatMap((indicator) => {
+      if (isChartTypeRendererIndicator(indicator)) return [];
       if (!indicator.id || seen.has(indicator.id)) return [];
       seen.add(indicator.id);
       const figures = [
@@ -128,9 +135,15 @@ export function AlertEditor({
 
   const selectedIndicator = indicatorOptions.find((option) => option.id === draft.indicatorId);
   const figureOptions = selectedIndicator?.figures ?? [];
+  const selectedComparisonIndicator = indicatorOptions.find(
+    (option) => option.id === draft.comparisonIndicatorId,
+  );
+  const comparisonFigureOptions = selectedComparisonIndicator?.figures ?? [];
   const channelCondition = isAlertChannelCondition(draft.condition);
   const candleTarget = draft.targetKind === "percent_move" || draft.targetKind === "volume";
   const lineTarget = draft.targetKind === "drawing";
+  const comparisonSupported = !channelCondition && !lineTarget;
+  const dynamicComparison = comparisonSupported && draft.comparisonKind === "indicator";
   const conditionOptions = candleTarget || lineTarget
     ? [...CROSSING_CONDITIONS, ...EDGE_CONDITIONS]
     : [...CROSSING_CONDITIONS, ...EDGE_CONDITIONS, ...CHANNEL_CONDITIONS];
@@ -140,6 +153,33 @@ export function AlertEditor({
 
   const patchDraft = (patch: Partial<AlertDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
+    setFormErrors([]);
+  };
+
+  const changeCondition = (condition: AlertCondition) => {
+    patchDraft({
+      condition,
+      ...(isAlertChannelCondition(condition) ? { comparisonKind: "fixed" as const } : {}),
+    });
+  };
+
+  const changeComparisonKind = (comparisonKind: AlertDraft["comparisonKind"]) => {
+    const first = indicatorOptions[0];
+    patchDraft({
+      comparisonKind,
+      comparisonIndicatorId:
+        comparisonKind === "indicator"
+          ? draft.comparisonIndicatorId || first?.id || ""
+          : draft.comparisonIndicatorId,
+      comparisonFigureKey:
+        comparisonKind === "indicator"
+          ? draft.comparisonFigureKey || first?.figures[0] || ""
+          : draft.comparisonFigureKey,
+    });
+  };
+
+  const applyTemplate = (template: AlertTemplateId) => {
+    setDraft((current) => applyAlertTemplate(current, template, indicatorOptions));
     setFormErrors([]);
   };
 
@@ -153,6 +193,8 @@ export function AlertEditor({
         isAlertChannelCondition(current.condition)
           ? "crossing_up"
           : current.condition,
+      comparisonKind:
+        targetKind === "drawing" ? "fixed" : current.comparisonKind,
       indicatorId:
         targetKind === "indicator"
           ? current.indicatorId || first?.id || ""
@@ -185,6 +227,7 @@ export function AlertEditor({
           enabled: spec.enabled,
           message: spec.message,
           target: spec.target,
+          comparison: spec.comparison,
           channel: spec.channel,
         })
       : addAlert(
@@ -198,6 +241,7 @@ export function AlertEditor({
             evaluation: spec.evaluation,
             expiresAt: spec.expiresAt,
             enabled: spec.enabled,
+            comparison: spec.comparison,
             channel: spec.channel,
           },
         ) !== "";
@@ -224,6 +268,30 @@ export function AlertEditor({
         submit();
       }}
     >
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+        <label className={cn(labelClass, "sm:max-w-64 sm:flex-1")} htmlFor={`${idPrefix}-template`}>
+          {tt("al.template", "Template")}
+          <select
+            id={`${idPrefix}-template`}
+            value=""
+            onChange={(event) => {
+              if (event.target.value) applyTemplate(event.target.value as AlertTemplateId);
+            }}
+            className={selectClass}
+          >
+            <option value="" className="bg-popover">{tt("al.chooseTemplate", "Choose a preset…")}</option>
+            <option value="price_breakout" className="bg-popover">{tt("al.templatePriceBreakout", "Price breakout")}</option>
+            <option value="price_breakdown" className="bg-popover">{tt("al.templatePriceBreakdown", "Price breakdown")}</option>
+            <option value="rsi_overbought" className="bg-popover">{tt("al.templateRsiOverbought", "RSI overbought")}</option>
+            <option value="rsi_oversold" className="bg-popover">{tt("al.templateRsiOversold", "RSI oversold")}</option>
+            <option value="macd_cross" className="bg-popover">{tt("al.templateMacdCross", "MACD / signal crossover")}</option>
+          </select>
+        </label>
+        <p className="max-w-xl text-[10px] leading-snug text-muted-foreground">
+          {tt("al.templateHelp", "Templates only prefill this local form; review the values before saving.")}
+        </p>
+      </div>
+
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <label className={labelClass} htmlFor={`${idPrefix}-target`}>
           {tt("al.target", "Target")}
@@ -246,7 +314,7 @@ export function AlertEditor({
           <select
             id={`${idPrefix}-condition`}
             value={draft.condition}
-            onChange={(event) => patchDraft({ condition: event.target.value as AlertCondition })}
+            onChange={(event) => changeCondition(event.target.value as AlertCondition)}
             className={selectClass}
           >
             {conditionOptions.map((condition) => (
@@ -314,8 +382,29 @@ export function AlertEditor({
               value={draft.threshold}
               onChange={(event) => patchDraft({ threshold: event.target.value })}
               className="h-8 text-xs"
+              disabled={dynamicComparison}
               aria-invalid={formErrors.length > 0 || undefined}
             />
+            {dynamicComparison && (
+              <span className="text-[10px] font-normal">
+                {tt("al.fixedThresholdIgnored", "Ignored while a moving comparison is selected.")}
+              </span>
+            )}
+          </label>
+        )}
+
+        {comparisonSupported && (
+          <label className={labelClass} htmlFor={`${idPrefix}-comparison-kind`}>
+            {tt("al.compareWith", "Compare with")}
+            <select
+              id={`${idPrefix}-comparison-kind`}
+              value={dynamicComparison ? "indicator" : "fixed"}
+              onChange={(event) => changeComparisonKind(event.target.value as AlertDraft["comparisonKind"])}
+              className={selectClass}
+            >
+              <option value="fixed" className="bg-popover">{tt("al.fixedValue", "Fixed value")}</option>
+              <option value="indicator" className="bg-popover">{tt("al.indicatorFigure", "Indicator figure")}</option>
+            </select>
           </label>
         )}
 
@@ -328,6 +417,7 @@ export function AlertEditor({
             className={selectClass}
           >
             <option value="once" className="bg-popover">{tt("al.once", "Once")}</option>
+            <option value="once_per_bar" className="bg-popover">{tt("al.oncePerBar", "Once per bar")}</option>
             <option value="repeating" className="bg-popover">{tt("al.repeating", "Repeating")}</option>
           </select>
         </label>
@@ -430,6 +520,75 @@ export function AlertEditor({
         </div>
       )}
 
+      {dynamicComparison && (
+        <div className="grid grid-cols-1 gap-2 rounded-md border border-border/60 bg-background/40 p-2 sm:grid-cols-2">
+          <label className={labelClass} htmlFor={`${idPrefix}-comparison-indicator`}>
+            {tt("al.comparisonIndicator", "Comparison indicator")}
+            {indicatorOptions.length > 0 ? (
+              <select
+                id={`${idPrefix}-comparison-indicator`}
+                value={draft.comparisonIndicatorId}
+                onChange={(event) => {
+                  const next = indicatorOptions.find((option) => option.id === event.target.value);
+                  patchDraft({
+                    comparisonIndicatorId: event.target.value,
+                    comparisonFigureKey: next?.figures[0] ?? draft.comparisonFigureKey,
+                  });
+                }}
+                className={selectClass}
+              >
+                {!indicatorOptions.some((option) => option.id === draft.comparisonIndicatorId) && (
+                  <option value={draft.comparisonIndicatorId} className="bg-popover">
+                    {draft.comparisonIndicatorId || tt("al.selectIndicator", "Select indicator")}
+                  </option>
+                )}
+                {indicatorOptions.map((option) => (
+                  <option key={option.id} value={option.id} className="bg-popover">
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                id={`${idPrefix}-comparison-indicator`}
+                value={draft.comparisonIndicatorId}
+                onChange={(event) => patchDraft({ comparisonIndicatorId: event.target.value })}
+                placeholder="sub_MA"
+                className="h-8 font-mono text-xs"
+              />
+            )}
+          </label>
+          <label className={labelClass} htmlFor={`${idPrefix}-comparison-figure`}>
+            {tt("al.comparisonFigure", "Comparison figure")}
+            {comparisonFigureOptions.length > 0 ? (
+              <select
+                id={`${idPrefix}-comparison-figure`}
+                value={draft.comparisonFigureKey}
+                onChange={(event) => patchDraft({ comparisonFigureKey: event.target.value })}
+                className={selectClass}
+              >
+                {!comparisonFigureOptions.includes(draft.comparisonFigureKey) && (
+                  <option value={draft.comparisonFigureKey} className="bg-popover">
+                    {draft.comparisonFigureKey || tt("al.selectFigure", "Select figure")}
+                  </option>
+                )}
+                {comparisonFigureOptions.map((figure) => (
+                  <option key={figure} value={figure} className="bg-popover">{figure}</option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                id={`${idPrefix}-comparison-figure`}
+                value={draft.comparisonFigureKey}
+                onChange={(event) => patchDraft({ comparisonFigureKey: event.target.value })}
+                placeholder="ma"
+                className="h-8 font-mono text-xs"
+              />
+            )}
+          </label>
+        </div>
+      )}
+
       {candleTarget && (
         <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
           <label className={labelClass} htmlFor={`${idPrefix}-candle-source`}>
@@ -473,7 +632,7 @@ export function AlertEditor({
             placeholder="{{ticker}} {{close}}"
           />
           <span className="text-[10px] font-normal">
-            {tt("al.placeholdersHelp", "Placeholders: {{ticker}}, {{close}}, {{time}}, {{value}}, {{figure}}. Missing values are blank.")}
+            {tt("al.placeholdersHelp", "Placeholders: {{ticker}}, {{close}}, {{time}}, {{value}}, {{figure}}, {{comparison}}. Missing values are blank.")}
           </span>
         </label>
         <label className="flex h-8 items-center gap-2 text-xs text-muted-foreground" htmlFor={`${idPrefix}-enabled`}>

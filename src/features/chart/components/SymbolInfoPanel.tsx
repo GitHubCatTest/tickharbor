@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { useKlinechartsUI, TA } from "@/core/headless";
+import { useKlinechartsUI, TA, validPricePrecision } from "@/core/headless";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import type { TerminalPeriod } from "@/core/headless";
 import type { KLineData, SymbolInfo } from "@/core/klinechart";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useLivePrice } from "@/features/chart/hooks/use-live-price";
+import { useSymbolMetadata } from "@/features/chart/hooks/use-symbol-metadata";
+import {
+  decimalsFromStep,
+  formatStepValue,
+  type VenueSymbolMetadata,
+} from "@/features/chart/datafeed/symbol-metadata";
 import { cn, formatPrice, formatPercent, formatCompact } from "@/lib/utils";
 
 const DAY: TerminalPeriod = { span: 1, type: "day", label: "1D" };
@@ -169,6 +175,71 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
+function formatListedDate(listedAt: number): string {
+  return new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+  }).format(new Date(listedAt));
+}
+
+/**
+ * Venue-reported instrument facts. Every row is optional — the panel only
+ * renders rows the venue actually exposes, so instruments without public
+ * constraint data never show fabricated values.
+ */
+function InstrumentSection({
+  metadata,
+  displayTicker,
+  t,
+}: {
+  metadata: VenueSymbolMetadata;
+  displayTicker: string | undefined;
+  t: (k: string) => string;
+}) {
+  const rows: { label: string; value: string }[] = [];
+  if (metadata.baseAsset) rows.push({ label: t("si.baseAsset"), value: metadata.baseAsset });
+  if (metadata.quoteAsset) rows.push({ label: t("si.quoteAsset"), value: metadata.quoteAsset });
+  if (metadata.marketType) {
+    rows.push({
+      label: t("si.type"),
+      value: metadata.marketType === "perp" ? t("si.perp") : t("si.spot"),
+    });
+  }
+  if (metadata.tickSize !== undefined) {
+    rows.push({ label: t("si.tickSize"), value: formatStepValue(metadata.tickSize) });
+  }
+  if (metadata.stepSize !== undefined) {
+    rows.push({ label: t("si.stepSize"), value: formatStepValue(metadata.stepSize) });
+  }
+  if (metadata.minQuantity !== undefined) {
+    rows.push({ label: t("si.minQuantity"), value: formatStepValue(metadata.minQuantity) });
+  }
+  if (metadata.minNotional !== undefined) {
+    rows.push({
+      label: t("si.minNotional"),
+      value: `${formatStepValue(metadata.minNotional)}${metadata.quoteAsset ? ` ${metadata.quoteAsset}` : ""}`,
+    });
+  }
+  if (metadata.venueSymbol && metadata.venueSymbol !== displayTicker) {
+    rows.push({ label: t("si.venueSymbol"), value: metadata.venueSymbol });
+  }
+  if (metadata.listedAt !== undefined) {
+    rows.push({ label: t("si.listed"), value: formatListedDate(metadata.listedAt) });
+  }
+  if (rows.length === 0) return null;
+  return (
+    <>
+      <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        {t("si.instrument")}
+      </h3>
+      {rows.map((row) => (
+        <Stat key={row.label} label={row.label} value={row.value} />
+      ))}
+    </>
+  );
+}
+
 export function SymbolInfoPanel() {
   const { t } = useChartT();
   const { state, datafeed } = useKlinechartsUI();
@@ -179,7 +250,15 @@ export function SymbolInfoPanel() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const ticker = symbol?.ticker;
-  const prec = symbol?.pricePrecision;
+  const metadata = useSymbolMetadata(symbol, datafeed);
+  // Match the chart loader's deterministic chain: exact venue tick first,
+  // venue digit precision next, then a valid existing pricePrecision. This
+  // covers URL/storage-restored symbols even before the loader's enrichment
+  // dispatch lands in provider state.
+  const prec =
+    decimalsFromStep(metadata.tickSize) ??
+    metadata.pricePrecision ??
+    validPricePrecision(symbol?.pricePrecision);
 
   useEffect(() => {
     if (!symbol) return;
@@ -266,7 +345,7 @@ export function SymbolInfoPanel() {
               (symbol as { source?: string } | null)?.source ??
               "",
           )}{" "}
-          · {t("si.spot")}
+          · {metadata.marketType === "perp" ? t("si.perp") : t("si.spot")}
         </div>
 
         <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -275,6 +354,8 @@ export function SymbolInfoPanel() {
         <Stat label={t("si.volBar")} value={formatCompact(lastBar?.volume)} />
         <Stat label={t("si.avgVol")} value={formatCompact(avgVol30)} />
         <Stat label={t("si.turnover")} value={formatCompact(lastBar?.turnover)} />
+
+        <InstrumentSection metadata={metadata} displayTicker={ticker} t={t} />
 
         <h3 className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           {t("si.dynamics")}

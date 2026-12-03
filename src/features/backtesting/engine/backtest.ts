@@ -1,3 +1,18 @@
+import {
+  MS_PER_YEAR,
+  computeBuyHoldReturnPct,
+  computeCagrPct,
+  computeCalmarRatio,
+  computeConsecutiveStats,
+  computeEquityReturns,
+  computeLongestDrawdownDuration,
+  computeMonthlyReturns,
+  computeSharpeRatio,
+  computeSideMetrics,
+  computeSortinoRatio,
+  computeTimeInMarketPct,
+  inferBarSpacingMs,
+} from "./analytics";
 import type {
   BacktestConfig,
   BacktestMetrics,
@@ -376,6 +391,18 @@ export function runBacktest(
   const grossProfit = round(winning.reduce((sum, trade) => sum + trade.netPnl, 0));
   const grossLoss = round(Math.abs(losing.reduce((sum, trade) => sum + trade.netPnl, 0)));
   const totalTrades = trades.length;
+
+  const timestamps = candles.map((candle) => candle.timestamp);
+  const spacingMs = inferBarSpacingMs(timestamps);
+  const periodsPerYear = spacingMs != null && spacingMs > 0 ? MS_PER_YEAR / spacingMs : 0;
+  const returns = computeEquityReturns(equityCurve);
+  const spanMs = timestamps[timestamps.length - 1] - timestamps[0];
+  const cagrPct = computeCagrPct(config.initialCash, finalEquity, spanMs);
+  const consecutive = computeConsecutiveStats(trades);
+  const drawdownDuration = computeLongestDrawdownDuration(equityCurve, config.initialCash);
+  const winPnls = winning.map((trade) => trade.netPnl);
+  const lossPnls = losing.map((trade) => trade.netPnl);
+
   const metrics: BacktestMetrics = {
     initialCash: config.initialCash,
     finalEquity,
@@ -403,6 +430,28 @@ export function runBacktest(
     maxDrawdown,
     maxDrawdownPct,
     exposure: candles.length > 0 ? exposedBars / candles.length : 0,
+    timeInMarketPct: computeTimeInMarketPct(equityCurve),
+    sharpeRatio: computeSharpeRatio(returns, periodsPerYear),
+    sortinoRatio: computeSortinoRatio(returns, periodsPerYear),
+    cagrPct,
+    calmarRatio: computeCalmarRatio(cagrPct, maxDrawdownPct),
+    buyHoldReturnPct: computeBuyHoldReturnPct(candles[0].close, candles[candles.length - 1].close),
+    averageTradeReturnPct:
+      totalTrades > 0
+        ? round(trades.reduce((sum, trade) => sum + trade.returnPct, 0) / totalTrades)
+        : 0,
+    largestWin: winPnls.length > 0 ? Math.max(...winPnls) : null,
+    largestLoss: lossPnls.length > 0 ? Math.min(...lossPnls) : null,
+    averageBarsHeld:
+      totalTrades > 0
+        ? round(trades.reduce((sum, trade) => sum + trade.barsHeld, 0) / totalTrades)
+        : 0,
+    maxConsecutiveWins: consecutive.maxWins,
+    maxConsecutiveLosses: consecutive.maxLosses,
+    longestDrawdownBars: drawdownDuration.bars,
+    longestDrawdownMs: drawdownDuration.ms,
+    long: computeSideMetrics(trades.filter((trade) => trade.side === "long")),
+    short: computeSideMetrics(trades.filter((trade) => trade.side === "short")),
   };
 
   return {
@@ -414,6 +463,7 @@ export function runBacktest(
     trades,
     equityCurve,
     metrics,
+    monthlyReturns: computeMonthlyReturns(equityCurve, config.initialCash),
     finalPosition: positionSnapshot(),
   };
 }

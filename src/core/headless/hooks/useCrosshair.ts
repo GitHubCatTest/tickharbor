@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { Chart, Coordinate, KLineData, Point } from "klinecharts";
 import { useKlinechartsUI } from "../provider/ChartTerminalContext";
+import { validPricePrecision } from "../utils/pricePrecision";
 
 /** klinecharts' main pane id (`PaneIdConstants.CANDLE`). */
 const CANDLE_PANE_ID = "candle_pane";
@@ -83,7 +84,7 @@ export function useCrosshair(): UseCrosshairReturn {
           return;
         }
 
-        const pricePrecision = state.symbol?.pricePrecision ?? 2;
+        const pricePrecision = validPricePrecision(state.symbol?.pricePrecision) ?? 2;
         const open = klineData.open ?? 0;
         const close = klineData.close ?? 0;
         const change = parseFloat((close - open).toFixed(pricePrecision));

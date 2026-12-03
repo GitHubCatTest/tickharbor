@@ -110,6 +110,32 @@ describe("serializeAlertDefinitions", () => {
   });
 
 
+  it("round-trips indicator-to-indicator comparison definitions", () => {
+    const definitions = [
+      definition({
+        price: 0,
+        frequency: "once_per_bar",
+        comparison: {
+          type: "indicator",
+          indicatorId: "sub_MACD_TV",
+          figureKey: "signal",
+        },
+        target: {
+          type: "indicator",
+          indicatorId: "sub_MACD_TV",
+          figureKey: "macd",
+        },
+      }),
+    ];
+    const serialized = serializeAlertDefinitions(definitions);
+    expect(serialized.ok).toBe(true);
+    if (!serialized.ok) return;
+    expect(serialized.json).not.toContain("triggerCount");
+    const imported = parseAlertsImport(serialized.json);
+    expect(imported.ok).toBe(true);
+    if (imported.ok) expect(imported.alerts).toEqual(definitions);
+  });
+
   it("round-trips expiration, bar-close granularity, and drawing-line targets", () => {
     const definitions = [
       definition({

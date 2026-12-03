@@ -42,6 +42,9 @@ export function alertMatchesSearch(alert: Alert, query: string): boolean {
     alert.message ?? "",
     alert.condition,
     searchableTargetText(alert.target),
+    alert.comparison
+      ? `${alert.comparison.indicatorId} ${alert.comparison.figureKey} comparison indicator`
+      : "fixed value comparison",
     String(alert.price),
     channel,
   ]
@@ -68,6 +71,9 @@ export function filterAlerts(
 export function formatAlertThreshold(alert: Alert): string {
   if (isAlertChannelCondition(alert.condition) && alert.channel) {
     return `${alert.channel.lower}–${alert.channel.upper}`;
+  }
+  if (alert.comparison) {
+    return `${alert.comparison.indicatorId}.${alert.comparison.figureKey}`;
   }
   if (alert.target?.type === "candle" && alert.target.metric === "percent_move") {
     return `${alert.price}%`;

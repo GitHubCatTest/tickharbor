@@ -7,6 +7,32 @@ import type { BacktestStrategy } from "../engine/types";
 
 export type BacktestStrategyId = "sma-cross" | "ema-cross" | "rsi-mean-reversion";
 
+export type BacktestLabValidationParams = Record<string, string | number>;
+
+/**
+ * Validation failure in the interactive lab. `message` remains a useful
+ * English fallback for tests and logs, while the UI renders translationKey
+ * in the active locale.
+ */
+export class BacktestLabValidationError extends Error {
+  readonly translationKey: string;
+  readonly translationParams: BacktestLabValidationParams;
+  readonly field?: string;
+
+  constructor(
+    translationKey: string,
+    translationParams: BacktestLabValidationParams,
+    message: string,
+    field?: string,
+  ) {
+    super(message);
+    this.name = "BacktestLabValidationError";
+    this.translationKey = translationKey;
+    this.translationParams = translationParams;
+    this.field = field;
+  }
+}
+
 export const STRATEGY_OPTIONS: Array<{ id: BacktestStrategyId; label: string }> = [
   { id: "sma-cross", label: "SMA crossover" },
   { id: "ema-cross", label: "EMA crossover" },
@@ -58,18 +84,28 @@ export function createDefaultParameterTextState(): ParameterTextState {
   };
 }
 
-export function parsePositiveField(value: string, label: string): number {
+export function parsePositiveField(value: string, label: string, field?: string): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    throw new Error(`${label} must be a positive finite number.`);
+    throw new BacktestLabValidationError(
+      "bt.lab.errors.positiveFinite",
+      { label },
+      `${label} must be a positive finite number.`,
+      field,
+    );
   }
   return parsed;
 }
 
-export function parseNonNegativeField(value: string, label: string): number {
+export function parseNonNegativeField(value: string, label: string, field?: string): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed < 0) {
-    throw new Error(`${label} must be a non-negative finite number.`);
+    throw new BacktestLabValidationError(
+      "bt.lab.errors.nonNegativeFinite",
+      { label },
+      `${label} must be a non-negative finite number.`,
+      field,
+    );
   }
   return parsed;
 }
@@ -81,24 +117,54 @@ export function parseParameterValues(
 ): number[] {
   const parts = text.split(/[\s,]+/).filter(Boolean);
   if (parts.length === 0) {
-    throw new Error(`${definition.label} requires at least one numeric value.`);
+    throw new BacktestLabValidationError(
+      "bt.lab.errors.atLeastOneValue",
+      { label: definition.label },
+      `${definition.label} requires at least one numeric value.`,
+      definition.key,
+    );
   }
   if (parts.length > 12) {
-    throw new Error(`${definition.label} accepts at most 12 sweep values to keep browser batches small.`);
+    throw new BacktestLabValidationError(
+      "bt.lab.errors.tooManyValues",
+      { label: definition.label, max: 12 },
+      `${definition.label} accepts at most 12 sweep values to keep browser batches small.`,
+      definition.key,
+    );
   }
   return parts.map((part) => {
     const value = Number(part);
     if (!Number.isFinite(value)) {
-      throw new Error(`${definition.label} contains a non-numeric value: ${part}.`);
+      throw new BacktestLabValidationError(
+        "bt.lab.errors.nonNumericValue",
+        { label: definition.label, value: part },
+        `${definition.label} contains a non-numeric value: ${part}.`,
+        definition.key,
+      );
     }
     if (definition.integer && !Number.isInteger(value)) {
-      throw new Error(`${definition.label} must use integer values.`);
+      throw new BacktestLabValidationError(
+        "bt.lab.errors.integerValues",
+        { label: definition.label },
+        `${definition.label} must use integer values.`,
+        definition.key,
+      );
     }
     if (definition.min != null && value < definition.min) {
-      throw new Error(`${definition.label} values must be at least ${definition.min}.`);
+      throw new BacktestLabValidationError(
+        "bt.lab.errors.minimumValue",
+        { label: definition.label, min: definition.min },
+        `${definition.label} values must be at least ${definition.min}.`,
+        definition.key,
+      );
     }
     if (definition.max != null && value > definition.max) {
-      throw new Error(`${definition.label} values must be at most ${definition.max}.`);
+      throw new BacktestLabValidationError(
+        "bt.lab.errors.maximumValue",
+        { label: definition.label, max: definition.max },
+        `${definition.label} values must be at most ${definition.max}.`,
+        definition.key,
+      );
     }
     return value;
   });

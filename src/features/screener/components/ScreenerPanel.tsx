@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   RefreshCw,
   Search,
+  Settings2,
   Table2,
   Timer,
   TriangleAlert,
@@ -28,6 +29,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -43,26 +46,36 @@ import {
   serializeScreenerFilterState,
 } from "../screener-filters";
 import {
-  DEFAULT_VISIBLE_SCREENER_COLUMNS,
-  SCREENER_COLUMNS,
+  DEFAULT_SCREENER_SORT,
   SCREENER_EXPORT_COLUMNS,
   SCREENER_REFRESH_OPTIONS_MS,
   buildScreenerCsv,
+  createDefaultScreenerColumnLayout,
   filterScreenerRows,
+  normalizeScreenerColumnLayout,
   normalizeScreenerRefreshMs,
-  normalizeVisibleScreenerColumns,
+  normalizeScreenerSort,
+  orderedScreenerColumns,
   pruneScreenerRowSelection,
   screenerCsvFilename,
   sortScreenerRows,
-  toggleScreenerColumn,
+  toggleScreenerColumnLayout,
+  visibleScreenerColumns,
 } from "../screener-utils";
+import {
+  SCREENER_HEATMAP_COLOR_METRICS,
+  SCREENER_HEATMAP_SIZE_METRICS,
+  createDefaultScreenerHeatmapSettings,
+  normalizeScreenerHeatmapSettings,
+} from "../screener-heatmap";
 import { useMarketScreener } from "../use-market-screener";
 import type {
   ScreenerAdvancedFilterState,
+  ScreenerColumnLayout,
   ScreenerFilterPreset,
   ScreenerFilterState,
+  ScreenerHeatmapSettings,
   ScreenerSort,
-  ScreenerSortKey,
   ScreenerSymbolSelection,
   ScreenerTicker,
 } from "../types";
@@ -76,8 +89,6 @@ function makePresetId(): string {
   }
   return `preset-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
-
-const DEFAULT_SORT: ScreenerSort = { key: "volumeValue", direction: "desc" };
 
 function LoadingState({ label }: { label: string }) {
   return (
@@ -167,19 +178,42 @@ export function ScreenerPanel({
   >("screener.filterPresets", []);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [storedView, setStoredView] = usePersistentState("screener.view", "table");
-  const [storedVisibleColumns, setStoredVisibleColumns] = usePersistentState<
-    ScreenerSortKey[]
-  >("screener.columns", DEFAULT_VISIBLE_SCREENER_COLUMNS);
-  const [sort, setSort] = useState<ScreenerSort>(DEFAULT_SORT);
+  const [storedColumnLayout, setStoredColumnLayout] =
+    usePersistentState<ScreenerColumnLayout>(
+      "screener.columns",
+      createDefaultScreenerColumnLayout(),
+    );
+  const [storedHeatmapSettings, setStoredHeatmapSettings] =
+    usePersistentState<ScreenerHeatmapSettings>(
+      "screener.heatmap",
+      createDefaultScreenerHeatmapSettings(),
+    );
+  const [storedSort, setStoredSort] = usePersistentState<ScreenerSort>(
+    "screener.sort",
+    DEFAULT_SCREENER_SORT,
+  );
   const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const rows = useMemo(() => snapshot?.rows ?? [], [snapshot]);
   const view = storedView === "heatmap" ? "heatmap" : "table";
-  const visibleColumns = useMemo(
-    () => normalizeVisibleScreenerColumns(storedVisibleColumns),
-    [storedVisibleColumns],
+  const columnLayout = useMemo(
+    () => normalizeScreenerColumnLayout(storedColumnLayout),
+    [storedColumnLayout],
   );
+  const orderedColumnDefs = useMemo(
+    () => orderedScreenerColumns(columnLayout),
+    [columnLayout],
+  );
+  const visibleColumnKeys = useMemo(
+    () => new Set(visibleScreenerColumns(columnLayout).map((column) => column.key)),
+    [columnLayout],
+  );
+  const heatmapSettings = useMemo(
+    () => normalizeScreenerHeatmapSettings(storedHeatmapSettings),
+    [storedHeatmapSettings],
+  );
+  const sort = useMemo(() => normalizeScreenerSort(storedSort), [storedSort]);
   const syntheticAvailable = rows.some((row) => row.source === "synthetic");
   const effectiveSource =
     source === "all" ||
@@ -422,6 +456,65 @@ export function ScreenerPanel({
             </DropdownMenuContent>
           </DropdownMenu>
 
+          {view === "heatmap" && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t("screener.heatmapSettings")}
+                  title={t("screener.heatmapSettings")}
+                >
+                  <Settings2 className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel>{t("screener.heatmapSize")}</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={heatmapSettings.sizeMetric}
+                  onValueChange={(value) =>
+                    setStoredHeatmapSettings({
+                      ...heatmapSettings,
+                      sizeMetric: value as ScreenerHeatmapSettings["sizeMetric"],
+                    })
+                  }
+                >
+                  {SCREENER_HEATMAP_SIZE_METRICS.map((metric) => (
+                    <DropdownMenuRadioItem
+                      key={metric}
+                      value={metric}
+                      className="text-xs"
+                    >
+                      {t(`screener.col.${metric}`)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>{t("screener.heatmapColor")}</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={heatmapSettings.colorMetric}
+                  onValueChange={(value) =>
+                    setStoredHeatmapSettings({
+                      ...heatmapSettings,
+                      colorMetric: value as ScreenerHeatmapSettings["colorMetric"],
+                    })
+                  }
+                >
+                  {SCREENER_HEATMAP_COLOR_METRICS.map((metric) => (
+                    <DropdownMenuRadioItem
+                      key={metric}
+                      value={metric}
+                      className="text-xs"
+                    >
+                      {t(`screener.col.${metric}`)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -434,18 +527,21 @@ export function ScreenerPanel({
                 <Columns3 className="size-3.5" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="max-h-80 w-52 overflow-y-auto">
+            <DropdownMenuContent align="end" className="max-h-80 w-56 overflow-y-auto">
               <DropdownMenuLabel>{t("screener.columns")}</DropdownMenuLabel>
-              {SCREENER_COLUMNS.map((column) => (
+              <div className="px-2 pb-1 text-[10px] leading-4 text-muted-foreground">
+                {t("screener.columnsHint")}
+              </div>
+              {orderedColumnDefs.map((column) => (
                 <DropdownMenuCheckboxItem
                   key={column.key}
                   className="text-xs"
-                  checked={visibleColumns.includes(column.key)}
+                  checked={visibleColumnKeys.has(column.key)}
                   disabled={column.key === "symbol"}
                   onSelect={(event) => event.preventDefault()}
                   onCheckedChange={() =>
-                    setStoredVisibleColumns(
-                      toggleScreenerColumn(visibleColumns, column.key),
+                    setStoredColumnLayout(
+                      toggleScreenerColumnLayout(columnLayout, column.key),
                     )
                   }
                 >
@@ -455,9 +551,7 @@ export function ScreenerPanel({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 className="text-xs"
-                onSelect={() =>
-                  setStoredVisibleColumns([...DEFAULT_VISIBLE_SCREENER_COLUMNS])
-                }
+                onSelect={() => setStoredColumnLayout(createDefaultScreenerColumnLayout())}
               >
                 {t("screener.resetColumns")}
               </DropdownMenuItem>
@@ -631,6 +725,7 @@ export function ScreenerPanel({
         <ScreenerHeatmap
           rows={filteredRows}
           activeSymbol={state.symbol}
+          settings={heatmapSettings}
           onSelect={selectRow}
           t={t}
         />
@@ -639,10 +734,11 @@ export function ScreenerPanel({
           rows={sortedRows}
           activeSymbol={state.symbol}
           sort={sort}
-          visibleColumns={visibleColumns}
+          columnLayout={columnLayout}
           selectedRowIds={selectedRowIds}
           watchlistKeys={activeWatchlistKeys}
-          onSortChange={setSort}
+          onSortChange={setStoredSort}
+          onColumnLayoutChange={setStoredColumnLayout}
           onSelect={selectRow}
           onSelectionChange={setSelectedRowIds}
           onToggleWatchlist={toggleWatchlistRow}

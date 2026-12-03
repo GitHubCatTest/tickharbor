@@ -1,14 +1,23 @@
-import type { Alert } from "@/core/headless/provider/featureTypes";
-import { validateAlertSpec } from "@/core/headless/provider/featureTypes";
+import type { Alert, AlertNotificationEntry } from "@/core/headless/provider/featureTypes";
+import {
+  MAX_ALERT_NOTIFICATION_HISTORY,
+  isValidAlertNotificationEntry,
+  validateAlertSpec,
+} from "@/core/headless/provider/featureTypes";
 import type { LayoutEntry } from "@/core/headless/provider/layouts";
 import {
   parseLayoutImport,
   serializeLayoutEntry,
 } from "@/core/headless/utils/layoutTransfer";
 import {
+  normalizeCompareSeriesSnapshot,
+  type CompareSeriesSnapshot,
+} from "@/core/headless/utils/compareState";
+import {
   inspectJsonTree,
   isCredentialKey,
   isPlainObject,
+  validateDrawingPresetStyle,
 } from "@/features/presets/validation";
 import { makeUniquePresetName, validatePresetImportEntry } from "@/features/presets/import-export";
 import type {
@@ -34,6 +43,7 @@ import {
 } from "@/features/chart/lib/chart-types";
 import {
   CANDLE_TYPES,
+  TIME_SERIES_CHART_TYPE_KEYS,
   COMPARE_RULES,
   PRICE_AXIS_TYPES,
   TOOLTIP_SHOW_RULES,
@@ -47,6 +57,25 @@ import {
   type ScriptEditorDraft,
 } from "@/features/scripts/script-persistence";
 import {
+  createEmptyLibraryState,
+  normalizeScriptLibraryState,
+  SCRIPT_LIBRARY_STORAGE_KEY,
+  type ScriptLibraryState,
+} from "@/features/scripts/script-library";
+import {
+  DRAWING_TOOL_DEFAULTS_STORAGE_KEY,
+  isDrawingToolName,
+} from "@/features/presets/drawing-tool-defaults";
+import {
+  CHART_ZOOM_ANCHORS,
+  DEFAULT_KLINECHARTS_UI_SETTINGS,
+  EXTENDED_SETTINGS_KEYS,
+  extendedSettingsStorageKey,
+  type ExtendedKlinechartsUISettings,
+} from "@/core/headless/hooks/klinechartsUISettingsModel";
+import {
+  DEFAULT_SHARE_CHART_SETTINGS,
+  SHARE_STATE_VERSION,
   validateShareState,
   type ShareWorkspaceState,
 } from "@/features/share/share-state";
@@ -57,12 +86,21 @@ import {
 } from "@/features/workspace/workspace-layout";
 
 export const BACKUP_FORMAT = "tickharbor/backup";
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 4;
+/**
+ * Oldest backup version this build can migrate forward. Version 1 predates
+ * the notifications section; versions 1-2 predate the compare section, and
+ * versions 1-3 predate the additive interaction/script-library/tool-default
+ * slices. Missing older slices are migrated to empty/default state.
+ */
+export const MIN_SUPPORTED_BACKUP_VERSION = 1;
 export const MAX_BACKUP_FILE_BYTES = 2 * 1024 * 1024;
 export const STORAGE_KEY_PREFIX = "tickharbor:chart:";
 export const BACKUP_SECTION_KEYS = [
   "watchlists",
   "alerts",
+  "notifications",
+  "compare",
   "layouts",
   "presets",
   "settings",
@@ -117,6 +155,7 @@ export interface BackupUiSettings {
 
 export interface BackupSettingsSection {
   chart: BackupChartSettings;
+  interaction: ExtendedKlinechartsUISettings;
   ui: BackupUiSettings;
 }
 
@@ -129,15 +168,19 @@ export interface BackupPresetsSection {
   drawing: DrawingPreset[];
   indicator: IndicatorPreset[];
   activeDrawingPresetId: string | null;
+  toolDefaults: Record<string, DrawingPreset["style"]>;
 }
 
 export interface BackupScriptsSection {
   draft: ScriptEditorDraft | null;
+  library: ScriptLibraryState;
 }
 
 export interface TerminalBackupSections {
   watchlists: WatchlistsState;
   alerts: Alert[];
+  notifications: AlertNotificationEntry[];
+  compare: Record<string, CompareSeriesSnapshot>;
   layouts: BackupLayoutsSection;
   presets: BackupPresetsSection;
   settings: BackupSettingsSection;
@@ -169,6 +212,7 @@ const MAX_PRESETS = 200;
 const MAX_INDICATORS = 100;
 const VALID_CHART_TYPES = new Set([
   ...CANDLE_TYPES.map((type) => type.key),
+  ...TIME_SERIES_CHART_TYPE_KEYS,
   "heikin_ashi",
   ...ADVANCED_CHART_TYPE_KEYS,
 ]);
@@ -244,6 +288,10 @@ function validateAlertArray(input: unknown, warnings: string[]): { alerts: Alert
       "message",
       "triggered",
       "target",
+      // Strictly additive alert-series comparison field introduced with
+      // browser-local indicator-crossing alerts; validation is delegated to
+      // validateAlertSpec below just like target/channel.
+      "comparison",
       "channel",
       "createdAt",
       "enabled",
@@ -344,6 +392,60 @@ function validateAlertArray(input: unknown, warnings: string[]): { alerts: Alert
     alerts.push(JSON.parse(JSON.stringify(candidate)) as Alert);
   }
   return errors.length > 0 ? { errors } : { alerts };
+}
+
+function validateNotificationArray(
+  input: unknown,
+  warnings: string[],
+): { notifications: AlertNotificationEntry[] } | { errors: string[] } {
+  if (!Array.isArray(input) || input.length > MAX_ALERT_NOTIFICATION_HISTORY) {
+    return { errors: ["notifications:invalid-or-too-many"] };
+  }
+  const errors: string[] = [];
+  const notifications: AlertNotificationEntry[] = [];
+  const ids = new Set<string>();
+  for (const [index, candidate] of input.entries()) {
+    const path = `notifications[${index}]`;
+    if (!isValidAlertNotificationEntry(candidate)) {
+      errors.push(`${path}:invalid-entry`);
+      continue;
+    }
+    if (ids.has(candidate.id)) {
+      warnings.push(`${path}:duplicate-id-skipped`);
+      continue;
+    }
+    ids.add(candidate.id);
+    notifications.push(JSON.parse(JSON.stringify(candidate)) as AlertNotificationEntry);
+  }
+  if (errors.length > 0) return { errors };
+  // Mirror the provider's own normalization: newest first, capped history.
+  notifications.sort((a, b) => b.timestamp - a.timestamp);
+  return { notifications: notifications.slice(0, MAX_ALERT_NOTIFICATION_HISTORY) };
+}
+
+function validateCompareSection(
+  input: unknown,
+): { section: Record<string, CompareSeriesSnapshot> } | { errors: string[] } {
+  if (!isRecord(input) || Object.keys(input).length > 100) {
+    return { errors: ["compare:invalid-or-too-many"] };
+  }
+  const section: Record<string, CompareSeriesSnapshot> = {};
+  for (const key of Object.keys(input).sort()) {
+    // Keys are provider storage suffixes (currently the canonical "compare").
+    // Keep them bounded and reject credential-shaped/internal arbitrary keys.
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(key) || isCredentialKey(key)) {
+      return { errors: [`compare:${key}:invalid-key`] };
+    }
+    const snapshot = normalizeCompareSeriesSnapshot(input[key]);
+    if (!snapshot) return { errors: [`compare:${key}:invalid-snapshot`] };
+    Object.defineProperty(section, key, {
+      value: snapshot,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return { section };
 }
 
 function validateLayoutEntries(input: unknown, warnings: string[]): { entries: LayoutEntry[] } | { errors: string[] } {
@@ -471,6 +573,25 @@ function validatePresetCollection(input: unknown, warnings: string[]): { section
       warnings.push(...validated.warnings.map((warning) => `${path}:${warning}`));
     }
   }
+  const toolDefaults: Record<string, DrawingPreset["style"]> = {};
+  if (input.toolDefaults !== undefined) {
+    if (!isRecord(input.toolDefaults)) {
+      errors.push("presets.toolDefaults:not-object");
+    } else {
+      for (const [tool, styleInput] of Object.entries(input.toolDefaults)) {
+        if (!isDrawingToolName(tool)) {
+          errors.push(`presets.toolDefaults:${tool}:unknown-tool`);
+          continue;
+        }
+        const validated = validateDrawingPresetStyle(styleInput);
+        if (!validated.ok) {
+          errors.push(`presets.toolDefaults:${tool}:invalid-style`);
+          continue;
+        }
+        toolDefaults[tool] = validated.value;
+      }
+    }
+  }
   if (errors.length > 0) return { errors };
   const active = input.activeDrawingPresetId;
   return {
@@ -480,6 +601,7 @@ function validatePresetCollection(input: unknown, warnings: string[]): { section
       indicator,
       activeDrawingPresetId:
         typeof active === "string" && drawing.some((preset) => preset.id === active) ? active : null,
+      toolDefaults,
     },
   };
 }
@@ -541,6 +663,8 @@ function validateChartSettings(input: unknown): { settings: BackupChartSettings 
   return { settings: JSON.parse(JSON.stringify(input)) as BackupChartSettings };
 }
 
+const BACKUP_INDICATOR_ID_PATTERN = /^(main|sub)_.{1,80}$/;
+
 function validateIndicators(input: unknown): PersistedChartIndicators | null {
   if (!isRecord(input) || !Array.isArray(input.main) || !Array.isArray(input.sub) || !isRecord(input.params)) return null;
   if (input.main.length > MAX_INDICATORS || input.sub.length > MAX_INDICATORS) return null;
@@ -564,7 +688,33 @@ function validateIndicators(input: unknown): PersistedChartIndicators | null {
       writable: true,
     });
   }
-  return { main: [...input.main], sub: [...input.sub], params };
+  // Optional sparse hidden-indicator map (`main_<name>`/`sub_<name>` → false).
+  // Absent in pre-v2 backups and whenever every indicator is visible.
+  let visibility: Record<string, boolean> | undefined;
+  if (input.visibility !== undefined) {
+    if (!isRecord(input.visibility)) return null;
+    const entries = Object.entries(input.visibility);
+    if (entries.length > MAX_INDICATORS * 2) return null;
+    const normalized: Record<string, boolean> = {};
+    for (const [id, visible] of entries) {
+      if (!BACKUP_INDICATOR_ID_PATTERN.test(id) || typeof visible !== "boolean") return null;
+      if (visible === false) {
+        Object.defineProperty(normalized, id, {
+          value: false,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      }
+    }
+    if (Object.keys(normalized).length > 0) visibility = normalized;
+  }
+  return {
+    main: [...input.main],
+    sub: [...input.sub],
+    params,
+    ...(visibility ? { visibility } : {}),
+  };
 }
 
 function validateUiSettings(input: unknown): { settings: BackupUiSettings } | { errors: string[] } {
@@ -628,15 +778,45 @@ function validateUiSettings(input: unknown): { settings: BackupUiSettings } | { 
   };
 }
 
+function defaultInteractionSettings(): ExtendedKlinechartsUISettings {
+  const output = {} as Record<(typeof EXTENDED_SETTINGS_KEYS)[number], unknown>;
+  for (const key of EXTENDED_SETTINGS_KEYS) output[key] = DEFAULT_KLINECHARTS_UI_SETTINGS[key];
+  return output as ExtendedKlinechartsUISettings;
+}
+
+function validateInteractionSettings(input: unknown): { settings: ExtendedKlinechartsUISettings } | { errors: string[] } {
+  const defaults = defaultInteractionSettings();
+  if (input === undefined) return { settings: defaults };
+  if (!isRecord(input)) return { errors: ["settings.interaction:not-object"] };
+  const unknown = allowedKeys(input, EXTENDED_SETTINGS_KEYS);
+  if (unknown.length > 0) return { errors: unknown.map((error) => `settings.interaction:${error}`) };
+  const output = { ...defaults };
+  const errors: string[] = [];
+  for (const key of EXTENDED_SETTINGS_KEYS) {
+    if (input[key] === undefined) continue;
+    if (key === "zoomAnchor") {
+      if (!inSet(input[key], CHART_ZOOM_ANCHORS)) errors.push("settings.interaction:zoomAnchor");
+      else output.zoomAnchor = input[key] as ExtendedKlinechartsUISettings["zoomAnchor"];
+    } else if (typeof input[key] !== "boolean") {
+      errors.push(`settings.interaction:${key}`);
+    } else {
+      (output as Record<string, unknown>)[key] = input[key];
+    }
+  }
+  return errors.length > 0 ? { errors } : { settings: output };
+}
+
 function validateSettingsSection(input: unknown): { section: BackupSettingsSection } | { errors: string[] } {
   if (!isRecord(input)) return { errors: ["settings:not-object"] };
-  const unknown = allowedKeys(input, ["chart", "ui"]);
+  const unknown = allowedKeys(input, ["chart", "interaction", "ui"]);
   if (unknown.length > 0) return { errors: unknown.map((error) => `settings:${error}`) };
   const chart = validateChartSettings(input.chart);
   if ("errors" in chart) return chart;
+  const interaction = validateInteractionSettings(input.interaction);
+  if ("errors" in interaction) return interaction;
   const ui = validateUiSettings(input.ui ?? {});
   if ("errors" in ui) return ui;
-  return { section: { chart: chart.settings, ui: ui.settings } };
+  return { section: { chart: chart.settings, interaction: interaction.settings, ui: ui.settings } };
 }
 
 
@@ -669,21 +849,28 @@ function validateWorkspaceSection(input: unknown): { section: ShareWorkspaceStat
     chartTypeConfigs: DEFAULT_ADVANCED_CHART_TYPE_CONFIGS,
     indicators: { main: ["MA"], sub: ["VOL"], params: {} },
   };
-  const result = validateShareState({ version: 1, chart: validChart, workspace: input });
+  const result = validateShareState({ version: SHARE_STATE_VERSION, chart: validChart, workspace: input });
   if (!result.ok || !result.state.workspace) return { errors: result.ok ? ["workspace:missing"] : result.errors };
   return { section: result.state.workspace };
 }
 
 function validateScriptsSection(input: unknown): { section: BackupScriptsSection } | { errors: string[] } {
   if (!isRecord(input)) return { errors: ["scripts:not-object"] };
-  const unknown = allowedKeys(input, ["draft"]);
+  const unknown = allowedKeys(input, ["draft", "library"]);
   if (unknown.length > 0) return { errors: unknown.map((error) => `scripts:${error}`) };
-  if (input.draft === null) return { section: { draft: null } };
-  if (!strictKeys(input.draft, ["code", "scriptName", "params", "placement"])) {
-    return { errors: ["scripts:invalid-draft"] };
+  let draft: ScriptEditorDraft | null = null;
+  if (input.draft !== null) {
+    if (!strictKeys(input.draft, ["code", "scriptName", "params", "placement"])) {
+      return { errors: ["scripts:invalid-draft"] };
+    }
+    draft = normalizeScriptEditorDraft(input.draft);
+    if (!draft) return { errors: ["scripts:invalid-draft"] };
   }
-  const draft = normalizeScriptEditorDraft(input.draft);
-  return draft ? { section: { draft } } : { errors: ["scripts:invalid-draft"] };
+  const library = input.library === undefined
+    ? createEmptyLibraryState()
+    : normalizeScriptLibraryState(input.library);
+  if (!library) return { errors: ["scripts:invalid-library"] };
+  return { section: { draft, library } };
 }
 
 
@@ -708,7 +895,13 @@ export function validateTerminalBackup(input: unknown): BackupValidationResult {
   const warnings: string[] = [];
   const errors = allowedKeys(input, ["format", "version", "exportedAt", "sections"]);
   if (input.format !== BACKUP_FORMAT) errors.push("backup:format");
-  if (input.version !== BACKUP_VERSION) errors.push("backup:unsupported-version");
+  const version = input.version;
+  const isSupportedVersion =
+    typeof version === "number" &&
+    Number.isInteger(version) &&
+    version >= MIN_SUPPORTED_BACKUP_VERSION &&
+    version <= BACKUP_VERSION;
+  if (!isSupportedVersion) errors.push("backup:unsupported-version");
   if (!validIsoDate(input.exportedAt)) errors.push("backup:exportedAt");
   if (!isRecord(input.sections)) errors.push("backup:sections-missing");
   if (errors.length > 0 || !isRecord(input.sections)) return fail(errors, warnings);
@@ -716,12 +909,25 @@ export function validateTerminalBackup(input: unknown): BackupValidationResult {
   const sections = input.sections;
   const sectionErrors = allowedKeys(sections, BACKUP_SECTION_KEYS);
   if (sectionErrors.length > 0) return fail(sectionErrors, warnings);
-  const missing = BACKUP_SECTION_KEYS.filter((key) => sections[key] === undefined);
+  // Version 1 backups predate notifications; versions 1-2 predate compare.
+  // Those missing slices are migrated to empty state rather than rejected. Every
+  // other section — and every section of a current-version backup — must be
+  // present, because treating a missing slice as empty would make a selective
+  // restore overwrite browser data that the backup never represented.
+  const migratedKeys: BackupSectionKey[] =
+    version === 1
+      ? ["notifications", "compare"]
+      : version === 2
+        ? ["compare"]
+        : [];
+  const missing = BACKUP_SECTION_KEYS.filter(
+    (key) => sections[key] === undefined && !migratedKeys.includes(key),
+  );
   if (missing.length > 0) {
-    // Missing slices are corrupt backups, not empty slices: treating them as
-    // empty would make a selective restore overwrite existing browser data
-    // that the backup never represented.
     return fail(missing.map((key) => `backup:missing-section:${key}`), warnings);
+  }
+  if (migratedKeys.some((key) => sections[key] === undefined)) {
+    warnings.push(`backup:migrated-from-v${version as number}`);
   }
 
   const watchlists = validateWatchlistImport(sections.watchlists ?? createDefaultWatchlistsState());
@@ -731,11 +937,17 @@ export function validateTerminalBackup(input: unknown): BackupValidationResult {
   const alerts = validateAlertArray(sections.alerts ?? [], warnings);
   if ("errors" in alerts) return fail(alerts.errors, warnings);
 
+  const notifications = validateNotificationArray(sections.notifications ?? [], warnings);
+  if ("errors" in notifications) return fail(notifications.errors, warnings);
+
+  const compare = validateCompareSection(sections.compare ?? {});
+  if ("errors" in compare) return fail(compare.errors, warnings);
+
   const layouts = validateLayoutEntries(sections.layouts ?? { entries: [] }, warnings);
   if ("errors" in layouts) return fail(layouts.errors, warnings);
 
   const presets = validatePresetCollection(
-    sections.presets ?? { version: 1, drawing: [], indicator: [], activeDrawingPresetId: null },
+    sections.presets ?? { version: 1, drawing: [], indicator: [], activeDrawingPresetId: null, toolDefaults: {} },
     warnings,
   );
   if ("errors" in presets) return fail(presets.errors, warnings);
@@ -755,7 +967,7 @@ export function validateTerminalBackup(input: unknown): BackupValidationResult {
   );
   if ("errors" in workspace) return fail(workspace.errors, warnings);
 
-  const scripts = validateScriptsSection(sections.scripts ?? { draft: null });
+  const scripts = validateScriptsSection(sections.scripts ?? { draft: null, library: createEmptyLibraryState() });
   if ("errors" in scripts) return fail(scripts.errors, warnings);
 
   return pass(
@@ -766,6 +978,8 @@ export function validateTerminalBackup(input: unknown): BackupValidationResult {
       sections: {
         watchlists: watchlists.state,
         alerts: alerts.alerts,
+        notifications: notifications.notifications,
+        compare: compare.section,
         layouts: { entries: layouts.entries },
         presets: presets.section,
         settings: settings.section,
@@ -839,27 +1053,9 @@ function readTheme(storage: BackupStorage): string | undefined {
 }
 
 function defaultChartSettings(): BackupChartSettings {
-  return {
-    candleType: "candle_solid",
-    candleUpColor: "#2DC08E",
-    candleDownColor: "#F92855",
-    compareRule: "current_open",
-    showLastPrice: true,
-    showLastPriceLine: true,
-    showHighPrice: true,
-    showLowPrice: true,
-    showIndicatorLastValue: true,
-    priceAxisType: "normal",
-    yAxisPosition: "right",
-    yAxisInside: false,
-    reverseCoordinate: false,
-    showTimeAxis: true,
-    showGrid: true,
-    showCrosshair: true,
-    showCandleTooltip: true,
-    showIndicatorTooltip: true,
-    tooltipShowRule: "always",
-  };
+  // Share and backup intentionally use one defaults source so the two
+  // interchange formats cannot drift when a provider setting is added/tuned.
+  return { ...DEFAULT_SHARE_CHART_SETTINGS };
 }
 
 function normalizeBackupChartSettingsForExport(input: unknown): BackupChartSettings {
@@ -913,6 +1109,11 @@ function normalizeBackupUiSettingsForExport(storage: BackupStorage): BackupUiSet
   };
 }
 
+function exportCompare(storage: BackupStorage): Record<string, CompareSeriesSnapshot> {
+  const snapshot = normalizeCompareSeriesSnapshot(readJson(storage, appKey("compare")));
+  return snapshot ? { compare: snapshot } : {};
+}
+
 function exportLayouts(storage: BackupStorage): BackupLayoutsSection {
   const rawIds = readJson(storage, `${STORAGE_KEY_PREFIX}layout_index`);
   const ids = Array.isArray(rawIds) ? rawIds.filter((id): id is string => typeof id === "string") : [];
@@ -931,10 +1132,37 @@ function exportPresets(storage: BackupStorage): BackupPresetsSection {
     drawing: [],
     indicator: [],
     activeDrawingPresetId: null,
+    toolDefaults: {},
   };
   const raw = readJson(storage, appKey("presets"));
   const validated = validatePresetCollection(raw ?? fallback, []);
-  return "section" in validated ? validated.section : fallback;
+  const section = "section" in validated ? validated.section : fallback;
+
+  const storedDefaults = readJson(storage, appKey(DRAWING_TOOL_DEFAULTS_STORAGE_KEY));
+  const tools = isRecord(storedDefaults) && isRecord(storedDefaults.tools)
+    ? storedDefaults.tools
+    : {};
+  const toolDefaults: Record<string, DrawingPreset["style"]> = {};
+  for (const [tool, styleInput] of Object.entries(tools)) {
+    if (!isDrawingToolName(tool)) continue;
+    const validatedStyle = validateDrawingPresetStyle(styleInput);
+    if (validatedStyle.ok) toolDefaults[tool] = validatedStyle.value;
+  }
+  return { ...section, toolDefaults };
+}
+
+function exportScripts(storage: BackupStorage | null, draftInput: unknown): BackupScriptsSection {
+  const libraryInput = storage ? readJson(storage, appKey(SCRIPT_LIBRARY_STORAGE_KEY)) : null;
+  return {
+    draft: normalizeScriptEditorDraft(draftInput),
+    library: normalizeScriptLibraryState(libraryInput) ?? createEmptyLibraryState(),
+  };
+}
+
+function exportInteractionSettings(storage: BackupStorage): ExtendedKlinechartsUISettings {
+  const input = readJson(storage, appKey(extendedSettingsStorageKey("settings")));
+  const validated = validateInteractionSettings(input);
+  return "settings" in validated ? validated.settings : defaultInteractionSettings();
 }
 
 function canonicalWorkspaceCellsForExport(input: unknown): unknown[] {
@@ -975,6 +1203,11 @@ export function collectTerminalBackup(
 ): TerminalBackup {
   const alertsInput = storage ? readJson(storage, appKey("alerts")) : [];
   const alertsValidation = validateAlertArray(Array.isArray(alertsInput) ? alertsInput : [], []);
+  const notificationsInput = storage ? readJson(storage, appKey("notifications")) : [];
+  const notificationsValidation = validateNotificationArray(
+    Array.isArray(notificationsInput) ? notificationsInput : [],
+    [],
+  );
   const watchlistInput = storage ? readJson(storage, appKey("watchlists.v3")) : undefined;
   const watchlists = validateWatchlistImport(watchlistInput ?? createDefaultWatchlistsState());
   const settingsInput = storage ? readJson(storage, appKey("settings")) : undefined;
@@ -988,18 +1221,22 @@ export function collectTerminalBackup(
       watchlists:
         watchlists.ok && watchlists.state ? watchlists.state : createDefaultWatchlistsState(),
       alerts: "alerts" in alertsValidation ? alertsValidation.alerts : [],
+      notifications:
+        "notifications" in notificationsValidation ? notificationsValidation.notifications : [],
+      compare: storage ? exportCompare(storage) : {},
       layouts: storage ? exportLayouts(storage) : { entries: [] },
       presets: storage
         ? exportPresets(storage)
-        : { version: 1, drawing: [], indicator: [], activeDrawingPresetId: null },
+        : { version: 1, drawing: [], indicator: [], activeDrawingPresetId: null, toolDefaults: {} },
       settings: {
         chart: normalizeBackupChartSettingsForExport(settingsInput),
+        interaction: storage ? exportInteractionSettings(storage) : defaultInteractionSettings(),
         ui: storage ? normalizeBackupUiSettingsForExport(storage) : {},
       },
       workspace: storage
         ? exportWorkspace(storage)
         : { layout: "1x1", cells: [], sync: { ...DEFAULT_WORKSPACE_SYNC_SETTINGS }, ratios: {} },
-      scripts: { draft: normalizeScriptEditorDraft(scriptsInput) },
+      scripts: exportScripts(storage, scriptsInput),
     },
   };
 }
@@ -1048,6 +1285,17 @@ export function applyTerminalBackupSections(
         write(section, appKey("watchlists.v3"), backup.sections.watchlists);
       } else if (section === "alerts") {
         write(section, appKey("alerts"), backup.sections.alerts);
+      } else if (section === "notifications") {
+        write(section, appKey("notifications"), backup.sections.notifications);
+      } else if (section === "compare") {
+        // The current terminal uses one canonical compare storage key. Replace
+        // it even when the backup section is empty so stale comparisons do not
+        // survive a selective restore.
+        storage.removeItem(appKey("compare"));
+        for (const key of Object.keys(backup.sections.compare).sort()) {
+          writeJson(storage, appKey(key), backup.sections.compare[key]);
+        }
+        applied.push(section);
       } else if (section === "layouts") {
         removeReplacedLayoutEntries(storage);
         const ids = backup.sections.layouts.entries.map((entry) => entry.id);
@@ -1057,7 +1305,13 @@ export function applyTerminalBackupSections(
         });
         applied.push(section);
       } else if (section === "presets") {
-        write(section, appKey("presets"), backup.sections.presets);
+        const { toolDefaults, ...presetLibrary } = backup.sections.presets;
+        writeJson(storage, appKey("presets"), presetLibrary);
+        writeJson(storage, appKey(DRAWING_TOOL_DEFAULTS_STORAGE_KEY), {
+          version: 1,
+          tools: toolDefaults,
+        });
+        applied.push(section);
       } else if (section === "workspace") {
         writeJson(storage, appKey("workspace.layout"), backup.sections.workspace.layout);
         writeJson(storage, appKey("workspace.cells"), backup.sections.workspace.cells);
@@ -1070,9 +1324,15 @@ export function applyTerminalBackupSections(
         } else {
           storage.removeItem(appKey(SCRIPT_EDITOR_STORAGE_KEY));
         }
+        writeJson(storage, appKey(SCRIPT_LIBRARY_STORAGE_KEY), backup.sections.scripts.library);
         applied.push(section);
       } else if (section === "settings") {
         writeJson(storage, appKey("settings"), backup.sections.settings.chart);
+        writeJson(
+          storage,
+          appKey(extendedSettingsStorageKey("settings")),
+          backup.sections.settings.interaction,
+        );
         const ui = backup.sections.settings.ui;
         const writeOptional = (key: string, value: unknown) => {
           if (value === undefined) storage.removeItem(appKey(key));

@@ -52,6 +52,22 @@ describe("execution order-line presentation", () => {
     expect(executionOrderModifyPatchAtPrice(triggered!, 102)).toEqual({ limitPrice: 102 });
   });
 
+  it("does not represent market orders as draggable price lines", () => {
+    const engine = makeEngine();
+    const order = engine.submitOrder(
+      {
+        type: "market",
+        symbol: "BTCUSDT",
+        side: "buy",
+        quantity: 1,
+      },
+      100,
+    );
+    expect(order.status).toBe("filled");
+    expect(executionOrderLinePrice(order)).toBeNull();
+    expect(executionOrderModifyPatchAtPrice(order, 101)).toBeNull();
+  });
+
   it("renders trailing stops at their current stop but does not invent a price-only amendment", () => {
     const engine = makeEngine();
     const order = engine.submitOrder(

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BacktestLabValidationError,
   createStrategyFromParameters,
   isValidStrategyParameterSet,
   parseParameterValues,
@@ -45,5 +46,27 @@ describe("backtesting lab parameter parsing", () => {
         false,
       ).name,
     ).toContain("RSI");
+  });
+
+  it("carries localizable error keys, interpolation params, and target fields", () => {
+    const definition = {
+      key: "oversold",
+      label: "Oversold",
+      defaultText: "30",
+      min: 1,
+    };
+
+    try {
+      parseParameterValues("abc", definition);
+      expect.unreachable("non-numeric input should throw");
+    } catch (cause) {
+      expect(cause).toBeInstanceOf(BacktestLabValidationError);
+      const error = cause as BacktestLabValidationError;
+      expect(error.translationKey).toBe("bt.lab.errors.nonNumericValue");
+      expect(error.translationParams).toEqual({ label: "Oversold", value: "abc" });
+      expect(error.field).toBe("oversold");
+      // The English fallback remains useful in logs and existing callers.
+      expect(error.message).toContain("Oversold");
+    }
   });
 });

@@ -14,6 +14,9 @@ export const BACKTEST_SWEEP_METRICS = {
   profitFactor: { label: "Profit factor", direction: "max" },
   winRate: { label: "Win rate", direction: "max" },
   expectancy: { label: "Expectancy", direction: "max" },
+  sharpeRatio: { label: "Sharpe ratio", direction: "max" },
+  sortinoRatio: { label: "Sortino ratio", direction: "max" },
+  calmarRatio: { label: "Calmar ratio", direction: "max" },
   maxDrawdownPct: { label: "Lowest max drawdown", direction: "min" },
 } as const satisfies Record<string, { label: string; direction: "max" | "min" }>;
 
@@ -79,8 +82,25 @@ function defaultYieldControl(): Promise<void> {
   });
 }
 
+/**
+ * Extract a sortable score. Nullable risk-adjusted metrics (`sharpeRatio`,
+ * `sortinoRatio`, `calmarRatio`) collapse `null` to NaN, which the
+ * comparator always ranks last regardless of direction.
+ */
 function metricValue(metrics: BacktestMetrics, metric: BacktestSweepMetric): number {
-  return metrics[metric];
+  const value = metrics[metric];
+  return value == null ? Number.NaN : value;
+}
+
+/** Re-score a completed run for a different ranking metric without re-running it. */
+export function scoreBacktestSweepRun(
+  run: BacktestSweepRun,
+  metric: BacktestSweepMetric,
+): BacktestSweepRun {
+  return {
+    ...run,
+    score: metricValue(run.result.metrics, metric),
+  };
 }
 
 /**
@@ -158,6 +178,29 @@ export function compareBacktestSweepResults(
     return leftBetter ? -1 : 1;
   }
   return left.combinationIndex - right.combinationIndex;
+}
+
+/**
+ * Re-rank an already completed sweep for a different metric. This is a pure
+ * deterministic re-ordering of cached results; it never re-simulates candles
+ * or changes the original combination indexes.
+ */
+export function rerankBacktestSweepSummary(
+  summary: BacktestSweepSummary,
+  metric: BacktestSweepMetric,
+): BacktestSweepSummary {
+  if (!(metric in BACKTEST_SWEEP_METRICS)) {
+    throw new BacktestValidationError(`Unknown sweep metric: ${metric}.`);
+  }
+  const results = summary.results
+    .map((run) => scoreBacktestSweepRun(run, metric))
+    .sort((left, right) => compareBacktestSweepResults(left, right, metric));
+  return {
+    ...summary,
+    metric,
+    results,
+    best: results[0] ?? null,
+  };
 }
 
 /**

@@ -69,6 +69,13 @@ export interface UseDrawingToolsReturn {
   /** Template currently applied to newly created drawings, or null for library defaults. */
   drawingTemplate: DrawingTemplate | null;
   /**
+   * Per-tool templates applied to subsequently created drawings. Resolution
+   * at creation time is most-specific-first: a tool-specific template shadows
+   * the global `drawingTemplate`, which in turn shadows library defaults.
+   * The feature layer owns persistence and validation of these templates.
+   */
+  toolTemplates: Readonly<Record<string, DrawingTemplate>>;
+  /**
    * Реактивный список рисунков группы `drawing_tools`. Обновляется при
    * добавлении/удалении/изменении свойств как через сам хук, так и при
    * внешних изменениях (клавиша Delete, undo/redo) — см. polling-fallback.
@@ -90,6 +97,13 @@ export interface UseDrawingToolsReturn {
   setDrawingLocked: (id: string, locked: boolean) => void;
   /** Set/clear the style template used by subsequently created drawings. */
   setDrawingTemplate: (template: DrawingTemplate | null) => void;
+  /**
+   * Set/clear the template used by subsequently created drawings of ONE tool
+   * (pass null to clear). Resolved synchronously inside creation, so unlike
+   * an effect-driven global template swap it cannot race `selectTool` — the
+   * overlay for a freshly selected tool already sees its own template.
+   */
+  setToolTemplate: (name: string, template: DrawingTemplate | null) => void;
   /**
    * Apply a style template to existing drawings in the drawing-tools group.
    * Returns the number of matched drawings. Successful patches are recorded as
@@ -132,6 +146,7 @@ export function useDrawingTools(): UseDrawingToolsReturn {
   const [isVisible, setIsVisible] = useState(true);
   const [autoRetrigger, setAutoRetrigger] = useState(true);
   const [drawingTemplate, setDrawingTemplateState] = useState<DrawingTemplate | null>(null);
+  const [toolTemplates, setToolTemplatesState] = useState<Readonly<Record<string, DrawingTemplate>>>({});
 
   // Refs to capture latest state for the onDrawEnd closure. Mutating a ref
   // during render is not allowed by React 19, so the sync happens in a
@@ -142,6 +157,7 @@ export function useDrawingTools(): UseDrawingToolsReturn {
   const isVisibleRef = useRef(isVisible);
   const magnetModeRef = useRef(magnetMode);
   const drawingTemplateRef = useRef(drawingTemplate);
+  const toolTemplatesRef = useRef(toolTemplates);
 
   useEffect(() => {
     activeToolRef.current = activeTool;
@@ -150,6 +166,7 @@ export function useDrawingTools(): UseDrawingToolsReturn {
     isVisibleRef.current = isVisible;
     magnetModeRef.current = magnetMode;
     drawingTemplateRef.current = drawingTemplate;
+    toolTemplatesRef.current = toolTemplates;
   });
 
   // ─── Per-drawing API: реактивный snapshot overlays ───────────────────────
@@ -223,7 +240,11 @@ export function useDrawingTools(): UseDrawingToolsReturn {
           : magnetModeRef.current === "weak"
             ? "weak_magnet"
             : "normal";
-      const template = drawingTemplateRef.current;
+      // Most-specific-first resolution: the tool's own remembered template
+      // shadows the global (preset-driven) template, which shadows library
+      // defaults. Both refs are written synchronously by their setters, so a
+      // template assigned immediately before selectTool already applies here.
+      const template = toolTemplatesRef.current[name] ?? drawingTemplateRef.current;
       state.chart?.createOverlay({
         name,
         groupId: DRAWING_GROUP_ID,
@@ -248,6 +269,12 @@ export function useDrawingTools(): UseDrawingToolsReturn {
                 lock: o.lock,
                 visible: o.visible,
                 mode: o.mode,
+                // paneId/zLevel ride along too: undo restores the drawing on
+                // its original pane at its original stacking position instead
+                // of defaulting both (a sub-pane shape used to reappear on the
+                // candle pane, stacked on top of everything).
+                paneId: o.paneId,
+                zLevel: o.zLevel,
               },
             },
           });
@@ -350,11 +377,14 @@ export function useDrawingTools(): UseDrawingToolsReturn {
         points: o.points,
         styles: o.styles,
         extendData: o.extendData,
-        // Same trio as in onDrawEnd — undo restores the drawings with their
-        // lock/visible/mode instead of silently resetting them.
+        // Same quintet as in onDrawEnd — undo restores the drawings with
+        // their lock/visible/mode/pane/stacking instead of silently
+        // resetting them.
         lock: o.lock,
         visible: o.visible,
         mode: o.mode,
+        paneId: o.paneId,
+        zLevel: o.zLevel,
       }));
       undoRedoListenerRef.current?.({
         type: "overlays_removed",
@@ -404,6 +434,8 @@ export function useDrawingTools(): UseDrawingToolsReturn {
               lock: o.lock,
               visible: o.visible,
               mode: o.mode,
+              paneId: o.paneId,
+              zLevel: o.zLevel,
             },
           ],
         },
@@ -414,39 +446,84 @@ export function useDrawingTools(): UseDrawingToolsReturn {
     [state.chart, undoRedoListenerRef],
   );
 
-  const setDrawingVisible = useCallback(
-    (id: string, visible: boolean) => {
+  // Shared engine for single-drawing visibility/lock flips. The patch is
+  // recorded as one undoable `overlays_style_patched` entry whose snapshots
+  // carry ONLY the changed flag — undo must never rewrite styles (the undo
+  // pipeline keys that behavior off the presence of the `styles` key). A flip
+  // to the value the overlay already has is a no-op and records nothing.
+  const applyDrawingFlagPatch = useCallback(
+    (id: string, patch: { visible?: boolean; lock?: boolean }) => {
+      const chart = state.chart;
+      if (!chart) return;
       // Scoped (see removeDrawing): a bare {id} override would flip a foreign
       // overlay on an id collision and merge our groupId into it.
-      if (state.chart) {
-        overrideOverlayScoped(state.chart, {
-          id,
-          groupId: DRAWING_GROUP_ID,
-          visible,
-        });
+      const target = getOverlaysScoped<{ id: string; visible?: boolean; lock?: boolean }>(chart, {
+        id,
+        groupId: DRAWING_GROUP_ID,
+      })[0];
+      if (!target) {
+        refreshOverlaysRef.current();
+        return;
       }
+      const before: Record<string, unknown> = {};
+      const after: Record<string, unknown> = {};
+      const overridePayload: Record<string, unknown> = {};
+      if (patch.visible !== undefined && patch.visible !== (target.visible !== false)) {
+        before.visible = target.visible !== false;
+        after.visible = patch.visible;
+        overridePayload.visible = patch.visible;
+      }
+      if (patch.lock !== undefined && patch.lock !== !!target.lock) {
+        before.lock = !!target.lock;
+        after.lock = patch.lock;
+        overridePayload.lock = patch.lock;
+      }
+      if (Object.keys(overridePayload).length === 0) {
+        refreshOverlaysRef.current();
+        return;
+      }
+      if (!overrideOverlayScoped(chart, { id, groupId: DRAWING_GROUP_ID, ...overridePayload })) {
+        refreshOverlaysRef.current();
+        return;
+      }
+      undoRedoListenerRef.current?.({
+        type: "overlays_style_patched",
+        data: { overlays: [{ id, before, after }] },
+      });
       refreshOverlaysRef.current();
     },
-    [state.chart],
+    [state.chart, undoRedoListenerRef],
+  );
+
+  const setDrawingVisible = useCallback(
+    (id: string, visible: boolean) => {
+      applyDrawingFlagPatch(id, { visible });
+    },
+    [applyDrawingFlagPatch],
   );
 
   const setDrawingLocked = useCallback(
     (id: string, locked: boolean) => {
-      if (state.chart) {
-        overrideOverlayScoped(state.chart, {
-          id,
-          groupId: DRAWING_GROUP_ID,
-          lock: locked,
-        });
-      }
-      refreshOverlaysRef.current();
+      applyDrawingFlagPatch(id, { lock: locked });
     },
-    [state.chart],
+    [applyDrawingFlagPatch],
   );
 
   const setDrawingTemplate = useCallback((template: DrawingTemplate | null) => {
     setDrawingTemplateState(template);
     drawingTemplateRef.current = template;
+  }, []);
+
+  const setToolTemplate = useCallback((name: string, template: DrawingTemplate | null) => {
+    // Ref-first update (same contract as setDrawingTemplate): creation reads
+    // refs, and a setter call immediately followed by selectTool must not wait
+    // for the commit-phase effect to become visible. The ref is the source of
+    // truth for the merge so rapid successive writes cannot lose each other.
+    const next = { ...toolTemplatesRef.current };
+    if (template) next[name] = template;
+    else delete next[name];
+    toolTemplatesRef.current = next;
+    setToolTemplatesState(next);
   }, []);
 
   const applyDrawingTemplate = useCallback(
@@ -515,6 +592,7 @@ export function useDrawingTools(): UseDrawingToolsReturn {
     isVisible,
     autoRetrigger,
     drawingTemplate,
+    toolTemplates,
     overlays,
     selectTool,
     clearActiveTool,
@@ -527,6 +605,7 @@ export function useDrawingTools(): UseDrawingToolsReturn {
     setDrawingVisible,
     setDrawingLocked,
     setDrawingTemplate,
+    setToolTemplate,
     applyDrawingTemplate,
   };
 }

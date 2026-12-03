@@ -1,4 +1,12 @@
 {
+  "pwa": {
+    "offline_title": "You are offline",
+    "offline_body": "The app is running from its cached shell. Live market data is unavailable — any prices still visible are stale and must not be relied on.",
+    "update_available_title": "A new version of TickHarbor is available",
+    "update_available_body": "Reload to update. This page will refresh onto the new version.",
+    "reload": "Reload",
+    "dismiss": "Not now"
+  },
   "save": "Save",
   "cancel": "Cancel",
   "edit": "Edit",

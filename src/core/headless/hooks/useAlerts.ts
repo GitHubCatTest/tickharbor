@@ -22,6 +22,7 @@ import {
   type AlertFrequency,
   type AlertEvaluationGranularity,
   type AlertTarget,
+  type AlertComparison,
 } from "../provider/featureTypes";
 import { ensureAlertLineRegistered } from "../extensions";
 import type { AlertLineExtendData } from "../extensions/overlays/alertLine";
@@ -32,6 +33,7 @@ export type {
   AlertChannel,
   AlertCandleMetric,
   AlertCandleSource,
+  AlertComparison,
   AlertCondition,
   AlertEvaluationBar,
   AlertEvaluationGranularity,
@@ -64,6 +66,7 @@ export {
   isAlertExpired,
   isDuplicateAlertTrigger,
   isValidAlertChannel,
+  isValidAlertComparison,
   isValidAlertEvaluationGranularity,
   isValidAlertExpiration,
   isValidAlertFrequency,
@@ -85,6 +88,8 @@ export interface AddAlertOptions {
   frequency?: AlertFrequency;
   /** Inclusive lower/upper bounds, required by entering/leaving-channel alerts. */
   channel?: AlertChannel;
+  /** Optional moving comparison series; omitted means the fixed `price` threshold. */
+  comparison?: AlertComparison;
   /** Defaults to intrabar evaluation. */
   evaluation?: AlertEvaluationGranularity;
   /** Expiration time in ms epoch; null/undefined means open-ended. */
@@ -100,6 +105,7 @@ export interface AlertUpdate {
   frequency?: AlertFrequency;
   extendData?: AlertLineExtendData;
   target?: AlertTarget;
+  comparison?: AlertComparison;
   channel?: AlertChannel;
   evaluation?: AlertEvaluationGranularity;
   expiresAt?: number | null;
@@ -202,6 +208,7 @@ export function getAlertDefinitionDefaultText(
     price: number;
     condition: AlertCondition;
     target?: AlertTarget;
+    comparison?: AlertComparison;
     channel?: AlertChannel;
   },
   message?: string,
@@ -215,6 +222,9 @@ export function getAlertDefinitionDefaultText(
   const format = (value: number) => value.toFixed(digits);
   if (isAlertChannelCondition(spec.condition) && spec.channel) {
     return `${format(spec.channel.lower)}–${format(spec.channel.upper)}`;
+  }
+  if (spec.comparison) {
+    return `${spec.comparison.indicatorId}.${spec.comparison.figureKey}`;
   }
   const base = format(spec.price);
   const unit = spec.target?.type === "candle" && spec.target.metric === "percent_move" ? "%" : "";
@@ -267,7 +277,9 @@ export function formatAlertNotification(alert: Alert): {
   const condition = notificationConditionText(alert);
   const threshold = isAlertChannelCondition(alert.condition) && alert.channel
     ? `${alert.channel.lower}–${alert.channel.upper}`
-    : String(alert.price);
+    : alert.comparison
+      ? `${alert.comparison.indicatorId}.${alert.comparison.figureKey}`
+      : String(alert.price);
   return {
     title: "Price alert",
     body: alert.message?.trim() || `${subject} ${condition} ${threshold}`,
@@ -334,6 +346,7 @@ export function useAlerts(): UseAlertsReturn {
           condition,
           frequency: options?.frequency,
           target,
+          comparison: options?.comparison,
           channel: options?.channel,
           evaluation: options?.evaluation,
           expiresAt: options?.expiresAt,
@@ -350,7 +363,7 @@ export function useAlerts(): UseAlertsReturn {
       const resolvedExtendData: AlertLineExtendData = {
         ...extendData,
         text: extendData?.text ?? getAlertDefinitionDefaultText(
-          { price, condition, target, channel: options?.channel },
+          { price, condition, target, comparison: options?.comparison, channel: options?.channel },
           message,
           precision,
         ),
@@ -369,12 +382,15 @@ export function useAlerts(): UseAlertsReturn {
         // Persist non-default behaviour only, so existing serialized alerts
         // stay compact and backwards compatible.
         ...(options?.enabled === false ? { enabled: false } : {}),
-        ...(options?.frequency === "repeating" ? { frequency: "repeating" } : {}),
+        ...(options?.frequency && options.frequency !== "once"
+          ? { frequency: options.frequency }
+          : {}),
         ...(options?.evaluation === "bar_close" ? { evaluation: "bar_close" } : {}),
         ...(typeof options?.expiresAt === "number" ? { expiresAt: options.expiresAt } : {}),
         // Persist the target only when it is non-default; omit the default
         // price target so existing serialized alerts stay compatible.
         ...(target && target.type !== "price" ? { target } : {}),
+        ...(options?.comparison ? { comparison: { ...options.comparison } } : {}),
         ...(options?.channel ? { channel: { ...options.channel } } : {}),
       };
 
@@ -401,6 +417,7 @@ export function useAlerts(): UseAlertsReturn {
       }
 
       const nextTarget = "target" in updates ? updates.target : current.target;
+      const nextComparison = "comparison" in updates ? updates.comparison : current.comparison;
       const nextChannel = "channel" in updates ? updates.channel : current.channel;
       if (
         validateAlertSpec({
@@ -408,6 +425,7 @@ export function useAlerts(): UseAlertsReturn {
           condition: updates.condition ?? current.condition,
           frequency: updates.frequency ?? current.frequency,
           target: nextTarget,
+          comparison: nextComparison,
           channel: nextChannel,
           evaluation: updates.evaluation ?? current.evaluation,
           expiresAt: "expiresAt" in updates ? updates.expiresAt : current.expiresAt,
@@ -428,6 +446,9 @@ export function useAlerts(): UseAlertsReturn {
       if ("channel" in updates) {
         patch.channel = updates.channel ? { ...updates.channel } : undefined;
       }
+      if ("comparison" in updates) {
+        patch.comparison = updates.comparison ? { ...updates.comparison } : undefined;
+      }
 
       // Keep the overlay label in sync when editing the auto-generated inputs.
       // A custom extendData.text is preserved unless it exactly matches the old
@@ -438,6 +459,7 @@ export function useAlerts(): UseAlertsReturn {
           updates.condition !== undefined ||
           "message" in updates ||
           "target" in updates ||
+          "comparison" in updates ||
           "channel" in updates)
       ) {
         const precision = state.chart?.getSymbol()?.pricePrecision ?? 2;
@@ -446,6 +468,7 @@ export function useAlerts(): UseAlertsReturn {
             price: current.price,
             condition: current.condition,
             target: current.target,
+            comparison: current.comparison,
             channel: current.channel,
           },
           current.message,
@@ -459,6 +482,7 @@ export function useAlerts(): UseAlertsReturn {
                 price: updates.price ?? current.price,
                 condition: updates.condition ?? current.condition,
                 target: nextTarget,
+                comparison: nextComparison,
                 channel: nextChannel,
               },
               "message" in updates ? updates.message : current.message,
@@ -480,6 +504,7 @@ export function useAlerts(): UseAlertsReturn {
         updates.price !== undefined ||
         updates.condition !== undefined ||
         "target" in updates ||
+        "comparison" in updates ||
         "channel" in updates ||
         (updates.frequency !== undefined &&
           updates.frequency !== getAlertFrequency(current)) ||

@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useKlinechartsUI } from "../provider/ChartTerminalContext";
+import { isChartTypeRendererIndicator } from "../data/candle-types";
 import {
   buildChartDataExport,
   chartExportFilename,
@@ -30,7 +31,7 @@ export function useDataExport(): UseDataExportReturn {
 
       const prepared = buildChartDataExport({
         dataList,
-        indicators: chart.getIndicators(),
+        indicators: chart.getIndicators().filter((indicator) => !isChartTypeRendererIndicator(indicator)),
         timezone: state.timezone,
         range: visibleOnly ? chart.getVisibleRange() : null,
       });

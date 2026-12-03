@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BacktestValidationError,
+  compareBacktestSweepResults,
   createParameterSweepCombinations,
+  rerankBacktestSweepSummary,
   runBacktestParameterSweep,
   type BacktestStrategy,
   type OhlcvCandle,
@@ -103,6 +105,34 @@ describe("runBacktestParameterSweep", () => {
     expect(summary.best?.result.metrics.netProfit).toBeGreaterThan(0);
   });
 
+  it("re-ranks cached sweep results for another metric without re-running backtests", async () => {
+    const volatileCandles = [
+      candle(0, 100, 100),
+      candle(1, 100, 90),
+      candle(2, 95, 100),
+      candle(3, 110, 110),
+    ];
+    const summary = await runBacktestParameterSweep({
+      candles: volatileCandles,
+      parameters: [{ key: "size", values: [1, 0.5] }],
+      createStrategy: (values) => sizedStrategy(values.size),
+      backtestOptions: { feeRate: 0 },
+      metric: "netProfit",
+      yieldControl: () => undefined,
+    });
+    expect(summary.results.map((run) => run.parameters.size)).toEqual([1, 0.5]);
+
+    const reranked = rerankBacktestSweepSummary(summary, "maxDrawdownPct");
+    expect(summary.metric).toBe("netProfit");
+    expect(reranked.metric).toBe("maxDrawdownPct");
+    expect(reranked.totalCombinations).toBe(summary.totalCombinations);
+    expect(reranked.results.map((run) => run.parameters.size)).toEqual([0.5, 1]);
+    expect(reranked.results.map((run) => run.score)).toEqual(
+      reranked.results.map((run) => run.result.metrics.maxDrawdownPct),
+    );
+    expect(reranked.best?.combinationIndex).toBe(reranked.results[0].combinationIndex);
+  });
+
   it("breaks metric ties by deterministic combination order", async () => {
     const summary = await runBacktestParameterSweep({
       candles,
@@ -177,5 +207,35 @@ describe("runBacktestParameterSweep", () => {
         signal: controller.signal,
       }),
     ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("supports risk-adjusted ratio metrics and ranks null scores last", async () => {
+    const summary = await runBacktestParameterSweep({
+      candles,
+      parameters: [{ key: "size", values: [1, 0.5] }],
+      createStrategy: (values) => sizedStrategy(values.size),
+      backtestOptions: { feeRate: 0 },
+      metric: "sharpeRatio",
+      yieldControl: () => undefined,
+    });
+    expect(summary.completedCombinations).toBe(2);
+    // Both runs produce usable equity returns, so the best Sharpe is finite
+    // and ordering is deterministic.
+    expect(summary.best).not.toBeNull();
+    expect(Number.isFinite(summary.best!.score) || summary.best!.score === Number.POSITIVE_INFINITY).toBe(true);
+    expect(summary.results[0].combinationIndex).toBe(summary.best!.combinationIndex);
+  });
+});
+
+describe("compareBacktestSweepResults", () => {
+  it("ranks NaN scores last for maximize and minimize directions", () => {
+    const base = { parameters: {}, result: null as never };
+    const nan = { ...base, combinationIndex: 0, score: Number.NaN };
+    const good = { ...base, combinationIndex: 1, score: 1 };
+    const bad = { ...base, combinationIndex: 2, score: -5 };
+    expect(compareBacktestSweepResults(nan, good, "sharpeRatio")).toBeGreaterThan(0);
+    expect(compareBacktestSweepResults(good, nan, "sharpeRatio")).toBeLessThan(0);
+    expect(compareBacktestSweepResults(nan, bad, "maxDrawdownPct")).toBeGreaterThan(0);
+    expect(compareBacktestSweepResults(good, bad, "sharpeRatio")).toBeLessThan(0);
   });
 });

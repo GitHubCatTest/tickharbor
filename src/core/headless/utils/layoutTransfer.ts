@@ -3,6 +3,8 @@ import {
   type ChartLayoutState,
   type LayoutEntry,
 } from "../provider/layouts";
+import { normalizeCompareSeriesSnapshot } from "./compareState";
+import type { CompareSeriesSnapshot } from "./compareState";
 
 export const LAYOUT_EXPORT_KIND = "tickharbor/chart-layout";
 export const LAYOUT_EXPORT_SCHEMA_VERSION = 1;
@@ -23,7 +25,7 @@ export const MAX_LAYOUT_STRING_CHARS = 10_000;
 const MAX_VALIDATION_ERRORS = 10;
 const CONTROLLED_ROOT_KEYS = ["kind", "schemaVersion", "layout"];
 const CONTROLLED_LAYOUT_KEYS = ["name", "state"];
-const CONTROLLED_STATE_KEYS = ["version", "meta", "indicators", "drawings"];
+const CONTROLLED_STATE_KEYS = ["version", "meta", "indicators", "drawings", "compareSeries"];
 const CONTROLLED_META_KEYS = ["symbol", "period", "timestamp", "lastModified"];
 const CONTROLLED_INDICATOR_KEYS = [
   "paneId",
@@ -41,6 +43,8 @@ const CONTROLLED_DRAWING_KEYS = [
   "lock",
   "visible",
   "mode",
+  "paneId",
+  "zLevel",
 ];
 
 const VALID_OVERLAY_MODES = new Set(["normal", "weak_magnet", "strong_magnet"]);
@@ -390,6 +394,21 @@ function validateDrawings(
         addError(errors, `${path}.mode must be a supported overlay mode.`);
       }
     }
+    // paneId/zLevel are optional backward-compatible additions: layouts saved
+    // before they were serialized omit them and restore with the klinecharts
+    // defaults (candle pane, zLevel 0).
+    if ("paneId" in drawing && drawing.paneId !== undefined) {
+      validateBoundedString(drawing.paneId, `${path}.paneId`, 128, true, errors);
+    }
+    if ("zLevel" in drawing && drawing.zLevel !== undefined) {
+      if (
+        typeof drawing.zLevel !== "number" ||
+        !Number.isFinite(drawing.zLevel) ||
+        Math.abs(drawing.zLevel) > 1_000_000
+      ) {
+        addError(errors, `${path}.zLevel must be a finite number within ±1000000.`);
+      }
+    }
   });
 }
 
@@ -443,6 +462,7 @@ export function parseLayoutImport(text: string): LayoutImportParseResult {
   let metaLastModified: number | null = null;
   let indicatorsValue: unknown;
   let drawingsValue: unknown;
+  let compareSeriesValue: CompareSeriesSnapshot | undefined;
   const budget: ValidationBudget = { nodes: 0 };
 
   if (!isRecord(parsed.layout)) {
@@ -503,6 +523,14 @@ export function parseLayoutImport(text: string): LayoutImportParseResult {
       drawingsValue = stateValue.drawings;
       validateIndicators(indicatorsValue, errors, budget);
       validateDrawings(drawingsValue, errors, budget);
+      if (stateValue.compareSeries !== undefined) {
+        const normalizedCompare = normalizeCompareSeriesSnapshot(stateValue.compareSeries);
+        if (!normalizedCompare) {
+          addError(errors, "layout.state.compareSeries must be a valid compare-series snapshot.");
+        } else {
+          compareSeriesValue = normalizedCompare;
+        }
+      }
     }
   }
 
@@ -536,6 +564,7 @@ export function parseLayoutImport(text: string): LayoutImportParseResult {
         },
         indicators: indicatorsValue as ChartLayoutState["indicators"],
         drawings: drawingsValue as ChartLayoutState["drawings"],
+        ...(compareSeriesValue ? { compareSeries: compareSeriesValue } : {}),
       },
     },
   };

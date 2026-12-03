@@ -6,6 +6,11 @@ import {
   overrideOverlayScoped,
   removeOverlayScoped,
 } from "../utils/overlays";
+import {
+  cloneOverlayDataValue,
+  registerOverlayExtendDataUndoRecorder,
+  type OverlayExtendDataPatch,
+} from "../overlays/overlayEditUndo";
 import type {
   UndoRedoAction,
   UndoRedoInstance,
@@ -34,8 +39,19 @@ export interface UseUndoRedoReturn {
 const DRAWING_GROUP_ID = "drawing_tools";
 
 interface OverlayStyleSnapshot {
+  /**
+   * Presence-checked at apply time (`in` operator): style patches always
+   * carry the key (possibly null), while visibility/lock/z-order patches omit
+   * it entirely so undoing them never rewrites the overlay's styles.
+   */
   styles?: unknown;
   mode?: OverlayMode;
+  /** Optional visibility capture for flag patches (bulk hide/show). */
+  visible?: boolean;
+  /** Optional lock capture for flag patches (bulk lock/unlock). */
+  lock?: boolean;
+  /** Optional stacking capture for z-order patches (bring front/send back). */
+  zLevel?: number;
 }
 
 interface OverlayStylePatchEntry {
@@ -73,11 +89,44 @@ export function applyOverlayStyleSnapshotForUndo(
     { id, groupId: DRAWING_GROUP_ID },
   )[0];
   if (!target) return false;
-  target.styles = cloneStyleValue(snapshot.styles ?? {});
+  // Style patches always carry the `styles` key (null when the overlay had no
+  // custom styles). Flag/z-order patches omit it, and their undo must not
+  // wipe the overlay's styles — only replace when the key is present.
+  if ("styles" in snapshot) {
+    target.styles = cloneStyleValue(snapshot.styles ?? {});
+  }
   return overrideOverlayScoped(chart, {
     id,
     groupId: DRAWING_GROUP_ID,
     mode: snapshot.mode ?? target.mode ?? "normal",
+    ...(snapshot.visible !== undefined ? { visible: snapshot.visible } : {}),
+    ...(snapshot.lock !== undefined ? { lock: snapshot.lock } : {}),
+    ...(snapshot.zLevel !== undefined ? { zLevel: snapshot.zLevel } : {}),
+  });
+}
+
+/**
+ * Restore an exact extendData snapshot. klinecharts' override API merges plain
+ * objects recursively, so replacing the live value first is required to drop
+ * keys absent from the snapshot; the scoped override then serves as the chart
+ * store update signal and never leaks outside the drawing group.
+ */
+export function applyOverlayExtendDataSnapshotForUndo(
+  chart: Chart,
+  id: string,
+  extendData: unknown,
+): boolean {
+  const target = getOverlaysScoped<{
+    id: string;
+    groupId?: string;
+    extendData?: unknown;
+  }>(chart, { id, groupId: DRAWING_GROUP_ID })[0];
+  if (!target) return false;
+  target.extendData = cloneOverlayDataValue(extendData);
+  return overrideOverlayScoped(chart, {
+    id,
+    groupId: DRAWING_GROUP_ID,
+    extendData: cloneOverlayDataValue(extendData),
   });
 }
 
@@ -150,6 +199,22 @@ export function useUndoRedo(): UseUndoRedoReturn {
           });
           break;
         }
+        case "overlays_added": {
+          // Undo of a batch creation (duplicate): remove every created copy.
+          // Scoped removals — see overlay_added above.
+          const { overlays } = action.data as {
+            overlays: Array<{ id?: unknown; overlayData: Record<string, unknown> }>;
+          };
+          for (const entry of overlays) {
+            if (typeof entry.id !== "string") continue;
+            removeOverlayScoped(state.chart, { id: entry.id, groupId: DRAWING_GROUP_ID });
+          }
+          store.appendRedo({
+            type: "overlays_added",
+            data: { overlays },
+          });
+          break;
+        }
         case "overlays_removed": {
           // Restore all overlays that were removed
           const { overlays } = action.data;
@@ -181,6 +246,17 @@ export function useUndoRedo(): UseUndoRedoReturn {
           }
           store.appendRedo({
             type: "overlays_style_patched",
+            data: { overlays },
+          });
+          break;
+        }
+        case "overlays_data_patched": {
+          const { overlays } = action.data as { overlays: OverlayExtendDataPatch[] };
+          for (const entry of overlays) {
+            applyOverlayExtendDataSnapshotForUndo(state.chart!, entry.id, entry.before);
+          }
+          store.appendRedo({
+            type: "overlays_data_patched",
             data: { overlays },
           });
           break;
@@ -330,6 +406,30 @@ export function useUndoRedo(): UseUndoRedoReturn {
           });
           break;
         }
+        case "overlays_added": {
+          // Redo of a batch creation: re-create every copy from its captured
+          // payload. Ids are re-minted by klinecharts, so the undo payload is
+          // rewritten with the new ids — the same zip-in-the-loop discipline
+          // as overlays_removed, otherwise a second undo would target dead ids.
+          const { overlays } = action.data as {
+            overlays: Array<{ id?: unknown; overlayData: Record<string, unknown> }>;
+          };
+          const recreated: Array<{ id: string; overlayData: Record<string, unknown> }> = [];
+          for (const entry of overlays) {
+            const newId = state.chart.createOverlay({
+              ...entry.overlayData,
+              groupId: DRAWING_GROUP_ID,
+            } as Parameters<Chart["createOverlay"]>[0]);
+            if (typeof newId === "string") {
+              recreated.push({ id: newId, overlayData: entry.overlayData });
+            }
+          }
+          store.appendUndo({
+            type: "overlays_added",
+            data: { overlays: recreated },
+          });
+          break;
+        }
         case "overlays_removed": {
           // Remove all the restored overlays
           const { overlays } = action.data;
@@ -350,6 +450,11 @@ export function useUndoRedo(): UseUndoRedoReturn {
                   lock: actual.lock,
                   visible: actual.visible,
                   mode: actual.mode,
+                  // pane/stacking complete the capture — without them a redo
+                  // after a z-order edit would resurrect the drawing on the
+                  // candle pane at the default stacking position.
+                  paneId: actual.paneId,
+                  zLevel: actual.zLevel,
                 }
               : o;
           });
@@ -375,6 +480,17 @@ export function useUndoRedo(): UseUndoRedoReturn {
           }
           store.appendUndo({
             type: "overlays_style_patched",
+            data: { overlays },
+          });
+          break;
+        }
+        case "overlays_data_patched": {
+          const { overlays } = action.data as { overlays: OverlayExtendDataPatch[] };
+          for (const entry of overlays) {
+            applyOverlayExtendDataSnapshotForUndo(state.chart!, entry.id, entry.after);
+          }
+          store.appendUndo({
+            type: "overlays_data_patched",
             data: { overlays },
           });
           break;
@@ -536,6 +652,21 @@ export function useUndoRedo(): UseUndoRedoReturn {
       syncOwner();
     };
   }, [undoRedoListenerRef, undoRedoInstancesRef]);
+
+  // Canvas-native overlay data edits (currently editable text drawings) cannot
+  // capture this hook's React closure from a globally registered template. The
+  // per-chart bridge records exact before/after snapshots into the same shared
+  // provider history as toolbar-driven drawing operations.
+  useEffect(() => {
+    const chart = state.chart;
+    if (!chart) return;
+    return registerOverlayExtendDataUndoRecorder(chart, (patch) => {
+      store.pushAction({
+        type: "overlays_data_patched",
+        data: { overlays: [patch] },
+      });
+    });
+  }, [state.chart, store]);
 
   // NOTE: the Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z shortcuts are wired once by the
   // provider (one window listener per chart, driving registry[0]). Per-instance

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyAlertTemplate,
   buildAlertSpec,
   createAlertDraft,
   formatAlertExpirationInput,
@@ -13,6 +14,9 @@ function draft(overrides: Partial<AlertDraft> = {}): AlertDraft {
     targetKind: "price",
     threshold: "100",
     condition: "crossing_up",
+    comparisonKind: "fixed",
+    comparisonIndicatorId: "",
+    comparisonFigureKey: "",
     channelLower: "",
     channelUpper: "",
     indicatorId: "",
@@ -174,5 +178,79 @@ describe("expiration and drawing editor fields", () => {
     if (!invalidExpiration.ok) {
       expect(invalidExpiration.errors).toContain("expiration_invalid");
     }
+  });
+});
+
+describe("comparison and templates", () => {
+  it("builds dynamic comparisons without requiring a redundant threshold", () => {
+    const result = buildAlertSpec(draft({
+      targetKind: "indicator",
+      indicatorId: "sub_MACD_TV",
+      figureKey: "macd",
+      threshold: "",
+      comparisonKind: "indicator",
+      comparisonIndicatorId: "sub_MACD_TV",
+      comparisonFigureKey: "signal",
+    }));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.spec.price).toBe(0);
+      expect(result.spec.comparison).toEqual({
+        type: "indicator",
+        indicatorId: "sub_MACD_TV",
+        figureKey: "signal",
+      });
+    }
+  });
+
+  it("requires complete comparison selections and rejects invalid drawing combinations", () => {
+    const incomplete = buildAlertSpec(draft({
+      comparisonKind: "indicator",
+      comparisonIndicatorId: "sub_MACD_TV",
+    }));
+    expect(incomplete.ok).toBe(false);
+    if (!incomplete.ok) expect(incomplete.errors).toContain("comparison_required");
+
+    const drawingComparison = buildAlertSpec(draft({
+      targetKind: "drawing",
+      drawingOverlayId: "line",
+      threshold: "",
+      comparisonKind: "indicator",
+      comparisonIndicatorId: "main_MA",
+      comparisonFigureKey: "ma",
+    }));
+    expect(drawingComparison.ok).toBe(false);
+    if (!drawingComparison.ok) {
+      expect(drawingComparison.errors).toContain("comparison_target_invalid");
+    }
+  });
+
+  it("prefills deterministic RSI and MACD templates without submitting them", () => {
+    const indicators = [
+      { id: "sub_RSI_TV", figures: ["rsi"] },
+      { id: "sub_MACD_TV", figures: ["macd", "signal", "histogram"] },
+    ];
+    const rsi = applyAlertTemplate(draft(), "rsi_overbought", indicators);
+    expect(rsi).toMatchObject({
+      targetKind: "indicator",
+      indicatorId: "sub_RSI_TV",
+      figureKey: "rsi",
+      threshold: "70",
+      condition: "greater_than",
+      frequency: "once_per_bar",
+      evaluation: "bar_close",
+    });
+
+    const macd = applyAlertTemplate(draft(), "macd_cross", indicators);
+    expect(macd).toMatchObject({
+      targetKind: "indicator",
+      indicatorId: "sub_MACD_TV",
+      figureKey: "macd",
+      comparisonKind: "indicator",
+      comparisonIndicatorId: "sub_MACD_TV",
+      comparisonFigureKey: "signal",
+      condition: "crossing",
+    });
+    expect(buildAlertSpec(macd).ok).toBe(true);
   });
 });

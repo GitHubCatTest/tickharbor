@@ -278,6 +278,45 @@ describe("runDataSourceConformance", () => {
     expect(codes).toContain("symbols/invalid-text-field");
   });
 
+  it("catches malformed venue instrument metadata", async () => {
+    const report = await runFixture({
+      symbols: [
+        {
+          ticker: TICKER,
+          metadata: { baseAsset: "MOCK", tickSize: -0.01, stepSize: Number.NaN },
+        },
+      ],
+    });
+
+    expect(report.ok).toBe(false);
+    expect(issueCodes(report)).toContain("symbols/invalid-metadata");
+  });
+
+  it("accepts well-formed venue instrument metadata", async () => {
+    const report = await runFixture({
+      symbols: [
+        {
+          ticker: TICKER,
+          metadata: {
+            baseAsset: "MOCK",
+            quoteAsset: "USD",
+            marketType: "spot",
+            tickSize: 0.01,
+            stepSize: 0.001,
+            minQuantity: 0.001,
+            minNotional: 5,
+            venueSymbol: TICKER,
+            status: "trading",
+            listedAt: 1_600_000_000_000,
+          },
+        },
+      ],
+    });
+
+    expect(report.ok).toBe(true);
+    expect(issueCodes(report)).not.toContain("symbols/invalid-metadata");
+  });
+
   it("catches search results that miss the exact ticker", async () => {
     const report = await runFixture({ searchResults: [] });
 

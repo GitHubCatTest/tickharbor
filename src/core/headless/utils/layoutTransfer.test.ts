@@ -46,6 +46,15 @@ function validState(): ChartLayoutState {
         mode: "weak_magnet",
       },
     ],
+    compareSeries: {
+      version: 1,
+      symbol: { ticker: "BTCUSDT", source: "binance" },
+      period: { span: 1, type: "hour", label: "1h" },
+      series: [
+        { ticker: "ETHUSDT", source: "binance", color: "#fff", visible: true },
+        { ticker: "SOLUSDT", color: "#000", visible: false },
+      ],
+    },
   };
 }
 
@@ -264,6 +273,63 @@ describe("parseLayoutImport", () => {
     }
   });
 
+  it("round-trips drawing paneId and zLevel through export and import", () => {
+    const entry = validEntry();
+    entry.state.drawings[0].paneId = "pane_rsi";
+    entry.state.drawings[0].zLevel = 7;
+
+    const result = serializeLayoutEntry(entry);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const imported = parseLayoutImport(result.json);
+    expect(imported.ok).toBe(true);
+    if (imported.ok) {
+      expect(imported.layout.state.drawings[0].paneId).toBe("pane_rsi");
+      expect(imported.layout.state.drawings[0].zLevel).toBe(7);
+      expect(imported.layout).toEqual(entry);
+    }
+  });
+
+  it("accepts legacy drawings without paneId/zLevel and rejects malformed values", () => {
+    // Backward compatibility: pre-zLevel layouts omit both keys entirely.
+    const legacy = validPayload();
+    expect("paneId" in legacy.layout.state.drawings[0]).toBe(false);
+    expect("zLevel" in legacy.layout.state.drawings[0]).toBe(false);
+    const legacyResult = importPayload(legacy);
+    expect(legacyResult.ok).toBe(true);
+    if (legacyResult.ok) {
+      expect(legacyResult.layout.state.drawings[0].paneId).toBeUndefined();
+      expect(legacyResult.layout.state.drawings[0].zLevel).toBeUndefined();
+    }
+
+    const badPane = validPayload();
+    (badPane.layout.state.drawings[0] as Record<string, unknown>).paneId = 42;
+    const paneResult = importPayload(badPane);
+    expect(paneResult.ok).toBe(false);
+    if (!paneResult.ok) {
+      expect(paneResult.errors.join(" ")).toContain("paneId");
+    }
+
+    const emptyPane = validPayload();
+    (emptyPane.layout.state.drawings[0] as Record<string, unknown>).paneId = "   ";
+    expect(importPayload(emptyPane).ok).toBe(false);
+
+    for (const bad of ["5", Number.NaN, Infinity, 2_000_000]) {
+      const payload = validPayload();
+      (payload.layout.state.drawings[0] as Record<string, unknown>).zLevel = bad;
+      const result = importPayload(payload);
+      expect(result.ok, `zLevel ${String(bad)}`).toBe(false);
+      if (!result.ok) {
+        expect(result.errors.join(" ")).toContain("zLevel");
+      }
+    }
+
+    const negative = validPayload();
+    (negative.layout.state.drawings[0] as Record<string, unknown>).zLevel = -12;
+    expect(importPayload(negative).ok).toBe(true);
+  });
+
   it("enforces indicator and drawing count limits", () => {
     const payload = validPayload();
     payload.layout.state.indicators = Array.from(
@@ -331,5 +397,38 @@ describe("layout import file helpers", () => {
     expect(sanitizeLayoutFileBaseName('../bad\\name:"layout"')).not.toMatch(/[\\/:*?"<>]/);
     expect(sanitizeLayoutFileBaseName("   ")).toBe("chart-layout");
     expect(sanitizeLayoutFileBaseName("My Layout.json")).toBe("My_Layout");
+  });
+});
+
+describe("layout compare-series transfer", () => {
+  it("round trips declarative compare entries with order and visibility intact", () => {
+    const result = importPayload(validPayload());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.layout.state.compareSeries?.series).toEqual(validState().compareSeries?.series);
+    expect(JSON.stringify(result.layout.state.compareSeries)).not.toMatch(/anchor|compareMap|basePrice|subscription/);
+  });
+
+  it("rejects malformed compare snapshots and duplicate canonical keys wholesale", () => {
+    for (const compareSeries of [
+      { wrong: true },
+      {
+        ...validState().compareSeries!,
+        series: [
+          { ticker: "ETH", color: "#fff", visible: true, anchor: 1 },
+        ],
+      },
+      {
+        ...validState().compareSeries!,
+        series: [
+          { ticker: "ETH", source: "binance", color: "#fff", visible: true },
+          { ticker: "eth", source: "BINANCE", color: "#000", visible: true },
+        ],
+      },
+    ]) {
+      const payload = validPayload();
+      payload.layout.state.compareSeries = compareSeries as never;
+      expect(importPayload(payload).ok, JSON.stringify(compareSeries)).toBe(false);
+    }
   });
 });

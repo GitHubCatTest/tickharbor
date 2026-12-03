@@ -1,9 +1,11 @@
 import type { IndicatorTemplate, KLineData, Indicator } from "klinecharts";
 import { slidingMinMax } from "./window";
+import { isPositiveInteger, nullResult } from "./indicatorUtils";
 
 const ichimoku: IndicatorTemplate = {
   name: "Ichimoku",
   shortName: "Ichimoku",
+  series: "price",
   calcParams: [9, 26, 52, 26],
   figures: [
     { key: "tenkan", title: "Tenkan: ", type: "line" },
@@ -18,6 +20,14 @@ const ichimoku: IndicatorTemplate = {
     const kijunPeriod = params[1];
     const spanBPeriod = params[2];
     const offset = params[3];
+    if (
+      !isPositiveInteger(tenkanPeriod) ||
+      !isPositiveInteger(kijunPeriod) ||
+      !isPositiveInteger(spanBPeriod) ||
+      !isPositiveInteger(offset)
+    ) {
+      return nullResult(dataList.length, ["tenkan", "kijun", "chikou", "spanA", "spanB"]);
+    }
 
     const highs = dataList.map((d) => d.high);
     const lows = dataList.map((d) => d.low);

@@ -6,12 +6,20 @@ import { CoinIcon } from "@/lib/market-icons";
 import { cn, formatCompact, formatPercent, formatPrice } from "@/lib/utils";
 import { deriveScreenerValues } from "../screener-derived";
 import {
-  SCREENER_COLUMNS,
+  clampScreenerColumnWidth,
+  moveScreenerColumn,
+  nextScreenerSort,
+  normalizeScreenerColumnLayout,
   rangeScreenerRowSelection,
+  reorderScreenerColumn,
+  resizeScreenerColumn,
+  screenerColumnWidth,
   toggleScreenerRowSelection,
+  visibleScreenerColumns,
 } from "../screener-utils";
 import { useElementSize } from "../use-element-size";
 import type {
+  ScreenerColumnLayout,
   ScreenerSort,
   ScreenerSortKey,
   ScreenerTicker,
@@ -19,17 +27,29 @@ import type {
 
 const ROW_HEIGHT = 28;
 const OVERSCAN = 8;
+const WATCHLIST_COLUMN_WIDTH = 32;
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+interface ResizePreview {
+  key: ScreenerSortKey;
+  width: number;
+}
+
+interface DropTarget {
+  key: ScreenerSortKey;
+  position: "before" | "after";
+}
 
 export function ScreenerTable({
   rows,
   activeSymbol,
   sort,
-  visibleColumns,
+  columnLayout,
   selectedRowIds,
   watchlistKeys,
   onSortChange,
+  onColumnLayoutChange,
   onSelect,
   onSelectionChange,
   onToggleWatchlist,
@@ -38,10 +58,11 @@ export function ScreenerTable({
   rows: ScreenerTicker[];
   activeSymbol: PartialSymbolInfo | null;
   sort: ScreenerSort;
-  visibleColumns: readonly ScreenerSortKey[];
+  columnLayout: ScreenerColumnLayout;
   selectedRowIds: readonly string[];
   watchlistKeys?: ReadonlySet<string>;
   onSortChange: (sort: ScreenerSort) => void;
+  onColumnLayoutChange: (layout: ScreenerColumnLayout) => void;
   onSelect: (row: ScreenerTicker) => void;
   onSelectionChange: (rowIds: string[]) => void;
   onToggleWatchlist?: (row: ScreenerTicker) => void;
@@ -50,11 +71,19 @@ export function ScreenerTable({
   const [viewportRef, viewportSize] = useElementSize<HTMLDivElement>();
   const [scrollTop, setScrollTop] = useState(0);
   const [focusIndex, setFocusIndex] = useState(0);
+  const [resizePreview, setResizePreview] = useState<ResizePreview | null>(null);
+  const [draggedColumnKey, setDraggedColumnKey] = useState<ScreenerSortKey | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
   const pendingFocusRef = useRef<number | null>(null);
   const selectionAnchorRef = useRef<string | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
   const selectionHelpId = useId();
 
+  const normalizedColumnLayout = useMemo(
+    () => normalizeScreenerColumnLayout(columnLayout),
+    [columnLayout],
+  );
   const viewportHeight = viewportSize.height || 260;
   const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
   const endIndex = Math.min(
@@ -65,19 +94,33 @@ export function ScreenerTable({
     () => rows.slice(startIndex, endIndex),
     [rows, startIndex, endIndex],
   );
-  const visibleColumnDefs = useMemo(() => {
-    const visible = new Set(visibleColumns);
-    return SCREENER_COLUMNS.filter((column) => visible.has(column.key));
-  }, [visibleColumns]);
-  const selectedIdSet = useMemo(() => new Set(selectedRowIds), [selectedRowIds]);
-  const totalColumnWidth = visibleColumnDefs.reduce(
-    (total, column) => total + column.width,
-    0,
+  const visibleColumnDefs = useMemo(
+    () => visibleScreenerColumns(normalizedColumnLayout),
+    [normalizedColumnLayout],
   );
+  const columnWidths = useMemo(
+    () =>
+      visibleColumnDefs.map((column) => ({
+        key: column.key,
+        width:
+          resizePreview?.key === column.key
+            ? resizePreview.width
+            : screenerColumnWidth(normalizedColumnLayout, column.key),
+      })),
+    [normalizedColumnLayout, resizePreview, visibleColumnDefs],
+  );
+  const selectedIdSet = useMemo(() => new Set(selectedRowIds), [selectedRowIds]);
+  const totalColumnWidth = columnWidths.reduce((total, column) => total + column.width, 0);
+  const tableWidth =
+    totalColumnWidth + (onToggleWatchlist ? WATCHLIST_COLUMN_WIDTH : 0);
   const hasWatchlistActions = onToggleWatchlist != null;
   const topSpacer = startIndex * ROW_HEIGHT;
   const bottomSpacer = Math.max(0, (rows.length - endIndex) * ROW_HEIGHT);
   const boundedFocusIndex = rows.length === 0 ? 0 : Math.min(focusIndex, rows.length - 1);
+
+  useEffect(() => {
+    return () => resizeCleanupRef.current?.();
+  }, []);
 
   useEffect(() => {
     const maxTop = Math.max(0, rows.length * ROW_HEIGHT - viewportHeight);
@@ -114,11 +157,137 @@ export function ScreenerTable({
   };
 
   const toggleSort = (key: ScreenerSortKey) => {
-    if (sort.key === key) {
-      onSortChange({ key, direction: sort.direction === "asc" ? "desc" : "asc" });
-    } else {
-      onSortChange({ key, direction: key === "symbol" ? "asc" : "desc" });
+    onSortChange(nextScreenerSort(sort, key));
+  };
+
+  const commitColumnMove = (key: ScreenerSortKey, offset: number) => {
+    onColumnLayoutChange(moveScreenerColumn(normalizedColumnLayout, key, offset));
+  };
+
+  const clearColumnDrag = () => {
+    setDraggedColumnKey(null);
+    setDropTarget(null);
+  };
+
+  const handleColumnDragStart = (
+    event: React.DragEvent<HTMLTableCellElement>,
+    key: ScreenerSortKey,
+  ) => {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", key);
+    setDraggedColumnKey(key);
+    setDropTarget(null);
+  };
+
+  const handleColumnDragOver = (
+    event: React.DragEvent<HTMLTableCellElement>,
+    key: ScreenerSortKey,
+  ) => {
+    if (draggedColumnKey == null || draggedColumnKey === key) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position =
+      event.clientX > rect.left + rect.width / 2 ? "after" : "before";
+    setDropTarget((current) =>
+      current?.key === key && current.position === position
+        ? current
+        : { key, position },
+    );
+  };
+
+  const handleColumnDrop = (
+    event: React.DragEvent<HTMLTableCellElement>,
+    key: ScreenerSortKey,
+  ) => {
+    if (draggedColumnKey == null || draggedColumnKey === key) return;
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position =
+      event.clientX > rect.left + rect.width / 2 ? "after" : "before";
+    onColumnLayoutChange(
+      reorderScreenerColumn(normalizedColumnLayout, draggedColumnKey, key, position),
+    );
+    clearColumnDrag();
+  };
+
+  const beginColumnResize = (
+    event: React.PointerEvent<HTMLSpanElement>,
+    key: ScreenerSortKey,
+  ) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    resizeCleanupRef.current?.();
+
+    const startX = event.clientX;
+    const startWidth = screenerColumnWidth(normalizedColumnLayout, key);
+    let latestWidth = startWidth;
+
+    const handlePointerMove = (nativeEvent: PointerEvent) => {
+      latestWidth = clampScreenerColumnWidth(
+        key,
+        startWidth + nativeEvent.clientX - startX,
+      );
+      setResizePreview({ key, width: latestWidth });
+    };
+    const removeListeners = () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerCancel);
+    };
+    const handlePointerUp = () => {
+      removeListeners();
+      resizeCleanupRef.current = null;
+      setResizePreview(null);
+      if (latestWidth !== startWidth) {
+        onColumnLayoutChange(
+          resizeScreenerColumn(normalizedColumnLayout, key, latestWidth),
+        );
+      }
+    };
+    const handlePointerCancel = () => {
+      removeListeners();
+      resizeCleanupRef.current = null;
+      setResizePreview(null);
+    };
+
+    resizeCleanupRef.current = removeListeners;
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp, { once: true });
+    window.addEventListener("pointercancel", handlePointerCancel, { once: true });
+  };
+
+  const resetColumnWidth = (key: ScreenerSortKey) => {
+    const defaultWidth =
+      visibleColumnDefs.find((column) => column.key === key)?.defaultWidth ??
+      screenerColumnWidth(normalizedColumnLayout, key);
+    onColumnLayoutChange(
+      resizeScreenerColumn(normalizedColumnLayout, key, defaultWidth),
+    );
+  };
+
+  const handleResizeKeyDown = (
+    event: React.KeyboardEvent<HTMLSpanElement>,
+    key: ScreenerSortKey,
+  ) => {
+    const step = event.shiftKey ? 24 : 8;
+    const currentWidth = screenerColumnWidth(normalizedColumnLayout, key);
+    let nextWidth: number | null = null;
+    if (event.key === "ArrowLeft") nextWidth = currentWidth - step;
+    else if (event.key === "ArrowRight") nextWidth = currentWidth + step;
+    else if (event.key === "Home") {
+      event.preventDefault();
+      event.stopPropagation();
+      resetColumnWidth(key);
+      return;
     }
+    if (nextWidth == null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onColumnLayoutChange(
+      resizeScreenerColumn(normalizedColumnLayout, key, nextWidth),
+    );
   };
 
   const toggleRowSelection = (row: ScreenerTicker) => {
@@ -208,7 +377,7 @@ export function ScreenerTable({
       case "symbol":
         return (
           <div className="flex min-w-0 items-center gap-2">
-            <CoinIcon ticker={row.ticker} className="size-4" />
+            <CoinIcon ticker={row.ticker} className="size-4 shrink-0" />
             <div className="min-w-0 leading-tight">
               <div className="truncate font-medium text-foreground">
                 {row.ticker}
@@ -242,16 +411,21 @@ export function ScreenerTable({
       case "volatilityProxy":
         return formatUnsignedPercent(derived.volatilityProxy);
       case "source":
-        return row.source;
+        return (
+          <span className="rounded-sm bg-muted/60 px-1 py-0.5 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">
+            {row.source}
+          </span>
+        );
       case "exchange":
-        return row.exchange;
+        return <span className="block truncate">{row.exchange}</span>;
     }
   };
 
   return (
     <div
       ref={viewportRef}
-      className="min-h-0 flex-1 overflow-auto outline-none"
+      tabIndex={0}
+      className="min-h-0 flex-1 overflow-auto bg-card outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
     >
       <span id={selectionHelpId} className="sr-only">
@@ -263,37 +437,37 @@ export function ScreenerTable({
         aria-describedby={selectionHelpId}
         className="w-full table-fixed border-separate border-spacing-0 text-xs"
         style={{
-          minWidth: `${visibleColumnDefs.reduce(
-            (total, column) => total + (column.key === "symbol" ? 11 : 5),
-            hasWatchlistActions ? 2 : 0,
-          )}rem`,
+          width: "100%",
+          minWidth: tableWidth,
         }}
       >
         <caption className="sr-only">{t("screener.title")}</caption>
         <colgroup>
-          {hasWatchlistActions && <col style={{ width: "2rem" }} />}
-          {visibleColumnDefs.map((column) => (
-            <col
-              key={column.key}
-              style={{ width: `${(column.width / totalColumnWidth) * 100}%` }}
-            />
+          {hasWatchlistActions && <col style={{ width: WATCHLIST_COLUMN_WIDTH }} />}
+          {columnWidths.map((column) => (
+            <col key={column.key} style={{ width: column.width }} />
           ))}
         </colgroup>
-        <thead className="sticky top-0 z-10 bg-card">
+        <thead className="sticky top-0 z-20 bg-card">
           <tr role="row" className="shadow-[inset_0_-1px_0_var(--border)]">
             {hasWatchlistActions && (
-              <th scope="col" className="h-8 w-8 px-1 text-center">
+              <th
+                scope="col"
+                className="h-8 w-8 border-b border-border px-1 text-center"
+              >
                 <span className="sr-only">{t("screener.watchlistActions")}</span>
               </th>
             )}
             {visibleColumnDefs.map((column) => {
               const active = sort.key === column.key;
               const direction = active ? sort.direction : undefined;
+              const isDropTarget = dropTarget?.key === column.key;
               return (
                 <th
                   key={column.key}
                   role="columnheader"
                   scope="col"
+                  draggable
                   aria-sort={
                     direction === "asc"
                       ? "ascending"
@@ -302,33 +476,80 @@ export function ScreenerTable({
                         : undefined
                   }
                   className={cn(
-                    "h-8 whitespace-nowrap px-2 font-medium text-muted-foreground",
+                    "relative h-8 whitespace-nowrap border-b border-border px-1.5 font-medium text-muted-foreground",
                     column.align === "right" ? "text-right" : "text-left",
+                    draggedColumnKey === column.key && "opacity-45",
+                    isDropTarget &&
+                      (dropTarget.position === "before"
+                        ? "shadow-[inset_2px_0_0_var(--primary)]"
+                        : "shadow-[inset_-2px_0_0_var(--primary)]"),
                   )}
+                  onDragStart={(event) => handleColumnDragStart(event, column.key)}
+                  onDragOver={(event) => handleColumnDragOver(event, column.key)}
+                  onDrop={(event) => handleColumnDrop(event, column.key)}
+                  onDragEnd={clearColumnDrag}
                 >
                   <button
                     type="button"
                     onClick={() => toggleSort(column.key)}
+                    onKeyDown={(event) => {
+                      if (!event.altKey) return;
+                      if (event.key === "ArrowLeft") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        commitColumnMove(column.key, -1);
+                      } else if (event.key === "ArrowRight") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        commitColumnMove(column.key, 1);
+                      }
+                    }}
                     className={cn(
-                      "inline-flex h-6 items-center gap-1 rounded px-1 text-[11px] uppercase tracking-wide hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                      column.align === "right" && "flex-row-reverse",
+                      "inline-flex h-6 w-full min-w-0 items-center gap-1 rounded px-1 text-[11px] uppercase tracking-wide hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      column.align === "right"
+                        ? "flex-row-reverse justify-end"
+                        : "justify-start",
                       active && "text-foreground",
                     )}
                     aria-label={t("screener.sortBy", {
                       column: t(column.labelKey),
                     })}
+                    aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+                    title={t("screener.columnReorderHint")}
                   >
-                    <span>{t(column.labelKey)}</span>
+                    <span className="truncate">{t(column.labelKey)}</span>
                     {active ? (
                       direction === "asc" ? (
-                        <ArrowUp className="size-3" aria-hidden />
+                        <ArrowUp className="size-3 shrink-0" aria-hidden />
                       ) : (
-                        <ArrowDown className="size-3" aria-hidden />
+                        <ArrowDown className="size-3 shrink-0" aria-hidden />
                       )
                     ) : (
-                      <ArrowUpDown className="size-3 opacity-45" aria-hidden />
+                      <ArrowUpDown className="size-3 shrink-0 opacity-45" aria-hidden />
                     )}
                   </button>
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={t("screener.resizeColumn", {
+                      column: t(column.labelKey),
+                    })}
+                    title={t("screener.resizeColumnHint")}
+                    tabIndex={0}
+                    className="absolute inset-y-0 -right-1 z-30 w-2 cursor-col-resize rounded-sm outline-none transition-colors hover:bg-primary/25 focus-visible:bg-primary/30 focus-visible:ring-1 focus-visible:ring-ring"
+                    onPointerDown={(event) => beginColumnResize(event, column.key)}
+                    onKeyDown={(event) => handleResizeKeyDown(event, column.key)}
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      resetColumnWidth(column.key);
+                    }}
+                    onDragStart={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }}
+                  />
                 </th>
               );
             })}
@@ -337,7 +558,11 @@ export function ScreenerTable({
         <tbody>
           {topSpacer > 0 && (
             <tr aria-hidden="true">
-              <td colSpan={visibleColumnDefs.length + (hasWatchlistActions ? 1 : 0)} style={{ height: topSpacer }} className="p-0" />
+              <td
+                colSpan={visibleColumnDefs.length + (hasWatchlistActions ? 1 : 0)}
+                style={{ height: topSpacer }}
+                className="p-0"
+              />
             </tr>
           )}
           {visibleRows.map((row, offset) => {
@@ -363,6 +588,7 @@ export function ScreenerTable({
                 })}
                 className={cn(
                   "h-7 cursor-pointer select-none transition-colors outline-none hover:bg-accent/70 focus-visible:bg-accent focus-visible:shadow-[inset_2px_0_0_var(--ring)]",
+                  index % 2 === 1 && "bg-muted/[0.16]",
                   active && selected
                     ? "bg-primary/20 hover:bg-primary/25"
                     : active
@@ -376,7 +602,10 @@ export function ScreenerTable({
                 onKeyDown={(event) => handleRowKeyDown(event, index, row)}
               >
                 {hasWatchlistActions && (
-                  <td role="gridcell" className="border-b border-border/45 px-1 py-0 text-center">
+                  <td
+                    role="gridcell"
+                    className="border-b border-r border-border/45 px-1 py-0 text-center"
+                  >
                     {(() => {
                       const key = watchlistEntryKey(row);
                       const inWatchlist = watchlistKeys?.has(key) ?? false;
@@ -397,7 +626,7 @@ export function ScreenerTable({
                             { ticker: row.ticker },
                           )}
                           className={cn(
-                            "inline-flex size-5 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
+                            "inline-flex size-6 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                             inWatchlist && "text-warning",
                           )}
                           onClick={(event) => {
@@ -421,10 +650,12 @@ export function ScreenerTable({
                     key={column.key}
                     role="gridcell"
                     className={cn(
-                      "border-b border-border/45 px-2 py-0",
+                      "overflow-hidden text-ellipsis whitespace-nowrap border-b border-r border-border/35 px-2 py-0 last:border-r-0",
                       column.align === "right" && "text-right font-mono tabular-nums",
+                      column.key === "price" && "font-medium text-foreground",
                       (column.key === "change" || column.key === "changeAbs") &&
                         (up ? "text-bull" : "text-bear"),
+                      column.key === "change" && "font-semibold",
                       (column.key === "volume" ||
                         column.key === "volumeValue" ||
                         column.key === "high" ||
@@ -433,7 +664,6 @@ export function ScreenerTable({
                         column.key === "distanceFromHigh" ||
                         column.key === "distanceFromLow" ||
                         column.key === "volatilityProxy" ||
-                        column.key === "source" ||
                         column.key === "exchange") &&
                         "text-muted-foreground",
                     )}
@@ -446,7 +676,11 @@ export function ScreenerTable({
           })}
           {bottomSpacer > 0 && (
             <tr aria-hidden="true">
-              <td colSpan={visibleColumnDefs.length + (hasWatchlistActions ? 1 : 0)} style={{ height: bottomSpacer }} className="p-0" />
+              <td
+                colSpan={visibleColumnDefs.length + (hasWatchlistActions ? 1 : 0)}
+                style={{ height: bottomSpacer }}
+                className="p-0"
+              />
             </tr>
           )}
         </tbody>

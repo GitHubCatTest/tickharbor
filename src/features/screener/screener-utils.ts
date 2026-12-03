@@ -1,5 +1,6 @@
 import { deriveScreenerValues, screenerMetricValue } from "./screener-derived";
 import type {
+  ScreenerColumnLayout,
   ScreenerExportColumnKey,
   ScreenerSort,
   ScreenerSortKey,
@@ -8,27 +9,36 @@ import type {
 
 const collator = new Intl.Collator("en", { sensitivity: "base" });
 
-export const SCREENER_COLUMNS: ReadonlyArray<{
+export interface ScreenerColumnDefinition {
   key: ScreenerSortKey;
   labelKey: string;
   align: "left" | "right";
-  width: number;
-}> = [
-  { key: "symbol", labelKey: "screener.col.symbol", align: "left", width: 28 },
-  { key: "price", labelKey: "screener.col.price", align: "right", width: 14 },
-  { key: "change", labelKey: "screener.col.change", align: "right", width: 13 },
-  { key: "changeAbs", labelKey: "screener.col.changeAbs", align: "right", width: 13 },
-  { key: "volume", labelKey: "screener.col.volume", align: "right", width: 15 },
-  { key: "volumeValue", labelKey: "screener.col.volumeValue", align: "right", width: 15 },
-  { key: "high", labelKey: "screener.col.high", align: "right", width: 15 },
-  { key: "low", labelKey: "screener.col.low", align: "right", width: 15 },
-  { key: "rangePercent", labelKey: "screener.col.rangePercent", align: "right", width: 13 },
-  { key: "distanceFromHigh", labelKey: "screener.col.distanceFromHigh", align: "right", width: 13 },
-  { key: "distanceFromLow", labelKey: "screener.col.distanceFromLow", align: "right", width: 13 },
-  { key: "volatilityProxy", labelKey: "screener.col.volatilityProxy", align: "right", width: 13 },
-  { key: "source", labelKey: "screener.col.source", align: "left", width: 12 },
-  { key: "exchange", labelKey: "screener.col.exchange", align: "left", width: 14 },
+  /** Default rendered width in CSS pixels at the terminal's dense density. */
+  defaultWidth: number;
+  minWidth: number;
+  maxWidth: number;
+}
+
+export const SCREENER_COLUMNS: readonly ScreenerColumnDefinition[] = [
+  { key: "symbol", labelKey: "screener.col.symbol", align: "left", defaultWidth: 168, minWidth: 112, maxWidth: 320 },
+  { key: "price", labelKey: "screener.col.price", align: "right", defaultWidth: 86, minWidth: 64, maxWidth: 180 },
+  { key: "change", labelKey: "screener.col.change", align: "right", defaultWidth: 76, minWidth: 60, maxWidth: 160 },
+  { key: "changeAbs", labelKey: "screener.col.changeAbs", align: "right", defaultWidth: 82, minWidth: 64, maxWidth: 170 },
+  { key: "volume", labelKey: "screener.col.volume", align: "right", defaultWidth: 88, minWidth: 68, maxWidth: 180 },
+  { key: "volumeValue", labelKey: "screener.col.volumeValue", align: "right", defaultWidth: 96, minWidth: 72, maxWidth: 190 },
+  { key: "high", labelKey: "screener.col.high", align: "right", defaultWidth: 86, minWidth: 64, maxWidth: 180 },
+  { key: "low", labelKey: "screener.col.low", align: "right", defaultWidth: 86, minWidth: 64, maxWidth: 180 },
+  { key: "rangePercent", labelKey: "screener.col.rangePercent", align: "right", defaultWidth: 78, minWidth: 64, maxWidth: 160 },
+  { key: "distanceFromHigh", labelKey: "screener.col.distanceFromHigh", align: "right", defaultWidth: 82, minWidth: 64, maxWidth: 170 },
+  { key: "distanceFromLow", labelKey: "screener.col.distanceFromLow", align: "right", defaultWidth: 82, minWidth: 64, maxWidth: 170 },
+  { key: "volatilityProxy", labelKey: "screener.col.volatilityProxy", align: "right", defaultWidth: 84, minWidth: 66, maxWidth: 170 },
+  { key: "source", labelKey: "screener.col.source", align: "left", defaultWidth: 78, minWidth: 62, maxWidth: 150 },
+  { key: "exchange", labelKey: "screener.col.exchange", align: "left", defaultWidth: 94, minWidth: 72, maxWidth: 180 },
 ];
+
+const SCREENER_COLUMN_BY_KEY = new Map(
+  SCREENER_COLUMNS.map((column) => [column.key, column]),
+);
 
 export const DEFAULT_VISIBLE_SCREENER_COLUMNS: ScreenerSortKey[] = [
   "symbol",
@@ -38,6 +48,231 @@ export const DEFAULT_VISIBLE_SCREENER_COLUMNS: ScreenerSortKey[] = [
   "high",
   "low",
 ];
+
+export const DEFAULT_SCREENER_SORT: ScreenerSort = {
+  key: "volumeValue",
+  direction: "desc",
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function validScreenerColumnKey(value: unknown): value is ScreenerSortKey {
+  return typeof value === "string" && SCREENER_COLUMN_BY_KEY.has(value as ScreenerSortKey);
+}
+
+function uniqueValidColumnKeys(value: unknown): ScreenerSortKey[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<ScreenerSortKey>();
+  const output: ScreenerSortKey[] = [];
+  for (const item of value) {
+    if (!validScreenerColumnKey(item) || seen.has(item)) continue;
+    seen.add(item);
+    output.push(item);
+  }
+  return output;
+}
+
+function completeColumnOrder(keys: readonly ScreenerSortKey[]): ScreenerSortKey[] {
+  const order = [...keys];
+  if (!order.includes("symbol")) order.unshift("symbol");
+  const seen = new Set(order);
+  for (const column of SCREENER_COLUMNS) {
+    if (!seen.has(column.key)) order.push(column.key);
+  }
+  return order;
+}
+
+export function createDefaultScreenerColumnLayout(): ScreenerColumnLayout {
+  const visible = new Set(DEFAULT_VISIBLE_SCREENER_COLUMNS);
+  return {
+    order: SCREENER_COLUMNS.map((column) => column.key),
+    hidden: SCREENER_COLUMNS.filter((column) => !visible.has(column.key)).map(
+      (column) => column.key,
+    ),
+    widths: {},
+  };
+}
+
+export function normalizeScreenerColumnLayout(input: unknown): ScreenerColumnLayout {
+  // `screener.columns` originally persisted only the visible column array.
+  // Treat that array as ordered visible keys and append hidden columns in
+  // canonical order, preserving existing browser-local preferences.
+  if (Array.isArray(input)) {
+    const visibleKeys = uniqueValidColumnKeys(input);
+    const effectiveVisible =
+      visibleKeys.length > 0 ? visibleKeys : [...DEFAULT_VISIBLE_SCREENER_COLUMNS];
+    if (!effectiveVisible.includes("symbol")) effectiveVisible.unshift("symbol");
+    const visible = new Set(effectiveVisible);
+    const canonicalVisible = SCREENER_COLUMNS.filter((column) =>
+      visible.has(column.key),
+    ).map((column) => column.key);
+    const isCanonicalVisibleOrder =
+      effectiveVisible.length === canonicalVisible.length &&
+      effectiveVisible.every((key, index) => key === canonicalVisible[index]);
+    return {
+      order: isCanonicalVisibleOrder
+        ? SCREENER_COLUMNS.map((column) => column.key)
+        : completeColumnOrder(effectiveVisible),
+      hidden: SCREENER_COLUMNS.filter((column) => !visible.has(column.key)).map(
+        (column) => column.key,
+      ),
+      widths: {},
+    };
+  }
+
+  if (!isRecord(input)) return createDefaultScreenerColumnLayout();
+  const order = completeColumnOrder(uniqueValidColumnKeys(input.order));
+
+  let hidden: ScreenerSortKey[] = uniqueValidColumnKeys(input.hidden).filter(
+    (key) => key !== "symbol",
+  );
+  if (!Array.isArray(input.hidden)) {
+    if (Array.isArray(input.visible)) {
+      const visible = new Set(uniqueValidColumnKeys(input.visible));
+      visible.add("symbol");
+      hidden = SCREENER_COLUMNS.filter((column) => !visible.has(column.key)).map(
+        (column) => column.key,
+      );
+    } else {
+      hidden = createDefaultScreenerColumnLayout().hidden;
+    }
+  }
+
+  const widths: ScreenerColumnLayout["widths"] = {};
+  if (isRecord(input.widths)) {
+    for (const column of SCREENER_COLUMNS) {
+      const width = input.widths[column.key];
+      if (typeof width === "number" && Number.isFinite(width)) {
+        widths[column.key] = clampScreenerColumnWidth(column.key, width);
+      }
+    }
+  }
+
+  return { order, hidden, widths };
+}
+
+export function orderedScreenerColumns(
+  layoutInput: unknown,
+): ScreenerColumnDefinition[] {
+  const layout = normalizeScreenerColumnLayout(layoutInput);
+  return layout.order
+    .map((key) => SCREENER_COLUMN_BY_KEY.get(key))
+    .filter((column): column is ScreenerColumnDefinition => column != null);
+}
+
+export function visibleScreenerColumns(
+  layoutInput: unknown,
+): ScreenerColumnDefinition[] {
+  const layout = normalizeScreenerColumnLayout(layoutInput);
+  const hidden = new Set(layout.hidden);
+  return orderedScreenerColumns(layout).filter((column) => !hidden.has(column.key));
+}
+
+export function clampScreenerColumnWidth(
+  key: ScreenerSortKey,
+  width: number,
+): number {
+  const column = SCREENER_COLUMN_BY_KEY.get(key);
+  if (!column || !Number.isFinite(width)) return column?.defaultWidth ?? 88;
+  return Math.round(Math.min(column.maxWidth, Math.max(column.minWidth, width)));
+}
+
+export function screenerColumnWidth(
+  layoutInput: unknown,
+  key: ScreenerSortKey,
+): number {
+  const layout = normalizeScreenerColumnLayout(layoutInput);
+  const stored = layout.widths[key];
+  return typeof stored === "number"
+    ? clampScreenerColumnWidth(key, stored)
+    : (SCREENER_COLUMN_BY_KEY.get(key)?.defaultWidth ?? 88);
+}
+
+export function toggleScreenerColumnLayout(
+  layoutInput: unknown,
+  key: ScreenerSortKey,
+): ScreenerColumnLayout {
+  const layout = normalizeScreenerColumnLayout(layoutInput);
+  if (key === "symbol") return layout;
+  const hidden = layout.hidden.includes(key)
+    ? layout.hidden.filter((column) => column !== key)
+    : [...layout.hidden, key];
+  return { ...layout, hidden };
+}
+
+export function moveScreenerColumn(
+  layoutInput: unknown,
+  key: ScreenerSortKey,
+  offset: number,
+): ScreenerColumnLayout {
+  const layout = normalizeScreenerColumnLayout(layoutInput);
+  const from = layout.order.indexOf(key);
+  if (from < 0 || !Number.isFinite(offset) || offset === 0) return layout;
+
+  // Header keyboard reordering acts on the user's visible column sequence.
+  // Hidden columns may exist between two visible columns in the full canonical
+  // order; crossing one of those invisible entries must not consume a keypress.
+  if (!layout.hidden.includes(key)) {
+    const hidden = new Set(layout.hidden);
+    const visibleOrder = layout.order.filter((column) => !hidden.has(column));
+    const visibleFrom = visibleOrder.indexOf(key);
+    const visibleTo = Math.max(
+      0,
+      Math.min(visibleOrder.length - 1, visibleFrom + Math.trunc(offset)),
+    );
+    if (visibleTo !== visibleFrom) {
+      const targetKey = visibleOrder[visibleTo];
+      return reorderScreenerColumn(
+        layout,
+        key,
+        targetKey,
+        offset > 0 ? "after" : "before",
+      );
+    }
+    return layout;
+  }
+
+  const to = Math.max(0, Math.min(layout.order.length - 1, from + Math.trunc(offset)));
+  if (to === from) return layout;
+  const order = [...layout.order];
+  const [moved] = order.splice(from, 1);
+  order.splice(to, 0, moved);
+  return { ...layout, order };
+}
+
+export function reorderScreenerColumn(
+  layoutInput: unknown,
+  sourceKey: ScreenerSortKey,
+  targetKey: ScreenerSortKey,
+  position: "before" | "after" = "before",
+): ScreenerColumnLayout {
+  const layout = normalizeScreenerColumnLayout(layoutInput);
+  if (sourceKey === targetKey) return layout;
+  if (!layout.order.includes(sourceKey) || !layout.order.includes(targetKey)) {
+    return layout;
+  }
+  const order = layout.order.filter((key) => key !== sourceKey);
+  const targetIndex = order.indexOf(targetKey);
+  order.splice(position === "after" ? targetIndex + 1 : targetIndex, 0, sourceKey);
+  return { ...layout, order };
+}
+
+export function resizeScreenerColumn(
+  layoutInput: unknown,
+  key: ScreenerSortKey,
+  width: number,
+): ScreenerColumnLayout {
+  const layout = normalizeScreenerColumnLayout(layoutInput);
+  return {
+    ...layout,
+    widths: {
+      ...layout.widths,
+      [key]: clampScreenerColumnWidth(key, width),
+    },
+  };
+}
 
 export function normalizeVisibleScreenerColumns(value: unknown): ScreenerSortKey[] {
   const requested = new Set(
@@ -65,6 +300,31 @@ export function toggleScreenerColumn(
     ? visibleColumns.filter((column) => column !== key)
     : [...visibleColumns, key];
   return normalizeVisibleScreenerColumns(next);
+}
+
+export function normalizeScreenerSort(value: unknown): ScreenerSort {
+  if (
+    !isRecord(value) ||
+    !validScreenerColumnKey(value.key) ||
+    (value.direction !== "asc" && value.direction !== "desc")
+  ) {
+    return { ...DEFAULT_SCREENER_SORT };
+  }
+  return {
+    key: value.key,
+    direction: value.direction,
+  };
+}
+
+export function nextScreenerSort(
+  current: ScreenerSort,
+  key: ScreenerSortKey,
+): ScreenerSort {
+  if (current.key === key) {
+    return { key, direction: current.direction === "asc" ? "desc" : "asc" };
+  }
+  const textColumn = key === "symbol" || key === "source" || key === "exchange";
+  return { key, direction: textColumn ? "asc" : "desc" };
 }
 
 export const SCREENER_REFRESH_OPTIONS_MS = [0, 5_000, 15_000, 30_000, 60_000] as const;
@@ -245,6 +505,15 @@ function compareTextValues(a: string, b: string): number {
   return collator.compare(a, b);
 }
 
+function compareScreenerIdentity(a: ScreenerTicker, b: ScreenerTicker): number {
+  return (
+    compareTextValues(a.ticker, b.ticker) ||
+    compareTextValues(a.source, b.source) ||
+    compareTextValues(a.exchange, b.exchange) ||
+    compareTextValues(a.id, b.id)
+  );
+}
+
 export function sortScreenerRows(
   rows: readonly ScreenerTicker[],
   sort: ScreenerSort,
@@ -253,26 +522,29 @@ export function sortScreenerRows(
   return [...rows].sort((a, b) => {
     let result: number;
     if (sort.key === "symbol") {
-      result =
-        compareTextValues(a.ticker, b.ticker) ||
-        compareTextValues(a.source, b.source);
+      result = compareTextValues(a.ticker, b.ticker);
     } else if (sort.key === "source" || sort.key === "exchange") {
-      result =
-        compareTextValues(a[sort.key], b[sort.key]) ||
-        compareTextValues(a.ticker, b.ticker);
+      result = compareTextValues(a[sort.key], b[sort.key]);
     } else {
       const aValue = numericValue(a, sort.key);
       const bValue = numericValue(b, sort.key);
       const aMissing = !Number.isFinite(aValue);
       const bMissing = !Number.isFinite(bValue);
       if (aMissing || bMissing) {
-        if (aMissing && bMissing) return 0;
-        // Missing derived values stay at the bottom in both directions.
-        return aMissing ? 1 : -1;
+        if (!aMissing || !bMissing) {
+          // Missing derived values stay at the bottom in both directions.
+          return aMissing ? 1 : -1;
+        }
+        result = 0;
+      } else {
+        result = aValue - bValue;
       }
-      result = aValue - bValue;
     }
-    return result * direction;
+    // Ties are always broken in ascending source-aware identity order, even
+    // when the primary direction is descending. This keeps identical tickers
+    // on different venues distinct and deterministic instead of depending on
+    // response ordering.
+    return result * direction || compareScreenerIdentity(a, b);
   });
 }
 

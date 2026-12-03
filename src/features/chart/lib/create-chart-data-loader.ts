@@ -9,6 +9,10 @@ import { toHeikinAshiBar } from "./heikin-ashi";
 
 type Dispatch = (action: KlinechartsUIAction) => void;
 
+export interface ChartTransformRequestRef {
+  current: ChartTransformRequest;
+}
+
 function createHeikinAshiDataLoader(base: DataLoader): DataLoader {
   /** Last completed HA bar (used as prev for the forming bar). */
   let prevCompletedHa: KLineData | null = null;
@@ -119,6 +123,75 @@ function createAdvancedDataLoader(
           if (!activeSession) return;
           const emissions = activeSession.updateLive(raw);
           for (const bar of emissions) {
+            params.callback(bar);
+          }
+        },
+      });
+    },
+
+    unsubscribeBar: (params) => {
+      base.unsubscribeBar?.(params);
+    },
+  };
+}
+
+function transformCacheKey(transform: ChartTransformRequest): string {
+  if (!transform) return "native";
+  if (transform.kind === "heikin") return "heikin";
+  return `advanced:${transform.type}:${JSON.stringify(transform.configs)}`;
+}
+
+/**
+ * Create ONE stable transforming loader whose active transform is read through
+ * a ref. Chart-type changes are therefore applied by `chart.resetData()` rather
+ * than by swapping the loader object. Keeping the loader stable matters in
+ * multi-chart workspaces: a compact cell can change type without tearing down
+ * its chart, while the shared generation-protected base loader can still
+ * invalidate requests that were started before the reset.
+ *
+ * Transform-specific delegate loaders are cached by the exact request key so
+ * non-time sessions (Renko/Kagi/etc.) retain their live-bar state for the
+ * subscription that belongs to that session. Once a different transform is
+ * selected, late live emissions from the old delegate are dropped even if the
+ * underlying datafeed unsubscribe completes asynchronously.
+ */
+export function createDynamicChartDataLoader(
+  base: DataLoader,
+  transformRef: ChartTransformRequestRef,
+): DataLoader {
+  let heikinLoader: DataLoader | null = null;
+  let advancedLoader: DataLoader | null = null;
+  let advancedKey: string | null = null;
+
+  const selectLoader = (): DataLoader => {
+    const transform = transformRef.current;
+    if (transform?.kind === "heikin") {
+      heikinLoader ??= createHeikinAshiDataLoader(base);
+      return heikinLoader;
+    }
+    if (transform?.kind === "advanced") {
+      const key = transformCacheKey(transform);
+      if (!advancedLoader || advancedKey !== key) {
+        advancedKey = key;
+        advancedLoader = createAdvancedDataLoader(base, transform);
+      }
+      return advancedLoader;
+    }
+    return base;
+  };
+
+  return {
+    getBars: (params) => selectLoader().getBars(params),
+
+    subscribeBar: (params) => {
+      const delegate = selectLoader();
+      delegate.subscribeBar?.({
+        ...params,
+        callback: (bar) => {
+          // klinecharts unsubscribes before a type-change reset, but venue
+          // implementations are not required to make that cancellation
+          // synchronous. Never let an old transform write into the new series.
+          if (selectLoader() === delegate) {
             params.callback(bar);
           }
         },

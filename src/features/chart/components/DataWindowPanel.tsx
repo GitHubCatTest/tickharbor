@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Copy, FileDown } from "lucide-react";
 import type { KLineData } from "klinecharts";
-import { useCrosshair, useKlinechartsUI } from "@/core/headless";
+import { isChartTypeRendererIndicator, useCrosshair, useKlinechartsUI, validPricePrecision } from "@/core/headless";
 import {
   buildChartDataExport,
   buildDataWindowIndicatorSeries,
@@ -115,11 +115,13 @@ export function DataWindowPanel() {
   const crosshairIndex = barData ? findDataIndexByTimestamp(dataList, barData.timestamp) : null;
   const dataIndex = crosshairIndex ?? (dataList.length > 0 ? dataList.length - 1 : null);
   const bar = dataIndex == null ? null : dataList[dataIndex] ?? null;
-  const indicators = chart?.getIndicators() ?? [];
+  const indicators = (chart?.getIndicators() ?? []).filter(
+    (indicator) => !isChartTypeRendererIndicator(indicator),
+  );
   const series = dataIndex == null ? [] : buildDataWindowIndicatorSeries(indicators, dataIndex);
   const standardSeries = series.filter((item) => !item.isCompare);
   const compareSeries = series.filter((item) => item.isCompare);
-  const pricePrecision = state.symbol?.pricePrecision ?? 2;
+  const pricePrecision = validPricePrecision(state.symbol?.pricePrecision) ?? 2;
   const change = bar ? calculateBarChange(bar) : { change: null, changePercent: null };
   const displayTime = bar ? formatDisplayTimestamp(bar.timestamp, state.timezone) : null;
   const visibleBounds = chart
@@ -187,8 +189,12 @@ export function DataWindowPanel() {
   const pushSeriesRows = (items: typeof series) => {
     for (const item of items) {
       for (const value of item.values) {
-        const formatted = value.value == null ? "—" : formatNumber(value.value, item.isCompare ? 2 : item.precision);
-        const display = item.isCompare && value.value != null ? `${formatted}%` : formatted;
+        // Compare series carry two real values: the raw compare close (series
+        // precision) and the percent change from the anchor baseline (2dp,
+        // %-suffixed). Only the percent row gets the suffix.
+        const isComparePct = item.isCompare && value.key === "pct";
+        const formatted = value.value == null ? "—" : formatNumber(value.value, isComparePct ? 2 : item.precision);
+        const display = isComparePct && value.value != null ? `${formatted}%` : formatted;
         const label = `${item.title}${item.paramText} · ${value.label}`;
         rows.push({
           type: "value",
@@ -224,14 +230,14 @@ export function DataWindowPanel() {
       if (!bar || dataIndex == null) return null;
       return buildChartDataExport({
         dataList: [bar],
-        indicators: chart.getIndicators(),
+        indicators,
         timezone: state.timezone,
         startIndex: dataIndex,
       });
     }
     return buildChartDataExport({
       dataList,
-      indicators: chart.getIndicators(),
+      indicators,
       timezone: state.timezone,
       range: chart.getVisibleRange(),
     });

@@ -1,13 +1,35 @@
-import { ManagedSocket, notifyListeners, removeLatestListener } from "./ws";
+import { ManagedSocket } from "./ws";
 import { filterSymbolUniverse, SEARCH_MATCH_LIMIT } from "./search-utils";
+import {
+  parseAssetCode,
+  parseNonNegativeInt,
+  parsePositiveNumber,
+  parseTimestampMs,
+  parseVenueSymbol,
+  type VenueSymbolMetadata,
+} from "./symbol-metadata";
 import { fetchJson } from "./http";
 import { InFlightCache, UniverseCache } from "./cache";
 import {
-  aggregateCandles,
+  aggregateCandlesByBucket,
+  alignedLookbackStartMs,
+  bucketKey,
+  expandFromForBucket,
+  expandToForBucket,
   filterCandleWindow,
-  FixedIntervalCandleAggregator,
+  CandleAggregator,
+  mergeBaseCandleCache,
+  partsPerBucketBound,
   sortAndDedupeCandles,
 } from "./candles";
+import {
+  fixedBucket,
+  type NativePeriodPlan,
+  pickFixedBase,
+  planCalendarTarget,
+  resolvePeriodTarget,
+} from "./period-plan";
+import { BarSubscriberSet } from "./subscribers";
 import type {
   DataSource,
   DepthSnapshot,
@@ -20,61 +42,87 @@ import type {
 const REST = "https://api.bitget.com/api/v2/spot";
 const WS = "wss://ws.bitget.com/v2/ws/public";
 
+/** Static identity metadata for the offline fallback list (numeric constraints are deliberately omitted: they must come from live venue data). */
+function fallbackSpotMeta(baseAsset: string, quoteAsset: string): VenueSymbolMetadata {
+  return { baseAsset, quoteAsset, marketType: "spot", status: "unknown" };
+}
+
 const POPULAR: PartialSymbolInfo[] = [
-  { ticker: "BTCUSDT", name: "Bitcoin / Tether", pricePrecision: 2, volumePrecision: 6 },
-  { ticker: "ETHUSDT", name: "Ethereum / Tether", pricePrecision: 2, volumePrecision: 5 },
-  { ticker: "SOLUSDT", name: "Solana / Tether", pricePrecision: 3, volumePrecision: 2 },
-  { ticker: "XRPUSDT", name: "XRP / Tether", pricePrecision: 4, volumePrecision: 1 },
-  { ticker: "DOGEUSDT", name: "Dogecoin / Tether", pricePrecision: 5, volumePrecision: 0 },
+  { ticker: "BTCUSDT", name: "Bitcoin / Tether", pricePrecision: 2, volumePrecision: 6, metadata: fallbackSpotMeta("BTC", "USDT") },
+  { ticker: "ETHUSDT", name: "Ethereum / Tether", pricePrecision: 2, volumePrecision: 5, metadata: fallbackSpotMeta("ETH", "USDT") },
+  { ticker: "SOLUSDT", name: "Solana / Tether", pricePrecision: 3, volumePrecision: 2, metadata: fallbackSpotMeta("SOL", "USDT") },
+  { ticker: "XRPUSDT", name: "XRP / Tether", pricePrecision: 4, volumePrecision: 1, metadata: fallbackSpotMeta("XRP", "USDT") },
+  { ticker: "DOGEUSDT", name: "Dogecoin / Tether", pricePrecision: 5, volumePrecision: 0, metadata: fallbackSpotMeta("DOGE", "USDT") },
 ];
 
-export interface BitgetPeriodPlan {
+export type BitgetPeriodPlan = NativePeriodPlan<string> & {
+  /** REST granularity of the native base interval (same value as `rest`). */
   granularity: string;
+  /** Websocket candle channel of the native base interval. */
   wsChannel: string;
-  /** When set, subscribe/fetch this base interval and aggregate client-side. */
-  aggregateMs?: number;
-  baseMs?: number;
-}
+};
 
 /**
  * Bitget documents 1/3/5/15/30min, 1/4/6/12h, 1day, 1week and 1M.
  * Source: https://www.bitget.com/docs/catalog/classic-spot-market/classic-spot-market
+ * 1440 represents the daily candle inside the solver grid so multi-day spans
+ * aggregate exactly from it.
+ */
+const NATIVE_MINUTES = [1, 3, 5, 15, 30, 60, 240, 360, 720, 1440];
+
+function formatGranularity(minutes: number): string {
+  if (minutes <= 30) return `${minutes}min`;
+  if (minutes < 1440) return `${minutes / 60}h`;
+  return "1day";
+}
+
+function formatWsChannel(minutes: number): string {
+  if (minutes <= 30) return `candle${minutes}m`;
+  if (minutes < 1440) return `candle${minutes / 60}H`;
+  return "candle1D";
+}
+
+function minutePlan(choice: { baseMinutes: number }, bucket?: BitgetPeriodPlan["bucket"]): BitgetPeriodPlan {
+  const granularity = formatGranularity(choice.baseMinutes);
+  return {
+    rest: granularity,
+    ws: formatWsChannel(choice.baseMinutes),
+    baseMs: choice.baseMinutes * 60_000,
+    bucket,
+    granularity,
+    wsChannel: formatWsChannel(choice.baseMinutes),
+  };
+}
+
+function namedPlan(
+  granularity: string,
+  wsChannel: string,
+  baseMs: number,
+  bucket?: BitgetPeriodPlan["bucket"],
+): BitgetPeriodPlan {
+  return { rest: granularity, ws: wsChannel, baseMs, bucket, granularity, wsChannel };
+}
+
+/**
+ * Exact period plan for Bitget. Native granularities are used verbatim;
+ * missing ones (10m, 45m, 2h, 3h, 8h, years, ...) are aggregated
+ * deterministically from the largest documented base interval that evenly
+ * divides the target.
  */
 export function bitgetPeriodPlan(period: TerminalPeriod): BitgetPeriodPlan {
-  const { span, type } = period;
-  switch (type) {
-    case "minute": {
-      const supported = [1, 3, 5, 15, 30];
-      const minutes = supported.includes(span)
-        ? span
-        : [...supported].reverse().find((m) => m < span) ?? 1;
-      return { granularity: `${minutes}min`, wsChannel: `candle${minutes}m` };
-    }
-    case "hour":
-      if (span === 2) {
-        // There is no 2h Bitget granularity despite the terminal offering 2H;
-        // build it exactly from two documented 1h candles.
-        return {
-          granularity: "1h",
-          wsChannel: "candle1H",
-          aggregateMs: 2 * 3_600_000,
-          baseMs: 3_600_000,
-        };
-      }
-      if ([1, 4, 6, 12].includes(span)) {
-        return { granularity: `${span}h`, wsChannel: `candle${span}H` };
-      }
-      return { granularity: "1h", wsChannel: "candle1H" };
-    case "day":
-      return { granularity: "1day", wsChannel: "candle1D" };
-    case "week":
-      return { granularity: "1week", wsChannel: "candle1W" };
-    case "month":
-    case "year":
-      return { granularity: "1M", wsChannel: "candle1M" };
-    default:
-      return { granularity: "1day", wsChannel: "candle1D" };
+  const target = resolvePeriodTarget(period);
+  if (target.kind === "fixed") {
+    const choice = pickFixedBase(target.minutes, NATIVE_MINUTES);
+    return minutePlan(
+      choice,
+      choice.factor > 1 ? fixedBucket(target.minutes) : undefined,
+    );
   }
+  if (target.kind === "week") {
+    return namedPlan("1week", "candle1W", 7 * 86_400_000);
+  }
+  const calendar = planCalendarTarget(target, { month: true });
+  return namedPlan("1M", "candle1M", calendar.baseMs, calendar.bucket);
 }
 
 interface BitgetSymbol {
@@ -84,6 +132,71 @@ interface BitgetSymbol {
   status: string;
   pricePrecision?: string;
   quantityPrecision?: string;
+  minTradeUSDT?: string;
+  openTime?: string;
+}
+
+/** 10^-digits, exact for the small non-negative digit counts venues report. */
+function pow10Negative(digits: number): number {
+  return 1 / 10 ** digits;
+}
+
+/**
+ * Strictly map the untrusted `/public/symbols` list. Rows without valid
+ * symbol/base/quote identity or a non-online status are dropped. Bitget
+ * reports precision as decimal digit counts (not increments), so tick/step
+ * sizes are derived as 10^-digits. `minTradeUSDT` is documented as the
+ * minimum order value in USDT — it is only exported as `minNotional` for
+ * USDT-quoted pairs where the units match exactly. `openTime` is the listing
+ * time in epoch milliseconds. `minTradeAmount` is documented as obsolete and
+ * intentionally ignored. Source:
+ * https://www.bitget.com/docs/catalog/classic-spot-market/classic-spot-market
+ */
+export function mapBitgetSpotSymbols(list: unknown): PartialSymbolInfo[] {
+  if (!Array.isArray(list)) return [];
+  const out: PartialSymbolInfo[] = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Partial<BitgetSymbol> & Record<string, unknown>;
+    const ticker = parseVenueSymbol(raw.symbol);
+    const baseAsset = parseAssetCode(raw.baseCoin);
+    const quoteAsset = parseAssetCode(raw.quoteCoin);
+    if (!ticker || !baseAsset || !quoteAsset) continue;
+    if (raw.status !== "online") continue;
+
+    const priceDigits = parseNonNegativeInt(raw.pricePrecision);
+    const quantityDigits = parseNonNegativeInt(raw.quantityPrecision);
+    const tickSize = priceDigits !== undefined ? pow10Negative(priceDigits) : undefined;
+    const stepSize = quantityDigits !== undefined ? pow10Negative(quantityDigits) : undefined;
+    const listedAt = parseTimestampMs(raw.openTime);
+    // minTradeUSDT is USDT-denominated; exporting it for non-USDT quotes
+    // would state a wrong unit, so it is deliberately dropped there.
+    const minNotional =
+      quoteAsset === "USDT" ? parsePositiveNumber(raw.minTradeUSDT) : undefined;
+
+    const metadata: VenueSymbolMetadata = {
+      baseAsset,
+      quoteAsset,
+      marketType: "spot",
+      venueSymbol: ticker,
+      status: "trading",
+      statusText: typeof raw.status === "string" ? raw.status : undefined,
+    };
+    if (tickSize !== undefined) metadata.tickSize = tickSize;
+    if (stepSize !== undefined) metadata.stepSize = stepSize;
+    if (minNotional !== undefined) metadata.minNotional = minNotional;
+    if (listedAt !== undefined) metadata.listedAt = listedAt;
+
+    out.push({
+      ticker,
+      name: `${baseAsset} / ${quoteAsset}`,
+      shortName: ticker,
+      pricePrecision: priceDigits ?? 2,
+      volumePrecision: quantityDigits ?? 2,
+      metadata,
+    });
+  }
+  return out.sort((a, b) => a.ticker.localeCompare(b.ticker));
 }
 
 interface BitgetSubscribeArg {
@@ -92,11 +205,7 @@ interface BitgetSubscribeArg {
   instId: string;
 }
 
-interface BitgetTopicState {
-  callbacks: Set<(data: KLineData) => void>;
-  refCount: number;
-  aggregator?: FixedIntervalCandleAggregator;
-}
+
 
 /** `[timestamp, open, high, low, close, baseVolume, usdtVolume, quoteVolume]`. */
 export function mapBitgetKline(k: readonly string[]): KLineData {
@@ -124,7 +233,7 @@ export class BitgetDataSource implements DataSource {
   private readonly baseCandleCache = new Map<string, KLineData[]>();
 
   private socket: ManagedSocket | null = null;
-  private topics = new Map<string, BitgetTopicState>();
+  private topics = new Map<string, BarSubscriberSet>();
 
   private loadUniverse(signal?: AbortSignal): Promise<PartialSymbolInfo[]> {
     return this.universeCache.load(async (fetchSignal) => {
@@ -137,20 +246,7 @@ export class BitgetDataSource implements DataSource {
       if (data.code !== undefined && data.code !== "00000") {
         throw new Error(`Bitget symbols failed: ${data.msg ?? data.code}`);
       }
-      return (data.data ?? [])
-        .filter((s) => s.status === "online")
-        .map<PartialSymbolInfo>((s) => ({
-          ticker: s.symbol,
-          name: `${s.baseCoin} / ${s.quoteCoin}`,
-          shortName: s.symbol,
-          pricePrecision: s.pricePrecision
-            ? Number.parseInt(s.pricePrecision, 10)
-            : 2,
-          volumePrecision: s.quantityPrecision
-            ? Number.parseInt(s.quantityPrecision, 10)
-            : 2,
-        }))
-        .sort((a, b) => a.ticker.localeCompare(b.ticker));
+      return mapBitgetSpotSymbols(data.data);
     }, signal);
   }
 
@@ -201,18 +297,32 @@ export class BitgetDataSource implements DataSource {
     to: number,
   ): Promise<KLineData[]> {
     const plan = bitgetPeriodPlan(period);
+    const cacheId = `${symbol.ticker}|${plan.granularity}|${plan.bucket ? bucketKey(plan.bucket) : "native"}|${from}|${to}`;
     return this.historyCache.load(
-      `${symbol.ticker}|${plan.granularity}|${from}|${to}`,
+      cacheId,
       async () => {
         // `/market/candles` is limited to a recent granularity-dependent window;
         // older ranges use the documented history endpoint. Try the richer
         // 1000-row endpoint first and fall back only when it has no rows.
+        // Widening the lower bound to the start of its bucket keeps the first
+        // aggregated candle complete instead of silently dropping early parts.
+        const expandedFrom = expandFromForBucket(plan.bucket, from);
+        // The end widens to the bucket boundary so a straddling final candle
+        // is complete rather than silently partial.
+        const expandedTo = expandToForBucket(plan.bucket, to);
+        // Unbounded windows are row-limit anchored; align their start to the
+        // bucket grid so the oldest aggregate is complete, never partial.
+        const effectiveFrom = expandedFrom > 0
+          ? expandedFrom
+          : plan.bucket
+            ? alignedLookbackStartMs(plan.bucket, plan.baseMs, 1000, expandedTo)
+            : 0;
         let rows = await this.fetchCandleRows(
           "candles",
           symbol,
           plan,
-          from,
-          to,
+          effectiveFrom,
+          expandedTo,
           1000,
         );
         if (rows.length === 0) {
@@ -220,28 +330,27 @@ export class BitgetDataSource implements DataSource {
             "history-candles",
             symbol,
             plan,
-            from,
-            to,
+            effectiveFrom,
+            expandedTo,
             200,
           );
         }
         const candles = sortAndDedupeCandles(
-          rows.map(mapBitgetKline).filter((bar) => bar.timestamp < to),
+          rows.map(mapBitgetKline).filter((bar) => bar.timestamp < expandedTo),
         );
-        if (plan.aggregateMs && plan.baseMs) {
-          const key = `${symbol.ticker}|${plan.baseMs}`;
-          const factor = Math.ceil(plan.aggregateMs / plan.baseMs);
+        if (plan.bucket) {
           // Keep only the latest few base candles: enough to seed the current
           // aggregate, without letting forward-pagination responses overwrite
           // fresher seeds or grow the cache for every scrolled window.
-          const merged = sortAndDedupeCandles([
-            ...(this.baseCandleCache.get(key) ?? []),
-            ...candles,
-          ]);
-          this.baseCandleCache.set(key, merged.slice(-(factor + 1)));
+          mergeBaseCandleCache(
+            this.baseCandleCache,
+            `${symbol.ticker}|${plan.baseMs}`,
+            candles,
+            partsPerBucketBound(plan.bucket, plan.baseMs) + 1,
+          );
         }
-        const output = plan.aggregateMs
-          ? aggregateCandles(candles, plan.aggregateMs)
+        const output = plan.bucket
+          ? aggregateCandlesByBucket(candles, plan.bucket)
           : candles;
         return filterCandleWindow(output, from, to);
       },
@@ -286,9 +395,7 @@ export class BitgetDataSource implements DataSource {
           const state = this.topics.get(this.topicKey(msg.arg));
           if (!state) return;
           for (const k of msg.data) {
-            const baseBar = mapBitgetKline(k);
-            const bar = state.aggregator ? state.aggregator.push(baseBar) : baseBar;
-            if (bar) notifyListeners(state.callbacks, bar);
+            state.publish(mapBitgetKline(k));
           }
         },
       });
@@ -305,25 +412,20 @@ export class BitgetDataSource implements DataSource {
     const plan = bitgetPeriodPlan(period);
     const arg = this.argFor(symbol, period);
     const key = this.topicKey(arg);
-    const existing = this.topics.get(key);
-    if (existing) {
-      existing.callbacks.add(callback);
-      existing.refCount += 1;
-      return;
-    }
-    let aggregator: FixedIntervalCandleAggregator | undefined;
-    if (plan.aggregateMs) {
-      aggregator = new FixedIntervalCandleAggregator(plan.aggregateMs);
-      const seed = plan.baseMs
-        ? this.baseCandleCache.get(`${symbol.ticker}|${plan.baseMs}`)
-        : undefined;
+    let aggregator: CandleAggregator | undefined;
+    if (plan.bucket) {
+      aggregator = new CandleAggregator(plan.bucket);
+      const seed = this.baseCandleCache.get(`${symbol.ticker}|${plan.baseMs}`);
       if (seed) aggregator.seed(seed);
     }
-    this.topics.set(key, {
-      callbacks: new Set([callback]),
-      refCount: 1,
-      aggregator,
-    });
+    const existing = this.topics.get(key);
+    if (existing) {
+      existing.add(callback, aggregator);
+      return;
+    }
+    const subscribers = new BarSubscriberSet();
+    subscribers.add(callback, aggregator);
+    this.topics.set(key, subscribers);
     const socket = this.ensureSocket();
     if (socket.isOpen()) socket.send({ op: "subscribe", args: [arg] });
   }
@@ -333,11 +435,8 @@ export class BitgetDataSource implements DataSource {
     const key = this.topicKey(arg);
     const state = this.topics.get(key);
     if (!state) return;
-    state.refCount -= 1;
-    if (state.refCount > 0) {
-      removeLatestListener(state.callbacks);
-      return;
-    }
+    state.removeLatest();
+    if (state.size > 0) return;
     this.topics.delete(key);
     if (this.socket?.isOpen()) {
       this.socket.send({ op: "unsubscribe", args: [arg] });

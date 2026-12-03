@@ -101,7 +101,7 @@ export function AlertList({ alerts, onEdit, onToggle, onReset, onDelete }: Alert
       {alerts.map((alert) => {
         const status = getAlertStatus(alert);
         const enabled = alert.enabled !== false;
-        const repeat = getAlertFrequency(alert) === "repeating";
+        const frequency = getAlertFrequency(alert);
         const triggerCount = alert.triggerCount ?? 0;
         const history = alert.triggerHistory ?? [];
         const isExpanded = expanded.has(alert.id);
@@ -129,7 +129,11 @@ export function AlertList({ alerts, onEdit, onToggle, onReset, onDelete }: Alert
                     {statusLabel(status)}
                   </Badge>
                   <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-                    {repeat ? tt("al.repeating", "Repeating") : tt("al.once", "Once")}
+                    {frequency === "repeating"
+                      ? tt("al.repeating", "Repeating")
+                      : frequency === "once_per_bar"
+                        ? tt("al.oncePerBar", "Once per bar")
+                        : tt("al.once", "Once")}
                   </Badge>
                   {alert.evaluation === "bar_close" && (
                     <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
@@ -156,6 +160,11 @@ export function AlertList({ alerts, onEdit, onToggle, onReset, onDelete }: Alert
 
                 <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
                   <span className="truncate" title={targetLabel(alert)}>{targetLabel(alert)}</span>
+                  {alert.comparison && (
+                    <span className="truncate font-mono text-[10px]" title={`${alert.comparison.indicatorId}.${alert.comparison.figureKey}`}>
+                      ↔ {alert.comparison.indicatorId}.{alert.comparison.figureKey}
+                    </span>
+                  )}
                   {alert.message && (
                     <span className="truncate text-foreground/80" title={alert.message}>
                       “{alert.message}”

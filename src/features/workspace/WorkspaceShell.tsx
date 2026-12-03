@@ -39,6 +39,7 @@ import { cn } from "@/lib/utils";
 import { WorkspaceCell } from "./WorkspaceCell";
 import { WorkspaceGridSeparator } from "./WorkspaceGridSeparator";
 import { WorkspaceLayoutMenu } from "./WorkspaceLayoutMenu";
+import { isWorkspaceMaximizeKeypress } from "./workspace-keyboard-routing";
 import {
   DEFAULT_WORKSPACE_SYNC_SETTINGS,
   adjustWorkspaceTrackRatios,
@@ -461,15 +462,24 @@ function WorkspaceShellContent({
   const handleCellKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLElement>, id: string) => {
       if (event.target !== event.currentTarget) return;
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
 
-      if (event.key === "m" || event.key === "M") {
+      // Bare `M` belongs to the chart measure shortcut inside the cell. The
+      // workspace-level maximize command therefore lives in a separate
+      // modifier scope instead of competing with terminal keyboard workflow.
+      if (isWorkspaceMaximizeKeypress(event)) {
         event.preventDefault();
+        event.stopPropagation();
         dispatch({ type: "TOGGLE_MAXIMIZED_CELL", id });
         return;
       }
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+
       if (event.key === "Escape" && maximizedCellId) {
         event.preventDefault();
+        // One Escape press must perform exactly one cascade step. When the
+        // workspace consumes it to restore the grid, the active cell's chart
+        // cascade (cancel tool / exit replay / clear focus) must not also run.
+        event.stopPropagation();
         dispatch({ type: "SET_MAXIMIZED_CELL", id: null });
         return;
       }
@@ -480,6 +490,7 @@ function WorkspaceShellContent({
       if (!nextId) return;
 
       event.preventDefault();
+      event.stopPropagation();
       if (maximizedCellId) {
         dispatch({ type: "SET_MAXIMIZED_CELL", id: nextId });
         focusCellElement(nextId);
@@ -556,7 +567,7 @@ function WorkspaceShellContent({
 
         <div className="ml-auto flex shrink-0 items-center gap-3">
           <span className="hidden text-xs text-muted-foreground xl:inline">
-            Focus a chart cell, then use arrow keys to switch · M maximizes · drag separators to resize
+            Focus a chart cell, then use arrow keys to switch · Ctrl/Cmd+Enter maximizes · drag separators to resize
           </span>
           <span className="hidden text-xs tabular-nums text-muted-foreground sm:inline" aria-live="polite">
             Chart {activeIndex + 1} of {state.cells.length}

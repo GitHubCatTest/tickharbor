@@ -52,6 +52,118 @@ export function sortAndDedupeCandles(candles: KLineData[]): KLineData[] {
   return [...byTimestamp.values()].sort((a, b) => a.timestamp - b.timestamp);
 }
 
+/**
+ * Aggregation target for client-side candle construction.
+ *
+ * - `fixed`: epoch-aligned fixed-width buckets (minutes/hours/days). Correct
+ *   whenever the base candle interval evenly divides `intervalMs`, because
+ *   exchange base candles are themselves epoch-aligned.
+ * - `calendar`: UTC calendar months or years, whose lengths vary and therefore
+ *   cannot be expressed as a fixed millisecond interval.
+ */
+export type CandleBucket =
+  | { kind: "fixed"; intervalMs: number }
+  | { kind: "calendar"; unit: "month" | "year" };
+
+/** Start timestamp of the bucket containing `timestamp`. */
+export function bucketStartMs(bucket: CandleBucket, timestamp: number): number {
+  if (bucket.kind === "fixed") {
+    return Math.floor(timestamp / bucket.intervalMs) * bucket.intervalMs;
+  }
+  const date = new Date(timestamp);
+  return bucket.unit === "month"
+    ? Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1)
+    : Date.UTC(date.getUTCFullYear(), 0, 1);
+}
+
+/** End (exclusive) of the bucket containing `timestamp`. */
+export function bucketEndMs(bucket: CandleBucket, timestamp: number): number {
+  if (bucket.kind === "fixed") {
+    return bucketStartMs(bucket, timestamp) + bucket.intervalMs;
+  }
+  const date = new Date(timestamp);
+  return bucket.unit === "month"
+    ? Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1)
+    : Date.UTC(date.getUTCFullYear() + 1, 0, 1);
+}
+
+/**
+ * Expand an exclusive upper window bound up to the end of the bucket
+ * containing its last included timestamp. Without this, a window ending
+ * mid-bucket would aggregate only the base candles before `to` and silently
+ * emit a partial final candle. When `to` is exactly bucket-aligned this is a
+ * no-op, so contiguous pagination windows never over-fetch.
+ */
+export function expandToForBucket(bucket: CandleBucket | undefined, to: number): number {
+  if (!bucket || to <= 0) return to;
+  return bucketEndMs(bucket, to - 1);
+}
+
+/**
+ * Compute a bucket-aligned lower bound for a row-limit-anchored history
+ * window. Exchanges size unbounded (`from=0`) responses by row count, which
+ * would start the window mid-bucket and silently make the oldest aggregated
+ * candle partial. Aligning the start down to the bucket boundary — with one
+ * bucket of row slack so end-anchored venues never truncate the newest rows —
+ * keeps every emitted aggregate complete (except genuine listing-start
+ * partials, which are the correct representation of available data).
+ */
+export function alignedLookbackStartMs(
+  bucket: CandleBucket,
+  baseMs: number,
+  maxRows: number,
+  endMs: number,
+): number {
+  const slackRows = Math.max(1, maxRows - partsPerBucketBound(bucket, baseMs));
+  const earliest = endMs - slackRows * baseMs;
+  return Math.max(0, bucketStartMs(bucket, earliest));
+}
+
+/** Stable cache/log key for a bucket specification. */
+export function bucketKey(bucket: CandleBucket): string {
+  return bucket.kind === "fixed" ? `fixed:${bucket.intervalMs}` : `calendar:${bucket.unit}`;
+}
+
+/**
+ * Upper bound on how many base candles of `baseMs` fall inside one bucket.
+ * Used to size base-candle seed caches; calendar units use their longest
+ * possible length.
+ */
+export function partsPerBucketBound(bucket: CandleBucket, baseMs: number): number {
+  if (bucket.kind === "fixed") {
+    return Math.max(1, Math.ceil(bucket.intervalMs / baseMs));
+  }
+  const longestMs = bucket.unit === "month" ? 31 * 86_400_000 : 366 * 86_400_000;
+  return Math.max(1, Math.ceil(longestMs / baseMs));
+}
+
+/**
+ * Expand an inclusive lower window bound down to the start of the bucket that
+ * contains it. Aggregating base candles fetched only from `from` onward would
+ * silently produce a wrong first candle (missing its earlier parts), so REST
+ * windows must be widened before fetching and re-tightened after aggregation.
+ */
+export function expandFromForBucket(bucket: CandleBucket | undefined, from: number): number {
+  if (!bucket || from <= 0) return from;
+  return bucketStartMs(bucket, from);
+}
+
+/**
+ * Merge freshly fetched base candles into a small seed cache used to prime
+ * live aggregators. Keeps only the newest `keep` candles: enough to seed the
+ * in-progress bucket, without letting forward-pagination responses overwrite
+ * fresher seeds or grow the cache for every scrolled window.
+ */
+export function mergeBaseCandleCache(
+  cache: Map<string, KLineData[]>,
+  key: string,
+  candles: KLineData[],
+  keep: number,
+): void {
+  const merged = sortAndDedupeCandles([...(cache.get(key) ?? []), ...candles]);
+  cache.set(key, merged.slice(-Math.max(1, keep)));
+}
+
 function aggregateParts(parts: KLineData[], timestamp: number): KLineData | null {
   const ordered = sortAndDedupeCandles(parts);
   const first = ordered[0];
@@ -84,6 +196,33 @@ function aggregateParts(parts: KLineData[], timestamp: number): KLineData | null
   };
 }
 
+/** Aggregate ascending candles into the given bucket grid. */
+export function aggregateCandlesByBucket(
+  candles: KLineData[],
+  bucket: CandleBucket,
+): KLineData[] {
+  const out: KLineData[] = [];
+  let current = -1;
+  let parts: KLineData[] = [];
+
+  const flush = () => {
+    const aggregated = aggregateParts(parts, current);
+    if (aggregated) out.push(aggregated);
+    parts = [];
+  };
+
+  for (const candle of sortAndDedupeCandles(candles)) {
+    const nextBucket = bucketStartMs(bucket, candle.timestamp);
+    if (current !== nextBucket) {
+      if (parts.length > 0) flush();
+      current = nextBucket;
+    }
+    parts.push(candle);
+  }
+  if (parts.length > 0) flush();
+  return out;
+}
+
 /** Aggregate ascending candles into a fixed millisecond interval. */
 export function aggregateCandles(
   candles: KLineData[],
@@ -92,42 +231,27 @@ export function aggregateCandles(
   if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
     throw new Error("aggregateCandles requires a positive interval");
   }
-
-  const out: KLineData[] = [];
-  let bucket = -1;
-  let parts: KLineData[] = [];
-
-  const flush = () => {
-    const aggregated = aggregateParts(parts, bucket);
-    if (aggregated) out.push(aggregated);
-    parts = [];
-  };
-
-  for (const candle of sortAndDedupeCandles(candles)) {
-    const nextBucket = Math.floor(candle.timestamp / intervalMs) * intervalMs;
-    if (bucket !== nextBucket) {
-      if (parts.length > 0) flush();
-      bucket = nextBucket;
-    }
-    parts.push(candle);
-  }
-  if (parts.length > 0) flush();
-  return out;
+  return aggregateCandlesByBucket(candles, { kind: "fixed", intervalMs });
 }
 
 /**
- * Incremental fixed-interval aggregator for websocket base candles. Repeating
- * updates for the same base candle replace that candle rather than adding its
- * volume again, which is essential because kline streams publish partial bars.
+ * Incremental bucket aggregator for websocket base candles. Repeating updates
+ * for the same base candle replace that candle rather than adding its volume
+ * again, which is essential because kline streams publish partial bars.
+ *
+ * The aggregator never fabricates history: when a stream starts mid-bucket
+ * without a seed, the incomplete bucket is suppressed (the chart keeps its
+ * REST-loaded candle) until a bucket boundary is crossed or the aggregator is
+ * seeded with the missing earlier parts.
  */
-export class FixedIntervalCandleAggregator {
-  private bucket = -1;
+export class CandleAggregator {
+  private bucketStart = -1;
   private bucketComplete = false;
   private readonly parts = new Map<number, KLineData>();
 
-  constructor(private readonly intervalMs: number) {
-    if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
-      throw new Error("FixedIntervalCandleAggregator requires a positive interval");
+  constructor(private readonly bucket: CandleBucket) {
+    if (bucket.kind === "fixed" && (!Number.isFinite(bucket.intervalMs) || bucket.intervalMs <= 0)) {
+      throw new Error("CandleAggregator requires a positive interval");
     }
   }
 
@@ -140,11 +264,11 @@ export class FixedIntervalCandleAggregator {
     this.reset();
     for (const candle of sortAndDedupeCandles(candles)) {
       const timestamp = Number(candle.timestamp);
-      const bucket = Math.floor(timestamp / this.intervalMs) * this.intervalMs;
-      if (bucket !== this.bucket) {
-        this.bucket = bucket;
+      const bucketStart = bucketStartMs(this.bucket, timestamp);
+      if (bucketStart !== this.bucketStart) {
+        this.bucketStart = bucketStart;
         this.parts.clear();
-        this.bucketComplete = timestamp === bucket;
+        this.bucketComplete = timestamp === bucketStart;
       }
       this.parts.set(timestamp, { ...candle, timestamp });
     }
@@ -153,23 +277,30 @@ export class FixedIntervalCandleAggregator {
   push(candle: KLineData): KLineData | null {
     if (!finiteCandle(candle)) return null;
     const timestamp = Number(candle.timestamp);
-    const bucket = Math.floor(timestamp / this.intervalMs) * this.intervalMs;
-    if (bucket !== this.bucket) {
-      this.bucket = bucket;
+    const bucketStart = bucketStartMs(this.bucket, timestamp);
+    if (bucketStart !== this.bucketStart) {
+      this.bucketStart = bucketStart;
       this.parts.clear();
       // A stream that starts mid-aggregate knows only the current base candle.
       // Suppress that incomplete bucket rather than overwriting a correct REST
       // candle; the next boundary is guaranteed to be complete.
-      this.bucketComplete = timestamp === bucket;
+      this.bucketComplete = timestamp === bucketStart;
     }
     this.parts.set(timestamp, { ...candle, timestamp });
     if (!this.bucketComplete) return null;
-    return aggregateParts([...this.parts.values()], bucket);
+    return aggregateParts([...this.parts.values()], bucketStart);
   }
 
   reset(): void {
-    this.bucket = -1;
+    this.bucketStart = -1;
     this.bucketComplete = false;
     this.parts.clear();
+  }
+}
+
+/** Backwards-compatible fixed-interval specialization of {@link CandleAggregator}. */
+export class FixedIntervalCandleAggregator extends CandleAggregator {
+  constructor(intervalMs: number) {
+    super({ kind: "fixed", intervalMs });
   }
 }

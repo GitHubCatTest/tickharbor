@@ -187,6 +187,33 @@ export const INDICATOR_PARAMS: Record<string, IndicatorDefinition> = {
     localeKey: "brar",
     params: [{ label: "params_1", defaultValue: 26 }],
   },
+  BIAS: {
+    name: "BIAS",
+    localeKey: "bias",
+    params: [
+      { label: "params_1", defaultValue: 6 },
+      { label: "params_2", defaultValue: 12 },
+      { label: "params_3", defaultValue: 24 },
+    ],
+  },
+  WR: {
+    name: "WR",
+    localeKey: "wr",
+    params: [
+      { label: "params_1", defaultValue: 6 },
+      { label: "params_2", defaultValue: 10 },
+      { label: "params_3", defaultValue: 14 },
+    ],
+  },
+  VOL: {
+    name: "VOL",
+    localeKey: "vol",
+    params: [
+      { label: "params_1", defaultValue: 5 },
+      { label: "params_2", defaultValue: 10 },
+      { label: "params_3", defaultValue: 20 },
+    ],
+  },
   CCI: {
     name: "CCI",
     localeKey: "cci",

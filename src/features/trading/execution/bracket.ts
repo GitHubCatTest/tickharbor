@@ -10,7 +10,16 @@ export interface PaperBracketTicket {
   readonly symbol: string;
   readonly direction: "long" | "short";
   readonly quantity: number;
+  /**
+   * Intended entry price. For a market entry this is the reference price used
+   * for bracket relationship validation; for a limit entry it is the actual
+   * resting limit price.
+   */
   readonly entryPrice: number;
+  /** Defaults to market for backwards-compatible quick-ticket behavior. */
+  readonly entryType?: "market" | "limit";
+  /** Local post-only validation for a limit entry; ignored for market entries. */
+  readonly entryPostOnly?: boolean;
   readonly stopLoss?: number;
   readonly takeProfit?: number;
   readonly ocoGroupId?: string;
@@ -21,19 +30,22 @@ export interface PaperBracketValidationIssue {
   readonly message: string;
 }
 
-type MarketRequest = Extract<ExecutionOrderRequest, { type: "market" }>;
+type MarketEntryRequest = Extract<ExecutionOrderRequest, { type: "market" }>;
+type LimitEntryRequest = Extract<ExecutionOrderRequest, { type: "limit" }>;
+type BracketEntryRequest = MarketEntryRequest | LimitEntryRequest;
 type StopLossRequest = Extract<ExecutionOrderRequest, { type: "stop-market" }>;
 type TakeProfitRequest = Extract<ExecutionOrderRequest, { type: "take-profit-market" }>;
 type BracketExitRequest = StopLossRequest | TakeProfitRequest;
 
 export interface PaperBracketOrderPlan {
-  readonly entry: MarketRequest;
+  readonly entry: BracketEntryRequest;
   readonly exits: readonly BracketExitRequest[];
 }
 
 export interface PaperBracketSubmissionResult {
   readonly entry: ExecutionOrderSnapshot;
   readonly childOrders: readonly ExecutionOrderSnapshot[];
+  /** True when the entry and every requested protective child were accepted; it does not imply that the entry has filled. */
   readonly complete: boolean;
 }
 
@@ -91,12 +103,22 @@ export function buildPaperBracketOrderPlan(
   const exitSide = ticket.direction === "long" ? "sell" : "buy";
   const hasBothExits = ticket.stopLoss != null && ticket.takeProfit != null;
   const ocoGroupId = hasBothExits ? ticket.ocoGroupId?.trim() || undefined : undefined;
-  const entry: MarketRequest = {
-    type: "market",
-    symbol,
-    side: entrySide,
-    quantity: ticket.quantity,
-  };
+  const entry: BracketEntryRequest =
+    ticket.entryType === "limit"
+      ? {
+          type: "limit",
+          symbol,
+          side: entrySide,
+          quantity: ticket.quantity,
+          limitPrice: ticket.entryPrice,
+          ...(ticket.entryPostOnly ? { postOnly: true } : {}),
+        }
+      : {
+          type: "market",
+          symbol,
+          side: entrySide,
+          quantity: ticket.quantity,
+        };
   const exits: BracketExitRequest[] = [];
 
   if (ticket.stopLoss != null) {
@@ -127,8 +149,11 @@ export function buildPaperBracketOrderPlan(
 
 function assertBracketCapabilities(adapter: TradingAdapter, plan: PaperBracketOrderPlan): void {
   const capabilities = adapter.capabilities;
-  if (!capabilities.marketOrders) {
+  if (plan.entry.type === "market" && !capabilities.marketOrders) {
     throw new Error("This execution adapter does not support market entry orders.");
+  }
+  if (plan.entry.type === "limit" && !capabilities.limitOrders) {
+    throw new Error("This execution adapter does not support limit entry orders.");
   }
   if (plan.exits.length > 0 && !capabilities.parentChildOrders) {
     throw new Error("This execution adapter does not support parent/child bracket orders.");
@@ -147,6 +172,39 @@ function assertBracketCapabilities(adapter: TradingAdapter, plan: PaperBracketOr
   }
 }
 
+async function cancelAcceptedBracketRemainders(
+  adapter: TradingAdapter,
+  entry: ExecutionOrderSnapshot,
+  childOrders: readonly ExecutionOrderSnapshot[],
+  context: ExecutionRequestContext,
+): Promise<void> {
+  // Best-effort compensation: child validation/submission failure must not
+  // leave a partially linked bracket or a still-resting parent that misleadingly
+  // appears protected. A filled market entry cannot be undone and is left as a
+  // normal position rather than being reversed implicitly.
+  for (const child of childOrders) {
+    if (child.status !== "open") continue;
+    try {
+      await adapter.cancelOrder(child.id, {
+        timestamp: context.timestamp,
+        source: context.source,
+      });
+    } catch {
+      // The child may already have reached a terminal state through OCO or market data.
+    }
+  }
+  if (entry.status === "open") {
+    try {
+      await adapter.cancelOrder(entry.id, {
+        timestamp: context.timestamp,
+        source: context.source,
+      });
+    } catch {
+      // Cleanup is best-effort; the original validation/submission error is authoritative.
+    }
+  }
+}
+
 export async function submitPaperBracketOrderPlan(
   adapter: TradingAdapter,
   plan: PaperBracketOrderPlan,
@@ -157,7 +215,10 @@ export async function submitPaperBracketOrderPlan(
   if (shapeIssues.length > 0) throw new PaperTradingError(shapeIssues);
 
   const entry = await adapter.submitOrder(plan.entry, context);
-  if (entry.status !== "filled") {
+  // A resting limit entry is a successful bracket parent. Child exits are
+  // submitted immediately but remain non-working inside the engine until the
+  // parent fills; cancelling or rejecting the parent cascades to them.
+  if (entry.status !== "filled" && entry.status !== "open") {
     return { entry, childOrders: [], complete: false };
   }
 
@@ -169,17 +230,23 @@ export async function submitPaperBracketOrderPlan(
     adapter.validateOrder(request),
   );
   if (childValidationIssues.length > 0) {
+    await cancelAcceptedBracketRemainders(adapter, entry, [], context);
     throw new PaperTradingError(childValidationIssues);
   }
 
   const childOrders: ExecutionOrderSnapshot[] = [];
-  for (const request of childRequests) {
-    childOrders.push(
-      await adapter.submitOrder(request, {
-        timestamp: context.timestamp,
-        source: context.source,
-      }),
-    );
+  try {
+    for (const request of childRequests) {
+      childOrders.push(
+        await adapter.submitOrder(request, {
+          timestamp: context.timestamp,
+          source: context.source,
+        }),
+      );
+    }
+  } catch (error) {
+    await cancelAcceptedBracketRemainders(adapter, entry, childOrders, context);
+    throw error;
   }
   return { entry, childOrders, complete: true };
 }

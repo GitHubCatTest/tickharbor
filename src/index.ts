@@ -20,11 +20,18 @@ export {
 } from "./features/chart/components/object-tree"
 export {
   useObjectTree,
+  buildObjectTreeDuplicateCreate,
   buildObjectTreeGroups,
+  computeObjectTreeZOrderPatches,
+  extractObjectTreePointMeta,
+  rangeObjectTreeSelection,
   readObjectTreeLabel,
+  toggleObjectTreeSelectionId,
   writeObjectTreeLabel,
   type ObjectTreeGroup,
   type ObjectTreeItem,
+  type ObjectTreeZOrderOverlay,
+  type ObjectTreeZOrderPatch,
   type UseObjectTreeOptions,
   type UseObjectTreeReturn,
 } from "./features/object-tree"

@@ -5,6 +5,7 @@ import type {
   AlertFrequency,
   AlertEvaluationGranularity,
   AlertTarget,
+  AlertComparison,
 } from "@/core/headless/provider/featureTypes";
 import {
   isAlertChannelCondition,
@@ -19,10 +20,15 @@ export type AlertEditorTargetKind =
   | "percent_move"
   | "volume";
 
+export type AlertEditorComparisonKind = "fixed" | "indicator";
+
 export interface AlertDraft {
   targetKind: AlertEditorTargetKind;
   threshold: string;
   condition: AlertCondition;
+  comparisonKind: AlertEditorComparisonKind;
+  comparisonIndicatorId: string;
+  comparisonFigureKey: string;
   channelLower: string;
   channelUpper: string;
   indicatorId: string;
@@ -42,6 +48,7 @@ export interface BuiltAlertSpec {
   price: number;
   condition: AlertCondition;
   target: AlertTarget;
+  comparison?: AlertComparison;
   channel?: AlertChannel;
   message?: string;
   frequency: AlertFrequency;
@@ -53,6 +60,88 @@ export interface BuiltAlertSpec {
 export type BuildAlertSpecResult =
   | { ok: true; spec: BuiltAlertSpec }
   | { ok: false; errors: string[] };
+
+export type AlertTemplateId =
+  | "price_breakout"
+  | "price_breakdown"
+  | "rsi_overbought"
+  | "rsi_oversold"
+  | "macd_cross";
+
+export interface AlertTemplateIndicatorOption {
+  id: string;
+  figures: readonly string[];
+}
+
+function templateIndicator(
+  indicators: readonly AlertTemplateIndicatorOption[],
+  matcher: RegExp,
+): AlertTemplateIndicatorOption | undefined {
+  return indicators.find((indicator) => matcher.test(indicator.id.toLowerCase())) ?? indicators[0];
+}
+
+function preferredFigure(
+  indicator: AlertTemplateIndicatorOption | undefined,
+  preferred: string,
+): string {
+  if (!indicator) return "";
+  return indicator.figures.includes(preferred) ? preferred : indicator.figures[0] ?? "";
+}
+
+/**
+ * Apply a local preset to a draft without submitting it. Templates deliberately
+ * keep the user in the editor so every generated value remains inspectable and
+ * no hidden/server-side alert behavior is implied.
+ */
+export function applyAlertTemplate(
+  draft: AlertDraft,
+  template: AlertTemplateId,
+  indicators: readonly AlertTemplateIndicatorOption[] = [],
+): AlertDraft {
+  if (template === "price_breakout" || template === "price_breakdown") {
+    return {
+      ...draft,
+      targetKind: "price",
+      condition: template === "price_breakout" ? "crossing_up" : "crossing_down",
+      comparisonKind: "fixed",
+      frequency: "once",
+      evaluation: "intrabar",
+    };
+  }
+
+  if (template === "rsi_overbought" || template === "rsi_oversold") {
+    const rsi = templateIndicator(indicators, /rsi/);
+    return {
+      ...draft,
+      targetKind: "indicator",
+      indicatorId: rsi?.id ?? draft.indicatorId,
+      figureKey: preferredFigure(rsi, "rsi") || draft.figureKey,
+      comparisonKind: "fixed",
+      threshold: template === "rsi_overbought" ? "70" : "30",
+      condition: template === "rsi_overbought" ? "greater_than" : "less_than",
+      frequency: "once_per_bar",
+      evaluation: "bar_close",
+    };
+  }
+
+  const macd = templateIndicator(indicators, /macd/);
+  const macdFigure = preferredFigure(macd, "macd");
+  const signalFigure = macd?.figures.includes("signal")
+    ? "signal"
+    : macd?.figures.find((figure) => figure !== macdFigure) ?? macdFigure;
+  return {
+    ...draft,
+    targetKind: "indicator",
+    indicatorId: macd?.id ?? draft.indicatorId,
+    figureKey: macdFigure || draft.figureKey,
+    comparisonKind: "indicator",
+    comparisonIndicatorId: macd?.id ?? draft.comparisonIndicatorId,
+    comparisonFigureKey: signalFigure || draft.comparisonFigureKey,
+    condition: "crossing",
+    frequency: "once_per_bar",
+    evaluation: "bar_close",
+  };
+}
 
 export function createAlertDraft(
   alert?: Alert | null,
@@ -76,6 +165,9 @@ export function createAlertDraft(
           ? String(initialPrice)
           : "",
     condition: alert?.condition ?? "crossing_up",
+    comparisonKind: alert?.comparison ? "indicator" : "fixed",
+    comparisonIndicatorId: alert?.comparison?.indicatorId ?? "",
+    comparisonFigureKey: alert?.comparison?.figureKey ?? "",
     channelLower: alert?.channel ? String(alert.channel.lower) : "",
     channelUpper: alert?.channel ? String(alert.channel.upper) : "",
     indicatorId: target?.type === "indicator" ? target.indicatorId : "",
@@ -174,20 +266,29 @@ export function buildAlertSpec(draft: AlertDraft): BuildAlertSpecResult {
     }
   }
 
+  let comparison: AlertComparison | undefined;
+  if (draft.comparisonKind === "indicator") {
+    const indicatorId = draft.comparisonIndicatorId.trim();
+    const figureKey = draft.comparisonFigureKey.trim();
+    if (!indicatorId || !figureKey) errors.push("comparison_required");
+    comparison = { type: "indicator", indicatorId, figureKey };
+  }
+
   const expiresAt = parseAlertExpirationInput(draft.expiresAtLocal);
   if (typeof expiresAt === "number" && Number.isNaN(expiresAt)) {
     errors.push("expiration_invalid");
   }
 
-  // A drawing supplies its own dynamic level; the legacy finite price field is
-  // only a display/order fallback, so the editor does not force the user to
-  // type a redundant threshold for that target kind.
-  if (price === null && draft.targetKind === "drawing") price = 0;
+  // Drawing/dynamic comparisons supply their own moving level; the legacy
+  // finite price field is only a display/order fallback, so the editor does
+  // not force the user to type a redundant fixed threshold for those modes.
+  if (price === null && (draft.targetKind === "drawing" || comparison)) price = 0;
   if (price === null) errors.push("price_finite");
   const spec: BuiltAlertSpec = {
     price: price ?? 0,
     condition: draft.condition,
     target,
+    ...(comparison ? { comparison } : {}),
     ...(channel ? { channel } : {}),
     ...(draft.message.trim() ? { message: draft.message.trim() } : {}),
     frequency: draft.frequency,
@@ -201,6 +302,7 @@ export function buildAlertSpec(draft: AlertDraft): BuildAlertSpecResult {
       condition: spec.condition,
       frequency: spec.frequency,
       target: spec.target,
+      comparison: spec.comparison,
       channel: spec.channel,
       evaluation: spec.evaluation,
       expiresAt: spec.expiresAt,

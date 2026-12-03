@@ -1,5 +1,6 @@
 import type { IndicatorTemplate, KLineData, Indicator } from "klinecharts";
 import TA from "../utils/TA";
+import { isPositiveInteger } from "./indicatorUtils";
 
 const cci: IndicatorTemplate = {
   name: "CCI_TV",
@@ -8,6 +9,7 @@ const cci: IndicatorTemplate = {
   figures: [{ key: "cci", title: "CCI: ", type: "line" }],
   calc: (dataList: KLineData[], indicator: Indicator) => {
     const period = indicator.calcParams[0] as number;
+    if (!isPositiveInteger(period)) return dataList.map(() => ({ cci: null }));
     const highs = dataList.map((d) => d.high);
     const lows = dataList.map((d) => d.low);
     const closes = dataList.map((d) => d.close);

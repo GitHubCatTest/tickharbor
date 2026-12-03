@@ -45,6 +45,7 @@ import {
 } from "@/features/chart/hooks/use-persistent-state"
 import { useInterfaceDensity } from "@/features/chart/hooks/use-interface-density"
 import type { WorkspaceLayoutId } from "@/features/workspace/workspace-layout"
+import { useWorkspaceKeyboardTarget } from "@/features/workspace/workspace-keyboard-routing"
 import { Toolbar } from "./Toolbar"
 import { DrawingSidebar } from "./DrawingSidebar"
 import { DrawingPanelToggle } from "./DrawingPanelToggle"
@@ -56,6 +57,8 @@ import { KeyboardShortcuts } from "./KeyboardShortcuts"
 import { ReplayControls } from "./ReplayControls"
 import { TerminalActionsProvider } from "./actions"
 import { ChartCandleTypesProvider } from "@/features/chart/hooks/use-chart-candle-types"
+import { useChartTypeDataLoader } from "@/features/chart/hooks/use-chart-type-data-loader"
+import { ensureChartTypeRendererIndicator } from "@/features/chart/lib/chart-types/time-series-controller"
 import { ChartInteractionProvider } from "@/features/chart/context/chart-interaction-context"
 import { ChartDrawingToolsProvider } from "@/features/chart/context/chart-drawing-tools-context"
 
@@ -69,14 +72,27 @@ function WorkspaceChartSyncBridge({ cellId }: { cellId: string }) {
   return null
 }
 
+function CompactChartCanvas({ className }: { className?: string }) {
+  const dataLoader = useChartTypeDataLoader()
+  return (
+    <ChartCanvas
+      className={className}
+      dataLoader={dataLoader}
+      prepareChart={ensureChartTypeRendererIndicator}
+    />
+  )
+}
+
 function TerminalLayout({
   compact = false,
   appName,
+  workspaceCellId,
   workspaceLayout,
   onWorkspaceLayoutChange,
 }: {
   compact?: boolean
   appName?: string
+  workspaceCellId?: string
   workspaceLayout?: WorkspaceLayoutId
   onWorkspaceLayoutChange?: (layout: WorkspaceLayoutId) => void
 }) {
@@ -102,29 +118,42 @@ function TerminalLayout({
       className={cn("flex flex-col bg-background text-foreground", compact ? "h-full min-h-0" : "h-svh")}
     >
       {compact ? (
-        <>
-          <header className="flex h-9 min-w-0 shrink-0 items-center border-b border-border/80 px-1 bg-card/50">
-            <Toolbar compact />
-          </header>
+        <ChartCandleTypesProvider
+          selectionStorageKey={
+            workspaceCellId ? `workspace.${workspaceCellId}.candleType` : undefined
+          }
+        >
+          <ChartDrawingToolsProvider>
+            <ChartInteractionProvider>
+              <TerminalActionsProvider workspaceCellId={workspaceCellId}>
+                <header className="flex h-[36px] min-w-0 shrink-0 items-center overflow-hidden border-b border-border/80 px-1 bg-card/60">
+                  <Toolbar compact />
+                </header>
 
-          <div className="relative z-0 min-h-0 flex-1 overflow-hidden">
-            <ChartCanvas className="absolute inset-0" />
-            {isLoading && (
-              <span className="pointer-events-none absolute top-1/2 left-1/2 size-7 -translate-x-1/2 -translate-y-1/2 animate-spin rounded-full border-4 border-muted border-t-primary" />
-            )}
-          </div>
-        </>
+                <div className="relative z-0 min-h-0 flex-1 overflow-hidden">
+                  <CompactChartCanvas className="absolute inset-0" />
+                  {isLoading && (
+                    <span className="pointer-events-none absolute top-1/2 left-1/2 size-7 -translate-x-1/2 -translate-y-1/2 animate-spin rounded-full border-4 border-muted border-t-primary" />
+                  )}
+                </div>
+
+                <ReplayControls workspaceCellId={workspaceCellId} />
+                <KeyboardShortcuts workspaceCellId={workspaceCellId} enableUndoRedo />
+              </TerminalActionsProvider>
+            </ChartInteractionProvider>
+          </ChartDrawingToolsProvider>
+        </ChartCandleTypesProvider>
       ) : (
         <ChartCandleTypesProvider>
           <ChartDrawingToolsProvider>
             <ChartInteractionProvider>
               <TerminalActionsProvider>
-                <header className="flex h-11 min-w-0 shrink-0 items-center gap-1 border-b border-border/80 px-1.5 bg-card/50">
+                <header className="flex h-[38px] min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border/80 px-1.5 bg-card/60">
                   <DrawingPanelToggle
                     showDrawing={showDrawing}
                     onToggleDrawing={() => setShowDrawing((v) => !v)}
                   />
-                  <Separator orientation="vertical" className="mx-1 hidden shrink-0 self-stretch sm:block" />
+                  <Separator orientation="vertical" className="mx-1 hidden h-4 shrink-0 self-center sm:block" />
                   <Toolbar
                     workspaceLayout={workspaceLayout}
                     onWorkspaceLayoutChange={onWorkspaceLayoutChange}
@@ -199,6 +228,9 @@ export function TradingTerminal({
   )
   const initialTheme = loadPersisted<string>("theme", "dark")
   const [interfaceDensity] = useInterfaceDensity()
+  // Optional context: standalone terminals are not wrapped by WorkspaceProvider.
+  // They leave the provider filter unset so standalone keyboard behavior is unchanged.
+  const { isWorkspaceCell, acceptsKeyboardEvent } = useWorkspaceKeyboardTarget(workspaceCellId)
 
   useEffect(() => {
     if (compact) return
@@ -218,8 +250,9 @@ export function TradingTerminal({
         defaultSubIndicators={bootstrap.indicators.sub}
         storage={compact ? undefined : {
           keyPrefix: "tickharbor:chart:",
-          namespaces: ["alerts", "notifications", "settings", "layouts"],
+          namespaces: ["alerts", "notifications", "settings", "compare", "layouts"],
         }}
+        keyboardShortcutFilter={isWorkspaceCell ? acceptsKeyboardEvent : undefined}
         overlays={[orderLineOverlay, longPositionOverlay, shortPositionOverlay, fixedRangeVolumeProfileOverlay]}
         onSymbolChange={(s) => {
           const resolved = ensureChartSymbolSource(
@@ -259,6 +292,7 @@ export function TradingTerminal({
           <TerminalLayout
             compact={compact}
             appName={appName}
+            workspaceCellId={workspaceCellId}
             workspaceLayout={workspaceLayout}
             onWorkspaceLayoutChange={onWorkspaceLayoutChange}
           />

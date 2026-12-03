@@ -1,5 +1,11 @@
 import type { KLineData } from "@/core/klinechart";
 
+// Range bars are deliberately absent from this price-based transform set.
+// Correct range-bar construction requires intra-bar trade ordering (or a data
+// source that already emits range bars); OHLC candles do not record whether
+// the high or low was reached first. Inferring that path would produce bars
+// that look plausible but are mathematically wrong, so the type is excluded
+// rather than emulated.
 export const ADVANCED_CHART_TYPE_KEYS = [
   "renko",
   "line_break",

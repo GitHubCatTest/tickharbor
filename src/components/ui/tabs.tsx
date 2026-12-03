@@ -42,10 +42,10 @@ function TabsTrigger({
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "inline-flex flex-1 cursor-pointer items-center justify-center rounded-md px-3 py-1 text-sm font-medium whitespace-nowrap transition-colors outline-none",
+        "inline-flex min-w-0 flex-1 cursor-pointer items-center justify-center overflow-hidden rounded-md px-3 py-1 text-sm font-medium whitespace-nowrap text-ellipsis transition-colors outline-none",
         "text-muted-foreground hover:text-foreground",
         "data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm",
-        "focus-visible:ring-2 focus-visible:ring-ring/60",
+        "focus-visible:ring-2 focus-visible:ring-ring",
         className
       )}
       {...props}

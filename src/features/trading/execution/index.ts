@@ -19,6 +19,19 @@ export {
   type PaperBracketTicket,
   type PaperBracketValidationIssue,
 } from "./bracket";
+export {
+  buildExecutionOrderModifyPatch,
+  buildExecutionOrderTicketRequest,
+  executionOrderEditableFields,
+  executionOrderTicketEntryPrice,
+  executionOrderTypeSupported,
+  executionOrderTypeUsesLimitPrice,
+  executionOrderTypeUsesTriggerPrice,
+  type ExecutionEditableOrderField,
+  type ExecutionOrderModifyDraft,
+  type ExecutionTrailingInputMode,
+  type PaperOrderTicketDraft,
+} from "./order-ticket";
 export type {
   ExecutionAccountSnapshot,
   ExecutionAccountUpdate,

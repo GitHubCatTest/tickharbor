@@ -208,6 +208,59 @@ export const ChartMeasureIcon: FC<ChartToolIconProps> = (props) => (
   </svg>
 );
 
+/** Anchored text: type glyph with a time/price anchor */
+export const ChartAnchoredTextIcon: FC<ChartToolIconProps> = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
+    <path d="M7 6h10M12 6v10" strokeWidth="1.75" strokeLinecap="round" />
+    <line x1="5" y1="19" x2="19" y2="19" strokeWidth="1.25" strokeDasharray="2 2" strokeLinecap="round" />
+    <circle cx="12" cy="19" r="2" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+/** Anchored note bubble */
+export const ChartNoteIcon: FC<ChartToolIconProps> = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
+    <rect x="7" y="4.5" width="12" height="10" rx="2" strokeWidth="1.75" />
+    <line x1="9.5" y1="8" x2="16.5" y2="8" strokeWidth="1.4" strokeLinecap="round" />
+    <line x1="9.5" y1="11" x2="14.5" y2="11" strokeWidth="1.4" strokeLinecap="round" />
+    <line x1="5" y1="19" x2="8" y2="14" strokeWidth="1.4" strokeLinecap="round" />
+    <circle cx="5" cy="19" r="2" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+/** Callout bubble with target leader */
+export const ChartCalloutIcon: FC<ChartToolIconProps> = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
+    <path d="M8 5h9a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3h-6l-4 3.5V15H8a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z" strokeWidth="1.65" strokeLinejoin="round" />
+    <line x1="4" y1="20" x2="8" y2="15" strokeWidth="1.35" strokeLinecap="round" />
+    <circle cx="4" cy="20" r="1.9" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+/** Andrews pitchfork: median and parallel tines */
+export const ChartPitchforkIcon: FC<ChartToolIconProps> = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
+    <line x1="4" y1="19" x2="20" y2="6" strokeWidth="1.7" strokeLinecap="round" />
+    <line x1="7" y1="20.5" x2="21" y2="8.5" strokeWidth="1.35" strokeLinecap="round" />
+    <line x1="3" y1="15.5" x2="18" y2="3.5" strokeWidth="1.35" strokeLinecap="round" />
+    <circle cx="4" cy="19" r="1.8" fill="currentColor" stroke="none" />
+    <circle cx="13" cy="7" r="1.6" fill="currentColor" stroke="none" />
+    <circle cx="18" cy="14" r="1.6" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+/** Fibonacci time zones: accelerating vertical projections */
+export const ChartFibTimeZoneIcon: FC<ChartToolIconProps> = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
+    <line x1="4" y1="4" x2="4" y2="20" strokeWidth="1.6" strokeLinecap="round" />
+    <line x1="8" y1="4" x2="8" y2="20" strokeWidth="1.35" strokeLinecap="round" />
+    <line x1="11" y1="4" x2="11" y2="20" strokeWidth="1.2" strokeLinecap="round" />
+    <line x1="15" y1="4" x2="15" y2="20" strokeWidth="1.2" strokeLinecap="round" />
+    <line x1="20" y1="4" x2="20" y2="20" strokeWidth="1.2" strokeLinecap="round" />
+    <line x1="4" y1="18" x2="8" y2="18" strokeWidth="1.4" strokeLinecap="round" />
+  </svg>
+);
+
 /** Chart Magnet Mode */
 export const ChartMagnetIcon: FC<ChartToolIconProps> = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
@@ -315,6 +368,10 @@ export function getChartToolIcon(toolName: string): FC<ChartToolIconProps> {
     case "parallelStraightLine":
     case "ray":
       return ChartParallelChannelIcon;
+    case "pitchfork":
+    case "schiffPitchfork":
+    case "modifiedSchiffPitchfork":
+      return ChartPitchforkIcon;
 
     // Fibonacci & Gann
     case "fibRetracement":
@@ -326,6 +383,8 @@ export function getChartToolIcon(toolName: string): FC<ChartToolIconProps> {
     case "fibonacciSpiral":
     case "gannFan":
       return ChartFibRetracementIcon;
+    case "fibonacciTimeZone":
+      return ChartFibTimeZoneIcon;
     case "gannBox":
       return ChartGannBoxIcon;
 
@@ -355,6 +414,12 @@ export function getChartToolIcon(toolName: string): FC<ChartToolIconProps> {
       return ChartShortPositionIcon;
 
     // Annotations & Measure
+    case "anchoredText":
+      return ChartAnchoredTextIcon;
+    case "note":
+      return ChartNoteIcon;
+    case "callout":
+      return ChartCalloutIcon;
     case "brush":
       return ChartBrushIcon;
     case "measure":
@@ -376,5 +441,5 @@ export const CHART_TOOL_CATEGORY_ICONS: Record<string, FC<ChartToolIconProps>> =
   wave: ChartWavesIcon,
   measure: ChartMeasureIcon,
   position: ChartLongPositionIcon,
-  annotation: ChartBrushIcon,
+  annotation: ChartAnchoredTextIcon,
 };

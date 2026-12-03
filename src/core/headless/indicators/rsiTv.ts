@@ -1,5 +1,6 @@
 import type { IndicatorTemplate, KLineData, Indicator } from "klinecharts";
 import TA from "../utils/TA";
+import { isPositiveInteger } from "./indicatorUtils";
 
 /**
  * TradingView-style RSI with RMA-based calculation,
@@ -26,6 +27,9 @@ const rsiTv: IndicatorTemplate = {
   calc: (dataList: KLineData[], indicator: Indicator) => {
     const rsiPeriod = indicator.calcParams[0] as number;
     const maPeriod = indicator.calcParams[1] as number;
+    if (!isPositiveInteger(rsiPeriod) || !isPositiveInteger(maPeriod)) {
+      return dataList.map(() => ({ rsi: null, rsi_ma: null }));
+    }
     const closes = dataList.map((d) => d.close);
 
     const rsiValues = TA.rsi(closes, rsiPeriod);

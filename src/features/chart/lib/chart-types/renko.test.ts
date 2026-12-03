@@ -111,4 +111,8 @@ describe("transformRenkoBars", () => {
       transformRenkoBars([candle(1, 100), candle(0, 101)], config, period),
     ).toThrow(/strictly ascending/);
   });
+
+  it("guards against pathological single-bar brick explosions", () => {
+    expect(() => transform([100, 1101])).toThrow(/increase the box size/);
+  });
 });

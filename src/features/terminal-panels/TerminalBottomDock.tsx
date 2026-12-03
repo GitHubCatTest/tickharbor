@@ -37,7 +37,11 @@ function PaperTradingTab() {
 
   return (
     <Suspense fallback={<PanelLoading label="Loading paper trading…" />}>
-      <PaperTradingPanel symbol={symbol} currentPrice={last ?? undefined} />
+      <PaperTradingPanel
+        symbol={symbol}
+        symbolInfo={state.symbol ?? null}
+        currentPrice={state.replay.isReplaying ? undefined : (last ?? undefined)}
+      />
     </Suspense>
   )
 }

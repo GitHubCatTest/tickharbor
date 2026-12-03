@@ -120,6 +120,60 @@ export class DatafeedRegistry implements Datafeed {
     return (id && this.byId.get(id)) || this.sources[0];
   }
 
+  private async findExactSymbolInSource(
+    source: DataSource,
+    ticker: string,
+    signal?: AbortSignal,
+  ): Promise<PartialSymbolInfo | undefined> {
+    try {
+      const universe = await source.listFilteredSymbols("", signal);
+      const match = universe.find((entry) => entry.ticker === ticker);
+      if (!match || signal?.aborted) return undefined;
+      return {
+        ...match,
+        source: source.id,
+        exchange: match.exchange ?? source.label,
+      };
+    } catch {
+      // Metadata enrichment is advisory. A source that is offline must not
+      // borrow same-ticker metadata from another venue or break data loading.
+      return undefined;
+    }
+  }
+
+  /**
+   * Resolve a reduced URL/storage symbol against venue universes without
+   * changing its market identity. When a known source tag is present only
+   * that source is consulted: same-ticker instruments on different venues
+   * commonly have different tick sizes, and borrowing one would misformat
+   * (or worse, misvalidate orders for) the market actually being routed.
+   */
+  async resolveSymbol(
+    symbol: PartialSymbolInfo,
+    signal?: AbortSignal,
+  ): Promise<PartialSymbolInfo | undefined> {
+    const ticker = typeof symbol.ticker === "string" ? symbol.ticker.trim() : "";
+    if (!ticker || signal?.aborted) return undefined;
+
+    const preferred = typeof symbol.source === "string" ? symbol.source.trim() : "";
+    if (preferred) {
+      const preferredSource =
+        this.byId.get(preferred) ??
+        this.sources.find((source) => source.id.toLowerCase() === preferred.toLowerCase());
+      if (preferredSource) {
+        return this.findExactSymbolInSource(preferredSource, ticker, signal);
+      }
+    }
+
+    // Source-less legacy symbols keep the historical priority-order lookup.
+    for (const source of this.sources) {
+      const match = await this.findExactSymbolInSource(source, ticker, signal);
+      if (match) return match;
+      if (signal?.aborted) return undefined;
+    }
+    return undefined;
+  }
+
   async searchSymbols(
     search: string,
     signal?: AbortSignal,

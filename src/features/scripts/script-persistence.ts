@@ -5,6 +5,19 @@ export const MAX_SCRIPT_DRAFT_CHARS = 50_000;
 export const MAX_SCRIPT_NAME_CHARS = 120;
 export const MAX_SCRIPT_PARAMS_CHARS = 240;
 
+/**
+ * Minimal storage abstraction (same shape backup.ts uses) so persistence
+ * helpers can be tested against an in-memory store instead of localStorage.
+ */
+export interface ScriptKeyValueStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+/** Key prefix mirrored from use-persistent-state / backup storage. */
+export const SCRIPT_STORAGE_PREFIX = "tickharbor:chart:";
+
 export interface ScriptEditorDraft {
   code: string;
   scriptName: string;
@@ -29,11 +42,33 @@ export function normalizeScriptEditorDraft(input: unknown): ScriptEditorDraft | 
   return { code, scriptName, params, placement };
 }
 
-export function loadScriptEditorDraft(): ScriptEditorDraft | null {
-  return normalizeScriptEditorDraft(loadPersisted<unknown>(SCRIPT_EDITOR_STORAGE_KEY, null));
+function readStorageJson(key: string, storage?: ScriptKeyValueStorage): unknown {
+  if (!storage) return loadPersisted<unknown>(key, null);
+  try {
+    const raw = storage.getItem(SCRIPT_STORAGE_PREFIX + key);
+    return raw == null ? null : (JSON.parse(raw) as unknown);
+  } catch {
+    return null;
+  }
 }
 
-export function saveScriptEditorDraft(draft: ScriptEditorDraft): void {
+function writeStorageJson(key: string, value: unknown, storage?: ScriptKeyValueStorage): void {
+  if (!storage) {
+    savePersisted(key, value);
+    return;
+  }
+  try {
+    storage.setItem(SCRIPT_STORAGE_PREFIX + key, JSON.stringify(value));
+  } catch {
+    /* storage unavailable / quota */
+  }
+}
+
+export function loadScriptEditorDraft(storage?: ScriptKeyValueStorage): ScriptEditorDraft | null {
+  return normalizeScriptEditorDraft(readStorageJson(SCRIPT_EDITOR_STORAGE_KEY, storage));
+}
+
+export function saveScriptEditorDraft(draft: ScriptEditorDraft, storage?: ScriptKeyValueStorage): void {
   const normalized = normalizeScriptEditorDraft(draft);
-  if (normalized) savePersisted(SCRIPT_EDITOR_STORAGE_KEY, normalized);
+  if (normalized) writeStorageJson(SCRIPT_EDITOR_STORAGE_KEY, normalized, storage);
 }

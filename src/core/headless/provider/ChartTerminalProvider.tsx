@@ -20,6 +20,8 @@ import {
 import { DEFAULT_PERIODS, type TerminalPeriod } from "../data/periods";
 import { registerExtensions, ensureAlertLineRegistered } from "../extensions";
 import { getOverlaysScoped } from "../utils/overlays";
+import { shouldSuppressTerminalShortcut } from "../utils/keyboard";
+import { validPricePrecision } from "../utils/pricePrecision";
 import {
   registerOverlay,
   type KLineData,
@@ -28,6 +30,7 @@ import {
 import { resolveStorage, type ResolvedStorage, type StorageOptions } from "../storage";
 import { createUndoRedoStore } from "./undoRedoStore";
 import { createSharedState } from "./sharedState";
+import { useCompareRuntime } from "./useCompareRuntime";
 import {
   DRAWING_GROUP_ID,
   readDrawingOverlays,
@@ -80,25 +83,43 @@ export function reducer(
       return { ...state, chart: action.chart, collapsedPanes: {} };
     case "SET_SYMBOL":
       return { ...state, symbol: action.symbol };
-    case "ENSURE_PRICE_PRECISION":
-      // Auto-detected from loaded bars (see detectPricePrecision). Guards:
-      // an explicit pricePrecision always wins; without a symbol there is
-      // nothing to fill; a STALE init resolving after a symbol switch must not
-      // stamp the old symbol's precision onto the new one (the loader's gen
-      // counter only bumps once the new symbol's init starts, so the ticker
-      // check is the only guard in that window). Same-reference return lets
-      // React bail out of the re-render, keeping repeat dispatches free.
-      if (
-        state.symbol == null ||
-        state.symbol.ticker !== action.ticker ||
-        state.symbol.pricePrecision !== undefined
-      ) {
+    case "ENSURE_PRICE_PRECISION": {
+      // Display precision is resolved in a strict chain by the data loader:
+      // venue tick/precision metadata first, a valid explicit precision next,
+      // heuristic movement detection last. Guards: without a symbol there is
+      // nothing to fill; a stale init resolving after a symbol switch must not
+      // stamp the old market's precision onto the new one; and when source is
+      // known the same ticker on another venue is a different instrument.
+      if (state.symbol == null || state.symbol.ticker !== action.ticker) {
         return state;
       }
+      if (action.source !== undefined) {
+        const currentSource =
+          typeof state.symbol.source === "string"
+            ? state.symbol.source.trim().toLowerCase()
+            : "";
+        const actionSource = action.source.trim().toLowerCase();
+        if (currentSource !== actionSource) return state;
+      }
+
+      const nextPrecision = validPricePrecision(action.pricePrecision);
+      if (nextPrecision === undefined) return state;
+      const currentPrecision = validPricePrecision(state.symbol.pricePrecision);
+
+      if (action.authority === "venue") {
+        // Venue metadata is stronger than either an explicit hint or a prior
+        // heuristic fill. The same-reference bailout keeps repeat reloads free.
+        if (currentPrecision === nextPrecision) return state;
+      } else if (currentPrecision !== undefined) {
+        // Heuristic/legacy ENSURE only fills a missing or invalid precision.
+        return state;
+      }
+
       return {
         ...state,
-        symbol: { ...state.symbol, pricePrecision: action.pricePrecision },
+        symbol: { ...state.symbol, pricePrecision: nextPrecision },
       };
+    }
     case "SET_PERIOD":
       return { ...state, period: action.period };
     case "SET_THEME":
@@ -147,6 +168,35 @@ export function reducer(
         ...state,
         alertNotifications: appendAlertNotification(state.alertNotifications, action.entry),
       };
+    case "REMOVE_ALERT_NOTIFICATION": {
+      if (!state.alertNotifications.some((entry) => entry.id === action.id)) return state;
+      return {
+        ...state,
+        alertNotifications: state.alertNotifications.filter((entry) => entry.id !== action.id),
+      };
+    }
+    case "SET_ALERT_NOTIFICATION_READ": {
+      let found = false;
+      const alertNotifications = state.alertNotifications.map((entry) => {
+        if (entry.id !== action.id) return entry;
+        found = true;
+        if (entry.readAt === action.readAt) return entry;
+        const next = { ...entry };
+        if (action.readAt === undefined) delete next.readAt;
+        else next.readAt = action.readAt;
+        return next;
+      });
+      return found ? { ...state, alertNotifications } : state;
+    }
+    case "MARK_ALL_ALERT_NOTIFICATIONS_READ": {
+      if (state.alertNotifications.every((entry) => entry.readAt !== undefined)) return state;
+      return {
+        ...state,
+        alertNotifications: state.alertNotifications.map((entry) =>
+          entry.readAt === undefined ? { ...entry, readAt: action.readAt } : entry,
+        ),
+      };
+    }
     case "CLEAR_ALERT_NOTIFICATIONS":
       return state.alertNotifications.length === 0
         ? state
@@ -290,6 +340,7 @@ export function KlinechartsUIProvider({
   registerExtensions: shouldRegister = true,
   overlays: extraOverlays,
   storage: storageOptions,
+  keyboardShortcutFilter,
   children,
   onStateChange,
   onSymbolChange,
@@ -416,6 +467,7 @@ export function KlinechartsUIProvider({
             condition: a.condition,
             frequency: a.frequency,
             target: a.target,
+            comparison: a.comparison,
             channel: a.channel,
             evaluation: a.evaluation,
             expiresAt: a.expiresAt,
@@ -482,6 +534,13 @@ export function KlinechartsUIProvider({
   );
 
   const fullscreenContainerRef = useRef<HTMLElement | null>(null);
+  // Hosts such as the multi-chart workspace re-pass this predicate whenever
+  // focus moves between cells. Keep it in a ref so focus changes do not churn
+  // the provider-owned window listener below.
+  const keyboardShortcutFilterRef = useRef(keyboardShortcutFilter);
+  useEffect(() => {
+    keyboardShortcutFilterRef.current = keyboardShortcutFilter;
+  }, [keyboardShortcutFilter]);
   const undoRedoListenerRef = useRef<import("./types").UndoRedoListener | null>(null);
   const undoRedoInstancesRef = useRef<import("./types").UndoRedoInstance[]>([]);
   // Shared undo/redo history (see createUndoRedoStore). One store per provider
@@ -565,6 +624,16 @@ export function KlinechartsUIProvider({
   // SET_CHART registered from a hook). Mutating a ref during render is not
   // allowed by React 19, so we defer to a commit-phase effect.
   const stateRef = useRef(state);
+
+  // One provider-owned compare runtime for every useCompare facade. It owns the
+  // datafeed subscriptions/indicator instances and the durable declarative
+  // snapshot; hook consumers only read the shared store and invoke these actions.
+  const compareRuntime = useCompareRuntime({
+    state,
+    stateRef,
+    datafeed,
+    storage: resolvedStorage,
+  });
 
   // Keep latest callbacks in a ref so enhancedDispatch closure never goes stale.
   const callbacksRef = useRef({
@@ -894,6 +963,7 @@ export function KlinechartsUIProvider({
     // close baseline only works for price targets). Seeded lazily — first
     // observation of those series never fires.
     const prevValueByAlert = new Map<string, number>();
+    const prevComparisonByAlert = new Map<string, number>();
 
     const interval = setInterval(() => {
       const dataList = chart.getDataList();
@@ -953,9 +1023,14 @@ export function KlinechartsUIProvider({
       const ticker = stateRef.current.symbol?.ticker ?? null;
       const precision = stateRef.current.symbol?.pricePrecision ?? 2;
       for (const alert of alerts) {
+        // Baselines belong to one exact observed/compared series pair. Editing
+        // an alert to watch a different figure or comparison must not reuse a
+        // stale numeric baseline merely because the alert id stayed the same.
+        const baselineKey = `${alert.id}:${JSON.stringify([alert.target ?? { type: "price" }, alert.comparison ?? null])}`;
         const evaluation = evaluateAlert(alert, {
           bars: dataList,
-          previousValue: prevValueByAlert.get(alert.id) ?? null,
+          previousValue: prevValueByAlert.get(baselineKey) ?? null,
+          previousComparisonValue: prevComparisonByAlert.get(baselineKey) ?? null,
           period: stateRef.current.period,
           now: triggeredAt,
           readIndicatorValue,
@@ -967,7 +1042,14 @@ export function KlinechartsUIProvider({
           // observation is compared with the latest inactive-period value
           // instead of a stale baseline that could fire immediately for a
           // crossing nobody observed.
-          prevValueByAlert.set(alert.id, evaluation.value);
+          prevValueByAlert.set(baselineKey, evaluation.value);
+        }
+        if (
+          evaluation.comparison !== undefined &&
+          evaluation.comparison !== null &&
+          Number.isFinite(evaluation.comparison)
+        ) {
+          prevComparisonByAlert.set(baselineKey, evaluation.comparison);
         }
         const evaluationTrigger = evaluation.trigger;
         if (!evaluationTrigger || isDuplicateAlertTrigger(alert, evaluationTrigger)) continue;
@@ -982,6 +1064,7 @@ export function KlinechartsUIProvider({
               time: evaluationTrigger.barTimestamp ?? evaluationTrigger.timestamp,
               value: evaluationTrigger.value,
               figure: alert.target?.type === "indicator" ? evaluationTrigger.value : null,
+              comparison: evaluation.comparison ?? null,
               precision,
             })
           : undefined;
@@ -1122,6 +1205,7 @@ export function KlinechartsUIProvider({
         symbol: current.symbol?.ticker ?? "",
         period: current.period?.label ?? "",
         indicatorAxes: current.indicatorAxes,
+        compareSeries: compareRuntime.getCompareSeriesSnapshot(),
       });
     };
 
@@ -1213,6 +1297,9 @@ export function KlinechartsUIProvider({
   // ownership guard ever slipped.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (keyboardShortcutFilterRef.current && !keyboardShortcutFilterRef.current(e)) {
+        return;
+      }
       const owner = undoRedoInstancesRef.current[0];
       if (!owner) return;
 
@@ -1220,21 +1307,29 @@ export function KlinechartsUIProvider({
 
       // Don't hijack native text undo/redo: typing in a symbol search, layout
       // rename, indicator params or the script editor must keep the browser's
-      // own Ctrl+Z/Ctrl+Y instead of removing drawings from the chart.
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable)
-      ) {
-        return;
+      // own Ctrl+Z/Ctrl+Y instead of removing drawings from the chart. Routed
+      // workspace providers additionally honor menu/dialog suppression so an
+      // inactive-looking overlay cannot be manipulated behind the user's back;
+      // standalone providers keep the original editable-only behavior.
+      if (keyboardShortcutFilterRef.current) {
+        if (shouldSuppressTerminalShortcut(e)) return;
+      } else {
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
       }
 
-      if (e.key === "z" && !e.shiftKey) {
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) {
         e.preventDefault();
         owner.undo();
-      } else if (e.key === "y" || (e.key === "z" && e.shiftKey)) {
+      } else if (key === "y" || (key === "z" && e.shiftKey)) {
         e.preventDefault();
         owner.redo();
       }
@@ -1287,6 +1382,14 @@ export function KlinechartsUIProvider({
       refreshDrawingOverlays,
       layoutStore,
       layoutAutoSaveStore,
+      compareStore: compareRuntime.compareStore,
+      addCompareSymbol: compareRuntime.addCompareSymbol,
+      removeCompareSymbol: compareRuntime.removeCompareSymbol,
+      toggleCompareSymbol: compareRuntime.toggleCompareSymbol,
+      moveCompareSymbol: compareRuntime.moveCompareSymbol,
+      clearCompareSeries: compareRuntime.clearCompareSeries,
+      replaceCompareSeries: compareRuntime.replaceCompareSeries,
+      getCompareSeriesSnapshot: compareRuntime.getCompareSeriesSnapshot,
       watchlistStore,
       subscribeWatchlist,
       unsubscribeWatchlist,

@@ -324,6 +324,119 @@ describe("runBacktest", () => {
     expect(open.finalEquity).toBeCloseTo(11_000, 8);
   });
 
+  it("computes advanced analytics for a mixed win/loss run", () => {
+    const candles = [
+      candle(0, 100, 100),
+      candle(1, 100, 98),
+      candle(2, 95, 97),
+      candle(3, 100, 104),
+      candle(4, 110, 110),
+      candle(5, 110, 110),
+    ];
+    const result = runBacktest(
+      candles,
+      scriptedStrategy({ 0: "long", 1: "flat", 2: "long", 3: "flat" }),
+      {
+        initialCash: 10_000,
+        feeRate: 0,
+        positionSizing: { type: "percent-of-equity", fraction: 1 },
+      },
+    );
+    const { metrics } = result;
+
+    // Risk-adjusted ratios are finite and positive for this profitable series.
+    expect(metrics.sharpeRatio).not.toBeNull();
+    expect(metrics.sharpeRatio!).toBeGreaterThan(0);
+    expect(Number.isFinite(metrics.sharpeRatio)).toBe(true);
+    expect(metrics.sortinoRatio).not.toBeNull();
+    expect(metrics.cagrPct).not.toBeNull();
+    expect(metrics.cagrPct!).toBeGreaterThan(0);
+    expect(metrics.calmarRatio).not.toBeNull();
+    expect(metrics.calmarRatio!).toBeGreaterThan(0);
+
+    // Buy-and-hold reference and trade statistics.
+    expect(metrics.buyHoldReturnPct).toBeCloseTo(10, 8);
+    expect(metrics.averageTradeReturnPct).toBeCloseTo(2.5, 8);
+    expect(metrics.largestWin).toBeCloseTo(950, 8);
+    expect(metrics.largestLoss).toBeCloseTo(-500, 8);
+    expect(metrics.averageBarsHeld).toBeCloseTo(1, 8);
+    expect(metrics.maxConsecutiveWins).toBe(1);
+    expect(metrics.maxConsecutiveLosses).toBe(1);
+
+    // Time-weighted exposure: exposed during two of five one-minute intervals.
+    expect(metrics.timeInMarketPct).toBeCloseTo(40, 8);
+    // Bar-count exposure stays unchanged for backwards compatibility.
+    expect(metrics.exposure).toBeCloseTo(2 / 6, 8);
+
+    // Equity is underwater for bars 1..3 after the initial peak.
+    expect(metrics.longestDrawdownBars).toBe(3);
+    expect(metrics.longestDrawdownMs).toBe(180_000);
+
+    // Side breakdowns: all trades were long.
+    expect(metrics.long).toMatchObject({
+      trades: 2,
+      winningTrades: 1,
+      losingTrades: 1,
+      winRate: 50,
+      netPnl: 450,
+    });
+    expect(metrics.long.profitFactor).toBeCloseTo(1.9, 8);
+    expect(metrics.short).toMatchObject({ trades: 0, winRate: 0, netPnl: 0, profitFactor: 0 });
+
+    // Minute-based epoch timestamps land inside a single UTC month.
+    expect(result.monthlyReturns).toHaveLength(1);
+    expect(result.monthlyReturns[0]).toMatchObject({ year: 1970, month: 1 });
+    expect(result.monthlyReturns[0].returnPct).toBeCloseTo(4.5, 8);
+  });
+
+  it("reports null risk ratios for degenerate flat runs", () => {
+    const candles = [candle(0, 100, 100), candle(1, 100, 100), candle(2, 100, 100)];
+    const result = runBacktest(candles, scriptedStrategy({}), { feeRate: 0 });
+    expect(result.metrics.sharpeRatio).toBeNull();
+    expect(result.metrics.sortinoRatio).toBeNull();
+    // Zero growth with zero drawdown is undefined rather than infinite.
+    expect(result.metrics.calmarRatio).toBeNull();
+    expect(result.metrics.cagrPct).toBeCloseTo(0, 8);
+    expect(result.metrics.largestWin).toBeNull();
+    expect(result.metrics.largestLoss).toBeNull();
+    expect(result.metrics.timeInMarketPct).toBe(0);
+    expect(result.metrics.longestDrawdownBars).toBe(0);
+    expect(result.metrics.maxConsecutiveWins).toBe(0);
+    expect(result.metrics.buyHoldReturnPct).toBe(0);
+  });
+
+  it("splits long and short breakdowns for two-sided strategies", () => {
+    const candles = [
+      candle(0, 100, 100),
+      candle(1, 100, 105),
+      candle(2, 105, 108),
+      candle(3, 110, 100),
+      candle(4, 100, 95),
+      candle(5, 90, 90),
+    ];
+    const result = runBacktest(
+      candles,
+      scriptedStrategy({ 0: "long", 2: "short", 4: "flat" }),
+      {
+        initialCash: 10_000,
+        feeRate: 0,
+        positionSizing: { type: "percent-of-equity", fraction: 1 },
+      },
+    );
+    expect(result.metrics.long.trades).toBe(1);
+    expect(result.metrics.short.trades).toBe(1);
+    // Long: signal at 0 executes at index-1 open 100, reversal signal at 2
+    // executes at index-3 open 110 -> +1000 on 100 units.
+    expect(result.metrics.long.netPnl).toBeCloseTo(1_000, 8);
+    // Short: enters at the same index-3 open 110 with compounded equity,
+    // flat signal at 4 executes at index-5 open 90 -> +2000 on 100 units.
+    expect(result.metrics.short.netPnl).toBeCloseTo(2_000, 8);
+    expect(result.metrics.short.winRate).toBe(100);
+    expect(result.metrics.short.profitFactor).toBe(Number.POSITIVE_INFINITY);
+    expect(result.metrics.maxConsecutiveWins).toBe(2);
+    expect(result.metrics.maxConsecutiveLosses).toBe(0);
+  });
+
   it("rejects malformed candles and invalid configuration", () => {
     expect(() =>
       runBacktest(

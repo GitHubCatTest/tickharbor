@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useOrderLines } from "@/core/headless";
+import { useKlinechartsUI, useOrderLines, validPricePrecision } from "@/core/headless";
 import { useChartT } from "@/features/chart/hooks/use-chart-t";
 import { Trash2, Plus } from "lucide-react";
 import {
@@ -28,7 +28,9 @@ interface Line {
 
 export function OrderLinesDialog({ open, onOpenChange, initialPrice }: OrderLinesDialogProps) {
   const { t } = useChartT();
+  const { state } = useKlinechartsUI();
   const { createOrderLine, removeOrderLine, removeAllOrderLines } = useOrderLines();
+  const pricePrecision = validPricePrecision(state.symbol?.pricePrecision) ?? 2;
   const [lines, setLines] = useState<Line[]>([]);
   const [price, setPrice] = useState("");
   const [side, setSide] = useState<"long" | "short">("long");
@@ -45,7 +47,7 @@ export function OrderLinesDialog({ open, onOpenChange, initialPrice }: OrderLine
       price: p,
       draggable: true,
       color: side === "long" ? "#26a69a" : "#ef5350",
-      text: `${side === "long" ? t("common.long") : t("common.short")} @ ${formatPrice(p)}`,
+      text: `${side === "long" ? t("common.long") : t("common.short")} @ ${formatPrice(p, pricePrecision)}`,
       line: { width: 2, style: "solid" },
       onPriceChange: (np) =>
         setLines((ls) => ls.map((l) => (l.id === id ? { ...l, price: np } : l))),
@@ -121,7 +123,7 @@ export function OrderLinesDialog({ open, onOpenChange, initialPrice }: OrderLine
                       l.side === "long" ? "text-bull" : "text-bear",
                     )}
                   >
-                    {l.side === "long" ? t("common.long") : t("common.short")} @ {formatPrice(l.price)}
+                    {l.side === "long" ? t("common.long") : t("common.short")} @ {formatPrice(l.price, pricePrecision)}
                   </span>
                   <Button variant="ghost" size="icon-sm" onClick={() => remove(l.id)}>
                     <Trash2 className="size-3.5" />

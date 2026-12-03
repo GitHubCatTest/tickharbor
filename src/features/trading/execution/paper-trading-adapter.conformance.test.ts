@@ -413,6 +413,113 @@ describe("paper bracket mapping and lifecycle", () => {
     expect(orders.find((order) => order.id === takeProfit!.id)?.status).toBe("cancelled");
   });
 
+  it("accepts a resting limit-entry bracket and activates reduce-only OCO children only after the parent fills", async () => {
+    const { adapter } = makeHarness();
+    const { plan, issues } = buildPaperBracketOrderPlan({
+      symbol: "BTCUSDT",
+      direction: "long",
+      quantity: 1,
+      entryPrice: 95,
+      entryType: "limit",
+      stopLoss: 90,
+      takeProfit: 105,
+      ocoGroupId: "limit-entry-bracket",
+    });
+    expect(issues).toEqual([]);
+    const result = await submitPaperBracketOrderPlan(adapter, plan!, {
+      markPrice: 100,
+      source: "conformance",
+    });
+
+    expect(result.complete).toBe(true);
+    expect(result.entry).toMatchObject({ type: "limit", status: "open", limitPrice: 95 });
+    expect(result.childOrders).toHaveLength(2);
+    expect(result.childOrders.every((order) =>
+      order.status === "open" &&
+      order.parentOrderId === result.entry.id &&
+      order.workingAt == null &&
+      order.reduceOnly === true,
+    )).toBe(true);
+    expect(adapter.getAccountSnapshot().positions).toEqual([]);
+
+    const entryFills = await adapter.processMarketPrice("BTCUSDT", 95);
+    expect(entryFills.map((order) => order.id)).toEqual([result.entry.id]);
+    const activatedChildren = adapter
+      .listOrders("BTCUSDT")
+      .filter((order) => order.parentOrderId === result.entry.id);
+    expect(activatedChildren.every((order) => order.status === "open" && order.workingAt != null)).toBe(true);
+    expect(adapter.listPositions()).toHaveLength(1);
+
+    const exitFills = await adapter.processMarketPrice("BTCUSDT", 105);
+    expect(exitFills.map((order) => order.type)).toEqual(["take-profit-market"]);
+    const orders = adapter.listOrders("BTCUSDT");
+    expect(orders.find((order) => order.type === "take-profit-market")?.status).toBe("filled");
+    expect(orders.find((order) => order.type === "stop-market")?.status).toBe("cancelled");
+    expect(adapter.getAccountSnapshot().positions).toEqual([]);
+  });
+
+  it("cancelling a resting limit-entry parent cascades to its inactive bracket children", async () => {
+    const { adapter } = makeHarness();
+    const { plan } = buildPaperBracketOrderPlan({
+      symbol: "BTCUSDT",
+      direction: "short",
+      quantity: 1,
+      entryPrice: 105,
+      entryType: "limit",
+      stopLoss: 110,
+      takeProfit: 95,
+      ocoGroupId: "cancel-limit-bracket",
+    });
+    const result = await submitPaperBracketOrderPlan(adapter, plan!, { markPrice: 100 });
+    expect(result.entry.status).toBe("open");
+    expect(result.childOrders).toHaveLength(2);
+
+    await adapter.cancelOrder(result.entry.id, { source: "conformance" });
+    const orders = adapter.listOrders("BTCUSDT");
+    expect(orders.find((order) => order.id === result.entry.id)?.status).toBe("cancelled");
+    expect(result.childOrders.every((child) =>
+      orders.find((order) => order.id === child.id)?.status === "cancelled",
+    )).toBe(true);
+    expect(adapter.listPositions()).toEqual([]);
+  });
+
+  it("compensates a resting limit parent when protective child validation fails", async () => {
+    const { adapter } = makeHarness({ initialCash: 105 });
+    const { plan, issues } = buildPaperBracketOrderPlan({
+      symbol: "BTCUSDT",
+      direction: "short",
+      quantity: 1,
+      entryPrice: 105,
+      entryType: "limit",
+      stopLoss: 250,
+      takeProfit: 95,
+      ocoGroupId: "unfunded-exit-bracket",
+    });
+    expect(issues).toEqual([]);
+
+    await expect(
+      submitPaperBracketOrderPlan(adapter, plan!, { markPrice: 100 }),
+    ).rejects.toBeInstanceOf(PaperTradingError);
+    const snapshot = adapter.getAccountSnapshot();
+    expect(snapshot.openOrdersCount).toBe(0);
+    expect(snapshot.positions).toEqual([]);
+    const orders = adapter.listOrders("BTCUSDT");
+    expect(orders.find((order) => order.type === "limit")?.status).toBe("cancelled");
+    expect(orders.some((order) => order.status === "open")).toBe(false);
+  });
+
+  it("exposes adapter trade history without revealing mutable engine records", async () => {
+    const { adapter, engine } = makeHarness();
+    const order = await adapter.submitOrder(
+      { type: "market", symbol: "BTCUSDT", side: "buy", quantity: 1 },
+      { markPrice: 100 },
+    );
+    const trades = adapter.listTrades("btcusdt");
+    expect(trades).toHaveLength(1);
+    expect(trades[0]).toMatchObject({ orderId: order.id, symbol: "BTCUSDT", price: 100 });
+    expect(trades[0]).not.toBe(engine.getTrades()[0]);
+  });
+
   it("persists bracket state in the existing engine format across adapter instances", async () => {
     const harness = makeHarness();
     const { plan } = buildPaperBracketOrderPlan({

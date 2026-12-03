@@ -105,10 +105,13 @@ export function ChartInteractionProvider({ children }: { children: ReactNode }) 
       if (!chart) return;
       const overlay = chart.getOverlays?.({ id: overlayId })?.[0];
       if (!overlay) return;
-      chart.overrideOverlay({ id: overlayId, lock: !overlay.lock });
+      // Routed through the drawing hook so the flip is recorded as an
+      // undoable flag patch with exact before/after captures — a direct
+      // override would silently bypass undo/redo history.
+      drawingTools.setDrawingLocked(overlayId, !overlay.lock);
       closeContextMenu();
     },
-    [state.chart, closeContextMenu],
+    [state.chart, closeContextMenu, drawingTools.setDrawingLocked],
   );
 
   const openIndicatorEdit = useCallback(

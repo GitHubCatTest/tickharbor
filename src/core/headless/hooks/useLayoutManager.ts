@@ -6,6 +6,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useKlinechartsUI, useKlinechartsUIDispatch } from "../provider/ChartTerminalContext";
+import { isChartTypeRendererIndicator } from "../data/candle-types";
+import { isCompareIndicatorName } from "../utils/compareSeries";
+import {
+  compareSeriesSnapshotMatches,
+  normalizeCompareSeriesSnapshot,
+} from "../utils/compareState";
 // Storage backend, serialization and the layout types live in the provider
 // layer: the saved-layout list and the auto-save sweep are provider-owned
 // (one storage key per chart — not one per hook instance), so the hook is a
@@ -113,8 +119,13 @@ export interface UseLayoutManagerReturn {
  */
 export function useLayoutManager(): UseLayoutManagerReturn {
   const { state, dispatch } = useKlinechartsUI();
-  const { storage, layoutStore, layoutAutoSaveStore } =
-    useKlinechartsUIDispatch();
+  const {
+    storage,
+    layoutStore,
+    layoutAutoSaveStore,
+    replaceCompareSeries,
+    getCompareSeriesSnapshot,
+  } = useKlinechartsUIDispatch();
 
   // --- Storage backend ------------------------------------------------------
   // Adapter-backed when storage is configured; legacy raw localStorage
@@ -250,8 +261,15 @@ export function useLayoutManager(): UseLayoutManagerReturn {
         symbol: state.symbol?.ticker ?? "",
         period: state.period?.label ?? "",
         indicatorAxes: state.indicatorAxes,
+        compareSeries: getCompareSeriesSnapshot(),
       }),
-    [state.chart, state.symbol, state.period, state.indicatorAxes],
+    [
+      state.chart,
+      state.symbol,
+      state.period,
+      state.indicatorAxes,
+      getCompareSeriesSnapshot,
+    ],
   );
 
   const saveLayout = useCallback(
@@ -308,6 +326,13 @@ export function useLayoutManager(): UseLayoutManagerReturn {
       // (flat Indicator[]). The previous code relied on `getIndicatorByPaneId`,
       // which is not a public klinecharts method, so the clear step never ran.
       for (const indicator of chart.getIndicators()) {
+        // The chart-type painter is internal display plumbing owned by the
+        // candle-type hook. Keeping it in place preserves z-order and lets that
+        // hook decide whether it is visible for the active chart type.
+        if (isChartTypeRendererIndicator(indicator)) continue;
+        // Compare overlays belong to useCompare — wiping them here would
+        // strand the hook's series state (listed but undrawn zombies).
+        if (isCompareIndicatorName(indicator.name)) continue;
         chart.removeIndicator({ id: indicator.id });
       }
 
@@ -319,6 +344,12 @@ export function useLayoutManager(): UseLayoutManagerReturn {
 
       if (chartState.indicators) {
         for (const ind of chartState.indicators) {
+          // Imported layouts are untrusted input as well: never instantiate a
+          // second copy of the chart feature's internal renderer.
+          if (isChartTypeRendererIndicator(ind)) continue;
+          // Never instantiate compare overlays from a layout either — only
+          // useCompare may own them (see layouts.ts serialization).
+          if (isCompareIndicatorName(ind.name)) continue;
           const isMain = ind.paneId === "candle_pane";
           // Use the canonical id convention so the restored indicators stay in
           // sync with useIndicators (removable, axis-trackable).
@@ -390,6 +421,21 @@ export function useLayoutManager(): UseLayoutManagerReturn {
         visibility: restoredVisibility,
       });
 
+      // Compare entries are declarative and context-bound. Restore them only
+      // when the layout was captured for the currently active symbol/period;
+      // a cross-symbol layout must never re-anchor comparisons onto the wrong
+      // main tape. Legacy layouts without the field leave existing comparisons
+      // untouched, while malformed snapshots are rejected wholesale.
+      if (chartState.compareSeries !== undefined) {
+        const compareSnapshot = normalizeCompareSeriesSnapshot(chartState.compareSeries);
+        if (
+          compareSnapshot &&
+          compareSeriesSnapshotMatches(compareSnapshot, state.symbol, state.period)
+        ) {
+          replaceCompareSeries(compareSnapshot.series);
+        }
+      }
+
       // Restore drawings
       if (chartState.drawings) {
         for (const drawing of chartState.drawings) {
@@ -422,13 +468,18 @@ export function useLayoutManager(): UseLayoutManagerReturn {
             ...(drawing.mode != null
               ? { mode: drawing.mode as OverlayMode }
               : {}),
+            // Persisted pane + stacking order. A paneId whose pane no longer
+            // exists (the indicator was removed since the layout was saved)
+            // is safe: klinecharts falls back to the candle pane.
+            ...(drawing.paneId != null ? { paneId: drawing.paneId } : {}),
+            ...(drawing.zLevel != null ? { zLevel: drawing.zLevel } : {}),
           });
         }
       }
 
       return true;
     },
-    [state.chart, dispatch, readEntry],
+    [state.chart, state.symbol, state.period, dispatch, readEntry, replaceCompareSeries],
   );
 
   const deleteLayout = useCallback(
