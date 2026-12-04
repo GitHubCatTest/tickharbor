@@ -437,7 +437,9 @@
       "ROC": {
         "params_1": "Chu kỳ",
         "params_2": "Chu kỳ MA"
-      }
+      },
+      "kc_period": "Chu kỳ Keltner",
+      "kc_multiplier": "Hệ số Keltner"
     },
     "paramOptions": {
       "VPVR": {
@@ -494,7 +496,9 @@
       "historical_volatility": "Độ biến động lịch sử",
       "vortex_indicator": "Chỉ báo Vortex",
       "mass_index": "Chỉ số Mass",
-      "envelope": "Đường bao"
+      "envelope": "Đường bao",
+      "chandelier_exit": "Chandelier Exit",
+      "squeeze_momentum": "Squeeze Momentum"
     },
     "descriptions": {
       "MA": "Moving Average — trung bình động giản đơn",
@@ -575,7 +579,9 @@
       "HistoricalVolatility": "Historical Volatility — độ biến động phần trăm theo năm của log return, mặc định 365 chu kỳ crypto/năm",
       "VortexIndicator": "Vortex Indicator — chuyển động dương và âm chuẩn hóa theo true range",
       "MassIndex": "Mass Index — tổng tỷ lệ EMA của mở rộng biên high-low",
-      "Envelope": "Envelope — nền SMA hoặc EMA với dải trên/dưới theo phần trăm cố định"
+      "Envelope": "Envelope — nền SMA hoặc EMA với dải trên/dưới theo phần trăm cố định",
+      "ChandelierExit": "Chandelier Exit — điểm dừng ATR treo từ đỉnh cao nhất và đáy thấp nhất",
+      "SqueezeMomentum": "Squeeze Momentum — trạng thái nén Bollinger/Keltner với momentum hồi quy tuyến tính"
     },
     "fallbackDesc": "{{name}} — chỉ báo kỹ thuật",
     "remove": "Gỡ chỉ báo",

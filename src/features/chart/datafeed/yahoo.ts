@@ -28,6 +28,7 @@ import {
 } from "./period-plan";
 import { notifyListeners, removeLatestListener } from "./ws";
 import { sharedYahooLiveHub, type YahooLiveTick } from "./yahoo-live";
+import { browseStaticUsSymbols, searchStaticUsSymbols } from "./us-static-symbols";
 
 const YAHOO = "https://query1.finance.yahoo.com";
 const DAY_MS = 86_400_000;
@@ -334,7 +335,11 @@ export class YahooFinanceDataSource implements DataSource {
 
   async listFilteredSymbols(search: string, signal?: AbortSignal): Promise<PartialSymbolInfo[]> {
     const query = search.trim();
-    if (!query) return POPULAR;
+    if (!query) {
+      const browse = await browseStaticUsSymbols(180);
+      const seen = new Set(POPULAR.map((item) => item.ticker));
+      return [...POPULAR, ...browse.filter((item) => !seen.has(item.ticker))];
+    }
     const url = yahooUrl("/v1/finance/search", {
       q: query,
       quotesCount: String(SEARCH_MATCHES),
@@ -346,13 +351,18 @@ export class YahooFinanceDataSource implements DataSource {
       item.ticker.toUpperCase().includes(query.toUpperCase()) ||
       String(item.name ?? "").toUpperCase().includes(query.toUpperCase()),
     );
+    const localMatches = await searchStaticUsSymbols(query, SEARCH_MATCHES);
+    const mergeLocal = (rows: PartialSymbolInfo[]) => {
+      const seen = new Set(rows.map((item) => item.ticker));
+      return [...rows, ...localMatches.filter((item) => !seen.has(item.ticker))].slice(0, SEARCH_MATCHES);
+    };
     try {
       const data = await this.fetchYahoo<unknown>(url, signal);
       const matches = mapYahooSearchQuotes(data);
-      return matches.length > 0 ? matches : fallback();
+      return matches.length > 0 ? mergeLocal(matches) : mergeLocal(fallback());
     } catch (error) {
       if (isAbortError(error)) throw error;
-      return fallback();
+      return mergeLocal(fallback());
     }
   }
 

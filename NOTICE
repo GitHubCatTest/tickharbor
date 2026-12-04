@@ -17,7 +17,11 @@ file is src/styles/vendor/shadcn-tailwind.css.
 This product includes adaptations of MIT-licensed code and implementation
 techniques from Wickline (https://github.com/keptaduona/wickline), in
 particular the Yahoo Finance browser websocket protobuf decoding and shared
-live-stream fan-out used by src/features/chart/datafeed/yahoo-live.ts.
+live-stream fan-out used by src/features/chart/datafeed/yahoo-live.ts, the
+compact US stock/ETF symbol metadata vendored under public/data/, and the
+selection of additional Yahoo predefined screener universes, and the
+Chandelier Exit / Squeeze Momentum indicator formulas ported in
+src/core/headless/indicators/chandelierExit.ts and squeezeMomentum.ts.
 
 TickHarbor is an original open-source trading terminal integration. It does not
 copy or redistribute proprietary TradingView application code, artwork, icons,

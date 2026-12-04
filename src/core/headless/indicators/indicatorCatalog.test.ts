@@ -36,6 +36,7 @@ const MAIN_NAMES = [
   "ATRTrailingStop",
   "ATRBands",
   "Envelope",
+  "ChandelierExit",
 ];
 const SUB_NAMES = [
   ...FIRST_SUB_NAMES,
@@ -63,6 +64,7 @@ const SUB_NAMES = [
   "HistoricalVolatility",
   "VortexIndicator",
   "MassIndex",
+  "SqueezeMomentum",
 ];
 const NEW_NAMES = [...MAIN_NAMES, ...SUB_NAMES];
 const BUILT_IN_NAMES = new Set([
@@ -142,6 +144,8 @@ describe("expanded indicator registration and catalog", () => {
       VortexIndicator: ["plusVi", "minusVi"],
       MassIndex: ["mass"],
       Envelope: ["upper", "middle", "lower"],
+      ChandelierExit: ["longStop", "shortStop"],
+      SqueezeMomentum: ["momentum", "squeeze"],
     };
     for (const [name, keys] of Object.entries(expectedFigures)) {
       expect(figureKeys(byName.get(name)!), `${name} figure keys`).toEqual(keys);

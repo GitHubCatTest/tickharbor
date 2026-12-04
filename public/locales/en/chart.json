@@ -437,7 +437,9 @@
       "ROC": {
         "params_1": "Period",
         "params_2": "MA period"
-      }
+      },
+      "kc_period": "Keltner period",
+      "kc_multiplier": "Keltner multiplier"
     },
     "paramOptions": {
       "VPVR": {
@@ -494,7 +496,9 @@
       "historical_volatility": "Historical Volatility",
       "vortex_indicator": "Vortex Indicator",
       "mass_index": "Mass Index",
-      "envelope": "Envelope"
+      "envelope": "Envelope",
+      "chandelier_exit": "Chandelier Exit",
+      "squeeze_momentum": "Squeeze Momentum"
     },
     "descriptions": {
       "MA": "Moving Average — simple moving average",
@@ -575,7 +579,9 @@
       "HistoricalVolatility": "Historical Volatility — annualized percent volatility of log returns, defaulting to 365 crypto periods/year",
       "VortexIndicator": "Vortex Indicator — positive and negative movement normalized by true range",
       "MassIndex": "Mass Index — summed EMA ratio of high-low range expansion",
-      "Envelope": "Envelope — SMA or EMA basis with fixed-percent upper and lower bands"
+      "Envelope": "Envelope — SMA or EMA basis with fixed-percent upper and lower bands",
+      "ChandelierExit": "Chandelier Exit — ATR stops hung from the highest high and lowest low",
+      "SqueezeMomentum": "Squeeze Momentum — Bollinger/Keltner compression state with linear-regression momentum"
     },
     "fallbackDesc": "{{name}} — technical indicator",
     "remove": "Remove indicator",

@@ -38,6 +38,7 @@ export const MAIN_INDICATORS: string[] = [
   "ATRTrailingStop",
   "ATRBands",
   "Envelope",
+  "ChandelierExit",
 ];
 
 export const SUB_INDICATORS: string[] = [
@@ -95,6 +96,7 @@ export const SUB_INDICATORS: string[] = [
   "HistoricalVolatility",
   "VortexIndicator",
   "MassIndex",
+  "SqueezeMomentum",
 ];
 
 export const INDICATOR_PARAMS: Record<string, IndicatorDefinition> = {
@@ -656,6 +658,24 @@ export const INDICATOR_PARAMS: Record<string, IndicatorDefinition> = {
       { label: "period", defaultValue: 20 },
       { label: "percent", defaultValue: 10 },
       { label: "ma_type", defaultValue: 0 },
+    ],
+  },
+  ChandelierExit: {
+    name: "ChandelierExit",
+    localeKey: "chandelier_exit",
+    params: [
+      { label: "period", defaultValue: 22 },
+      { label: "multiplier", defaultValue: 3 },
+    ],
+  },
+  SqueezeMomentum: {
+    name: "SqueezeMomentum",
+    localeKey: "squeeze_momentum",
+    params: [
+      { label: "period", defaultValue: 20 },
+      { label: "multiplier", defaultValue: 2 },
+      { label: "kc_period", defaultValue: 20 },
+      { label: "kc_multiplier", defaultValue: 1.5 },
     ],
   },
 };

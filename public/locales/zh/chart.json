@@ -437,7 +437,9 @@
       "ROC": {
         "params_1": "周期",
         "params_2": "MA 周期"
-      }
+      },
+      "kc_period": "肯特纳周期",
+      "kc_multiplier": "肯特纳倍数"
     },
     "paramOptions": {
       "VPVR": {
@@ -494,7 +496,9 @@
       "historical_volatility": "历史波动率",
       "vortex_indicator": "涡旋指标",
       "mass_index": "梅斯指数",
-      "envelope": "包络线"
+      "envelope": "包络线",
+      "chandelier_exit": "吊灯止损",
+      "squeeze_momentum": "挤压动量"
     },
     "descriptions": {
       "MA": "Moving Average — 简单移动平均线",
@@ -575,7 +579,9 @@
       "HistoricalVolatility": "Historical Volatility — 对数收益率的年化百分比波动率，默认每年 365 个加密市场周期",
       "VortexIndicator": "Vortex Indicator — 以真实波幅归一化的正向与负向运动",
       "MassIndex": "Mass Index — 高低价区间扩张的 EMA 比率求和",
-      "Envelope": "Envelope — 以 SMA 或 EMA 为中轨的固定百分比上下通道"
+      "Envelope": "Envelope — 以 SMA 或 EMA 为中轨的固定百分比上下通道",
+      "ChandelierExit": "吊灯止损 — 从最高高点和最低低点悬挂的 ATR 止损",
+      "SqueezeMomentum": "挤压动量 — 布林带/肯特纳通道压缩状态与线性回归动量"
     },
     "fallbackDesc": "{{name}} — 技术指标",
     "remove": "移除指标",

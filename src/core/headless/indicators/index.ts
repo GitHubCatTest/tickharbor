@@ -63,3 +63,5 @@ export {
   vortexIndicator,
 } from "./volatilityMeasures";
 export { envelope } from "./envelope";
+export { chandelierExit } from "./chandelierExit";
+export { squeezeMomentum } from "./squeezeMomentum";

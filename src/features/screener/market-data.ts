@@ -305,6 +305,16 @@ const YAHOO_SCREEN_COUNTS: ReadonlyArray<readonly [id: string, count: number]> =
   ["day_losers", 100],
   ["small_cap_gainers", 100],
   ["growth_technology_stocks", 50],
+  // Additional predefined equity/fund universes used by Wickline's MIT-licensed
+  // screener implementation. They materially widen coverage beyond movers:
+  // value, large-cap growth, aggressive small caps, short-interest candidates,
+  // mutual funds and portfolio-anchor funds.
+  ["undervalued_growth_stocks", 50],
+  ["undervalued_large_caps", 50],
+  ["aggressive_small_caps", 50],
+  ["most_shorted_stocks", 50],
+  ["portfolio_anchors", 50],
+  ["solid_large_growth_funds", 50],
   ["top_etfs_us", 50],
   ["top_performing_etfs", 50],
   ["bond_etfs", 50],

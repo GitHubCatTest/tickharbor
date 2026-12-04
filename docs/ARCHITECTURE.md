@@ -83,7 +83,7 @@ flowchart TD
 
 ### 1. Market-data adapters
 
-`src/features/chart/datafeed` defines the `DataSource` interface and concrete adapters for Binance, Bybit, OKX, Bitget, Kraken, Hyperliquid, Yahoo Finance delayed/best-effort data, and synthetic data.
+`src/features/chart/datafeed` defines the `DataSource` interface and concrete adapters for Binance, Bybit, OKX, Bitget, Kraken, Hyperliquid, Yahoo Finance delayed/best-effort data (REST history plus a shared browser websocket for live ticks where Yahoo provides them), lazily loaded static US stock/ETF symbol metadata, and synthetic data.
 
 A source is responsible for:
 
