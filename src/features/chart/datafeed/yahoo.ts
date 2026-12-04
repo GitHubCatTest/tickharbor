@@ -12,6 +12,7 @@ import {
   aggregateCandlesByBucket,
   alignedLookbackStartMs,
   bucketKey,
+  bucketStartMs,
   expandFromForBucket,
   expandToForBucket,
   filterCandleWindow,
@@ -26,6 +27,7 @@ import {
   type NativePeriodPlan,
 } from "./period-plan";
 import { notifyListeners, removeLatestListener } from "./ws";
+import { sharedYahooLiveHub, type YahooLiveTick } from "./yahoo-live";
 
 const YAHOO = "https://query1.finance.yahoo.com";
 const DAY_MS = 86_400_000;
@@ -125,6 +127,49 @@ const POPULAR: PartialSymbolInfo[] = [
 export const YAHOO_MACRO_TICKERS: readonly string[] = POPULAR.filter((item) =>
   item.assetType !== "EQUITY" && item.assetType !== "ETF",
 ).map((item) => item.ticker);
+
+/** Exact UTC target grid used to fold live Yahoo ticks into the active chart candle. */
+export function yahooTargetBucket(period: TerminalPeriod) {
+  const target = resolvePeriodTarget(period);
+  if (target.kind === "fixed") return fixedBucket(target.minutes);
+  if (target.kind === "week") return { kind: "calendar", unit: "week", step: target.step } as const;
+  if (target.kind === "month") return { kind: "calendar", unit: "month", step: target.step } as const;
+  return { kind: "calendar", unit: "year", step: target.step } as const;
+}
+
+/** Apply one live tick without inventing volume or overwriting the official candle's prior volume. */
+export function applyYahooTickToCandle(
+  latest: KLineData | undefined,
+  tick: YahooLiveTick,
+  bucket: ReturnType<typeof yahooTargetBucket>,
+): KLineData {
+  const timestamp = bucketStartMs(bucket, tick.timeMs);
+  if (latest && timestamp === latest.timestamp) {
+    return {
+      ...latest,
+      high: Math.max(latest.high, tick.price),
+      low: Math.min(latest.low, tick.price),
+      close: tick.price,
+    };
+  }
+  if (latest && timestamp < latest.timestamp) return latest;
+  return {
+    timestamp,
+    open: tick.price,
+    high: tick.price,
+    low: tick.price,
+    close: tick.price,
+  };
+}
+
+function acceptsYahooTick(period: TerminalPeriod, marketHours: number): boolean {
+  const target = resolvePeriodTarget(period);
+  const intraday = target.kind === "fixed" && target.minutes < 1440;
+  // 0 pre-market, 1 regular, 2 after-hours. Other values are overnight/unknown;
+  // unlike pre/post trades they have no matching free candle history, so they
+  // must not fabricate a chart candle disconnected from that history.
+  return intraday ? marketHours <= 2 : marketHours === 1;
+}
 
 const NATIVE_MINUTES = [1, 2, 5, 15, 30, 60, 90, 1440];
 
@@ -277,6 +322,8 @@ export class YahooFinanceDataSource implements DataSource {
     timer: ReturnType<typeof setInterval>;
     callbacks: Set<(data: KLineData) => void>;
     refCount: number;
+    latest?: KLineData;
+    liveUnsubscribe?: () => void;
   }>();
 
   private async fetchYahoo<T>(url: URL, signal?: AbortSignal): Promise<T> {
@@ -366,7 +413,10 @@ export class YahooFinanceDataSource implements DataSource {
         const now = Date.now();
         const bars = await this.getHistoryKLineData(symbol, period, 0, now + 60_000);
         const latest = bars[bars.length - 1];
-        if (latest) notifyListeners(callbacks, latest);
+        if (latest) {
+          state.latest = latest;
+          notifyListeners(callbacks, latest);
+        }
       } catch {
         // Delayed free data is best-effort; the next poll retries without
         // fabricating a tick or replacing the chart with synthetic data.
@@ -374,9 +424,17 @@ export class YahooFinanceDataSource implements DataSource {
         running = false;
       }
     };
-    void poll();
     const timer = setInterval(() => void poll(), 60_000);
-    this.streams.set(key, { timer, callbacks, refCount: 1 });
+    const state = { timer, callbacks, refCount: 1, latest: undefined as KLineData | undefined, liveUnsubscribe: undefined as (() => void) | undefined };
+    this.streams.set(key, state);
+    const bucket = yahooTargetBucket(period);
+    state.liveUnsubscribe = sharedYahooLiveHub.subscribe(symbol.ticker, (tick) => {
+      if (!acceptsYahooTick(period, tick.marketHours)) return;
+      const next = applyYahooTickToCandle(state.latest, tick, bucket);
+      state.latest = next;
+      notifyListeners(callbacks, next);
+    });
+    void poll();
   }
 
   unsubscribe(symbol: SymbolInfo, period: TerminalPeriod): void {
@@ -389,6 +447,7 @@ export class YahooFinanceDataSource implements DataSource {
       return;
     }
     clearInterval(stream.timer);
+    stream.liveUnsubscribe?.();
     this.streams.delete(key);
   }
 }

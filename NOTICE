@@ -13,6 +13,12 @@ This product vendors the Tailwind CSS preset distributed by the shadcn project
 (https://github.com/shadcn/ui), licensed under the MIT License. The vendored
 file is src/styles/vendor/shadcn-tailwind.css.
 
+
+This product includes adaptations of MIT-licensed code and implementation
+techniques from Wickline (https://github.com/keptaduona/wickline), in
+particular the Yahoo Finance browser websocket protobuf decoding and shared
+live-stream fan-out used by src/features/chart/datafeed/yahoo-live.ts.
+
 TickHarbor is an original open-source trading terminal integration. It does not
 copy or redistribute proprietary TradingView application code, artwork, icons,
 brand assets, or private market data.

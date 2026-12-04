@@ -5,6 +5,8 @@ import {
   yahooPeriodPlan,
   YahooFinanceDataSource,
   clampYahooHistoryStart,
+  applyYahooTickToCandle,
+  yahooTargetBucket,
 } from "./yahoo";
 import type { TerminalPeriod } from "./types";
 
@@ -32,6 +34,44 @@ describe("Yahoo Finance period planning", () => {
     expect(yahooPeriodPlan(period(1, "year"))).toMatchObject({ rest: "1mo", bucket: { kind: "calendar", unit: "year" } });
   });
 
+
+
+  it("folds live ticks into the exact active custom candle without inventing volume", () => {
+    const bucket = yahooTargetBucket(period(7, "minute"));
+    const start = Math.floor(Date.UTC(2026, 0, 5, 12, 36, 30) / (7 * 60_000)) * 7 * 60_000;
+    const at = start + 30_000;
+    const first = applyYahooTickToCandle(undefined, {
+      symbol: "AAPL",
+      price: 100,
+      timeMs: at,
+      marketHours: 1,
+    }, bucket);
+    expect(first).toMatchObject({
+      timestamp: start,
+      open: 100,
+      high: 100,
+      low: 100,
+      close: 100,
+    });
+    expect(first.volume).toBeUndefined();
+
+    const seeded = { ...first, volume: 10_000 };
+    const updated = applyYahooTickToCandle(seeded, {
+      symbol: "AAPL",
+      price: 103,
+      timeMs: at + 20_000,
+      marketHours: 1,
+    }, bucket);
+    expect(updated).toMatchObject({ open: 100, high: 103, low: 100, close: 103, volume: 10_000 });
+
+    const stale = applyYahooTickToCandle(updated, {
+      symbol: "AAPL",
+      price: 99,
+      timeMs: at - 60_000,
+      marketHours: 1,
+    }, bucket);
+    expect(stale).toBe(updated);
+  });
 
   it("clamps intraday history to Yahoo retention instead of erroring on old windows", () => {
     const now = 1_800_000_000_000;
